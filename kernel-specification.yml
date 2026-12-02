@@ -4301,10 +4301,15 @@ kernels:
       The indexes that sort each list of complex numbers, which are given as
       pairs of real and imaginary parts, in the order of
       awkward_sort_complex.
+      Negative length/count, negative offsets, offsets exceeding length,
+      or decreasing offsets raise an error before any output writes, in that
+      validation order at the first invalid offset. The first offset need not
+      be zero; values before the first segment are left in place.
     definition: |
       def awkward_argsort_complex(
         toptr, fromptr, length, offsets, offsetslength, ascending, stable
       ):
+          _validate_sort_offsets(offsets, offsetslength, length)
           def key(i):
               x = fromptr[i * 2]
               y = fromptr[i * 2 + 1]
@@ -5797,10 +5802,15 @@ kernels:
       and imaginary parts, by real part and then by imaginary part. Each
       part is compared as in awkward_sort: NaN comes first, whatever the
       direction.
+      Negative length/count, negative offsets, offsets exceeding length,
+      or decreasing offsets raise an error before any output writes, in that
+      validation order at the first invalid offset. The first offset need not
+      be zero; values before the first segment are copied unchanged.
     definition: |
       def awkward_sort_complex(
           toptr, fromptr, length, offsets, offsetslength, ascending, stable
       ):
+          _validate_sort_offsets(offsets, offsetslength, length)
           def key(i):
               x = fromptr[i * 2]
               y = fromptr[i * 2 + 1]

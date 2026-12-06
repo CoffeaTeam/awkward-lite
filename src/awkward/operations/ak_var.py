@@ -24,6 +24,30 @@ __all__ = ("nanvar", "var")
 np = NumpyMetadata.instance()
 
 
+def _has_complex_leaf(layout) -> bool:
+    """True if any NumpyArray leaf is complex (dtype kind 'c')."""
+    found = False
+
+    def action(node, **kwargs):
+        nonlocal found
+        if node.is_numpy and node.dtype.kind == "c":
+            found = True
+            return node
+        return None
+
+    ak._do.recursively_apply(layout, action, return_array=False)
+    return found
+
+
+def _abs2(x):
+    """|x|**2 as re**2 + im**2, which is exact where abs(x)**2 rounds twice."""
+    real = ak.operations.ak_real._impl(x, highlevel=True, behavior=None, attrs=None)
+    imag = ak.operations.ak_imag._impl_imag(
+        x, highlevel=True, behavior=None, attrs=None
+    )
+    return real * real + imag * imag
+
+
 @high_level_function()
 def var(
     x,
@@ -210,6 +234,8 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
     # Step 1: Normalize named axis to positional axis
     axis = _named_axis_to_positional_axis(named_axis, axis)
     axis = regularize_axis(axis, none_allowed=True)
+    # Variance of complex data is E[|x - mean|**2], a real number.
+    is_complex = _has_complex_leaf(x.layout)
 
     with np.errstate(invalid="ignore", divide="ignore"):
         if weight is None:
@@ -232,7 +258,7 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
                 attrs=ctx.attrs,
             )
             sumwxx = ak.operations.ak_sum._impl(
-                x * x,
+                _abs2(x) if is_complex else x * x,
                 axis,
                 keepdims=True,
                 mask_identity=True,
@@ -242,7 +268,7 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
             )
         else:
             sumw = ak.operations.ak_sum._impl(
-                x * 0 + weight,
+                (abs(x) if is_complex else x) * 0 + weight,
                 axis,
                 keepdims=True,
                 mask_identity=True,
@@ -260,7 +286,7 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
                 attrs=ctx.attrs,
             )
             sumwxx = ak.operations.ak_sum._impl(
-                x * x * weight,
+                (_abs2(x) if is_complex else x * x) * weight,
                 axis,
                 keepdims=True,
                 mask_identity=True,
@@ -269,7 +295,7 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
                 attrs=ctx.attrs,
             )
         mean = sumwx / sumw
-        out = sumwxx / sumw - mean * mean
+        out = sumwxx / sumw - (_abs2(mean) if is_complex else mean * mean)
         if ddof != 0:
             out = out * (sumw / (sumw - ddof))
 

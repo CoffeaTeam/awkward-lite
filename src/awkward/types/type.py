@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from importlib.resources import files
 
 import awkward as ak
 from awkward._nplikes.numpy_like import NumpyMetadata
@@ -346,3 +347,32 @@ def from_datashape(datashape, highlevel=True):
 
     else:
         return out
+
+
+def datashape_grammar() -> str:
+    """Return the Lark grammar that type strings follow.
+
+    This is the grammar from which the parser in #ak.types.from_datashape is
+    generated, as text in the [Lark](https://github.com/lark-parser/lark)
+    grammar format. Tools can build their own parser from it, or generate
+    type strings from it, such as with `hypothesis.extra.lark.from_lark`.
+    The grammar describes the syntax only: #ak.types.from_datashape still
+    rejects some strings that it accepts, such as
+    `[unknown, parameters={"x": 1}]`, because #ak.types.UnknownType cannot
+    have parameters.
+
+    Returns:
+        The grammar text.
+
+    Examples:
+        >>> import lark
+        >>> parser = lark.Lark(ak.types.datashape_grammar(), parser="lalr")
+        >>> tree = parser.parse("var * int64")
+        >>> str(tree.data)
+        'start'
+    """
+    return (
+        files("awkward.types")
+        .joinpath("_awkward_datashape_grammar.g")
+        .read_text(encoding="utf-8")
+    )

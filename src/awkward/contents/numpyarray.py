@@ -1136,6 +1136,13 @@ class NumpyArray(NumpyMeta, Content):
             )
         (nparray,) = maybe_materialize(self._raw(numpy))
 
+        if nparray.dtype.kind in "mM":
+            unit, count = np.datetime_data(nparray.dtype)
+            if count != 1:
+                # Arrow units have no multiplier (e.g. "2us"): convert to
+                # the base unit, which keeps the values
+                nparray = nparray.astype(np.dtype(f"{nparray.dtype.kind}8[{unit}]"))
+
         if nparray.dtype.type is np.longdouble and nparray.dtype == np.float64:
             # long double is the same as double on this platform
             nparray = nparray.view(np.float64)

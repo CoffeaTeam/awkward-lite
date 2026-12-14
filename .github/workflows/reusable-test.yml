@@ -97,7 +97,7 @@ jobs:
           allow-prereleases: true
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
           key: ${{ github.job }}-${{ matrix.runs-on }}-${{ matrix.python-version }}-${{ matrix.python-architecture }}
           save: ${{ github.event_name != 'pull_request' }}
@@ -170,7 +170,7 @@ jobs:
             root
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
           key: ${{ github.job }}
           save: ${{ github.event_name != 'pull_request' }}
@@ -209,7 +209,7 @@ jobs:
           python-version: '3.11'
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
           key: ${{ github.job }}
           save: ${{ github.event_name != 'pull_request' }}

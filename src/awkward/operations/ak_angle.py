@@ -47,6 +47,8 @@ def _impl_angle(val, deg, highlevel, behavior, attrs):
     def action_angle(layout, backend, **kwargs):
         if isinstance(layout, ak.contents.NumpyArray):
             return ak.contents.NumpyArray(backend.nplike.angle(layout.data, deg))
+        elif ak._broadcasting.is_string_like(layout):
+            raise TypeError("ak.angle does not apply to strings or bytestrings")
         else:
             return None
 

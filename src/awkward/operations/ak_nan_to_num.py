@@ -123,6 +123,10 @@ def _impl(
                         neginf=neginf,
                     )
                 )
+            elif ak._broadcasting.is_string_like(layout):
+                raise TypeError(
+                    "ak.nan_to_num does not apply to strings or bytestrings"
+                )
             else:
                 return None
 
@@ -131,6 +135,10 @@ def _impl(
     else:
 
         def action(inputs, backend, **kwargs):
+            if any(ak._broadcasting.is_string_like(x) for x in inputs):
+                raise TypeError(
+                    "ak.nan_to_num does not apply to strings or bytestrings"
+                )
             if all(isinstance(x, ak.contents.NumpyArray) for x in inputs):
                 tmp_layout = inputs[0].data
                 if id(nan) in broadcasting_ids:

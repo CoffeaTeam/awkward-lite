@@ -49,5 +49,7 @@ def _impl(array, highlevel, behavior, attrs):
 def _action_real(layout, backend, **kwargs):
     if isinstance(layout, ak.contents.NumpyArray):
         return ak.contents.NumpyArray(backend.nplike.real(layout.data))
+    elif ak._broadcasting.is_string_like(layout):
+        raise TypeError("ak.real does not apply to strings or bytestrings")
     else:
         return None

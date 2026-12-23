@@ -61,6 +61,8 @@ def _impl(array, decimals, highlevel, behavior, attrs):
     def action(layout, backend, **kwargs):
         if isinstance(layout, ak.contents.NumpyArray):
             return ak.contents.NumpyArray(backend.nplike.round(layout.data, decimals))
+        elif ak._broadcasting.is_string_like(layout):
+            raise TypeError("ak.round does not apply to strings or bytestrings")
         else:
             return None
 

@@ -9,7 +9,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "awkward"
-version = "2.16.0"
+version = "2.16.0+lite"
 description = "Manipulate JSON-like data with NumPy-like idioms."
 license = "BSD-3-Clause AND MIT"
 license-files = ["LICENSE", "extern/rapidjson/license.txt"]

@@ -54,8 +54,8 @@ jobs:
           - {os: ubuntu-latest, archs: auto64, build: "*-musllinux_*"}
           - {os: ubuntu-24.04-arm, archs: auto64, build: "*-manylinux_*"}
           - {os: ubuntu-24.04-arm, archs: auto64, build: "*-musllinux_*"}
-          - {os: macos-15, archs: auto64, build: "*"}
-          - {os: macos-15-intel, archs: auto64, build: "*"}
+          - {os: macos-latest, archs: auto64, build: "*"}
+          - {os: macos-26-intel, archs: auto64, build: "*"}
           - {os: windows-latest, archs: auto64, build: "*"}
           - {os: windows-latest, archs: auto32, build: "*"}
           - {os: windows-11-arm, archs: auto64, build: "*"}

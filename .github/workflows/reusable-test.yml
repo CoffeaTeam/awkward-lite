@@ -43,15 +43,11 @@ jobs:
           - '' # use default arch
         dependencies-kind:
           - full
+        exclude:
+          # The x86 job covers Python 3.11 on Windows
+          - runs-on: windows-latest
+            python-version: '3.11'
         include:
-          - python-version: '3.15'
-            python-architecture: arm64
-            runs-on: macos-15
-            dependencies-kind: full
-          - python-version: '3.15'
-            python-architecture: x64
-            runs-on: macos-15-intel
-            dependencies-kind: basic
           - python-version: '3.11'
             python-architecture: x86
             runs-on: windows-latest
@@ -61,16 +57,12 @@ jobs:
             runs-on: ubuntu-latest
             dependencies-kind: minimal
           - python-version: '3.11'
-            python-architecture: arm64
-            runs-on: macos-15
+            python-architecture: x64
+            runs-on: ubuntu-latest
             dependencies-kind: ml
           - python-version: '3.14t'
             python-architecture: x64
             runs-on: ubuntu-latest
-            dependencies-kind: nogil
-          - python-version: '3.14t'
-            python-architecture: arm64
-            runs-on: macos-15
             dependencies-kind: nogil
           - python-version: '3.14t'
             python-architecture: x64
@@ -79,11 +71,13 @@ jobs:
 
     runs-on: ${{ matrix.runs-on }}
 
-    env:
+    env: &test-env
       PIP_ONLY_BINARY: numpy,pandas,pyarrow,numexpr,numexpr
       MACOSX_DEPLOYMENT_TARGET: ${{ startsWith(matrix.runs-on, 'macos') && '11.0' || '' }}
+      # The default Linux wheels of torch pull in several GB of CUDA libraries
+      PIP_EXTRA_INDEX_URL: ${{ matrix.dependencies-kind == 'ml' && 'https://download.pytorch.org/whl/cpu' || '' }}
 
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -120,11 +114,17 @@ jobs:
       - name: Print versions
         run: python -m pip list
 
-      # Not with xdist: these tests are too short for it to pay off
-      - name: Test specification and CPU kernels
+      # Not with xdist: the kernel tests are too short for it to pay off
+      - name: Test specification
+        # These only test the Python reference kernels, so one job is enough
+        if: (matrix.python-version == '3.15') && (matrix.runs-on == 'ubuntu-latest')
         run: >-
           python -m pytest -vv -rs
           tests-spec tests-spec-explicit
+
+      - name: Test CPU kernels
+        run: >-
+          python -m pytest -vv -rs
           tests-cpu-kernels tests-cpu-kernels-explicit
 
       - name: Test non-kernels (Python)
@@ -136,6 +136,32 @@ jobs:
         run: |
           python -m pip install 'pytest-run-parallel>=0.8.2'
           python -m pytest -n auto -vv -rs tests --parallel-threads 4 --ignore=tests/test_3364_virtualarray.py --ignore=tests/test_3475_virtualarray_unknown_length.py
+
+  # macOS runners are scarce, so pull requests skip these
+  run-extra-macos-tests:
+    name: Run Tests
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'schedule' || github.repository_owner == 'CoffeaTeam')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # There is no "latest" label for the standard Intel runners
+          - python-version: '3.15'
+            python-architecture: x64
+            runs-on: macos-26-intel
+            dependencies-kind: basic
+          - python-version: '3.14t'
+            python-architecture: arm64
+            runs-on: macos-latest
+            dependencies-kind: nogil
+
+    runs-on: ${{ matrix.runs-on }}
+
+    env: *test-env
+
+    steps: *test-steps
 
   Linux-ROOT:
     name: Linux ROOT

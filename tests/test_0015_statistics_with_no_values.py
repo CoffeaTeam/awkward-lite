@@ -12,11 +12,18 @@ values = ak.Array([1.0, 2.0])
 
 @pytest.mark.parametrize("function", [ak.covar, ak.corr, ak.linear_fit])
 @pytest.mark.parametrize(
-    ("x", "y"), [(empty, empty), (missing, missing), (values, missing)]
+    ("x", "y"),
+    [
+        (empty, empty),
+        (missing, missing),
+        (values, missing),
+        (ak.Array([1.0, None]), ak.Array([None, 2.0])),
+    ],
+    ids=["empty", "missing", "y-missing", "no-pairs"],
 )
 def test_mask_identity(function, x, y):
     assert function(x, y, axis=None, mask_identity=True) is None
-    assert function(x, y, weight=x, axis=None, mask_identity=True) is None
+    assert function(x, y, weight=x * 0 + 1, axis=None, mask_identity=True) is None
 
 
 def test_with_values():

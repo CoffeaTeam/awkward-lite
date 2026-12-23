@@ -49,5 +49,7 @@ def _impl_imag(val, highlevel, behavior, attrs):
 def _action_imag(layout, backend, **kwargs):
     if isinstance(layout, ak.contents.NumpyArray):
         return ak.contents.NumpyArray(backend.nplike.imag(layout.data))
+    elif ak._broadcasting.is_string_like(layout):
+        raise TypeError("ak.imag does not apply to strings or bytestrings")
     else:
         return None

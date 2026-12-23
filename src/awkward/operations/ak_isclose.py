@@ -64,6 +64,8 @@ def _impl(a, b, rtol, atol, equal_nan, highlevel, behavior, attrs):
         )
 
     def action(inputs, backend, **kwargs):
+        if any(ak._broadcasting.is_string_like(x) for x in inputs):
+            raise TypeError("ak.isclose does not apply to strings or bytestrings")
         if all(isinstance(x, ak.contents.NumpyArray) for x in inputs):
             return (
                 ak.contents.NumpyArray(

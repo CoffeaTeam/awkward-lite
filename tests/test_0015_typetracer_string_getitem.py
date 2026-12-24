@@ -16,3 +16,10 @@ def test_cpu():
     assert ak.Array(["abc", "d"])[0] == "abc"
     assert ak.Array([b"abc", b"d"])[0] == b"abc"
     assert ak.Array([{"x": "abc"}])[0].x == "abc"
+
+
+def test_typetracer_touches_characters():
+    layout = ak.Array(["abc", "d"]).layout
+    tracer, report = ak.typetracer.typetracer_with_report(layout.form_with_key())
+    ak.Array(tracer)[0]
+    assert sorted(report.data_touched) == ["node0", "node1"]

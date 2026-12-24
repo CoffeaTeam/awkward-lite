@@ -198,6 +198,9 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
                 attrs=ctx.attrs,
             )
 
+        if sumwxx is None or sumwyy is None or sumwxy is None:
+            return None
+
         out = sumwxy / ufuncs.sqrt(sumwxx * sumwyy)
 
         wrapped = ctx.wrap(

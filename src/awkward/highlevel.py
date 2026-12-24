@@ -120,7 +120,7 @@ def _awkward_1_rewrite_partition_form(form, partition: int, template: str = "par
 
 
 def prepare_layout(layout: T) -> T | str | bytes:
-    if isinstance(layout, ak.contents.NumpyArray):
+    if isinstance(layout, ak.contents.NumpyArray) and layout.backend.nplike.known_data:
         array_param = layout.parameter("__array__")
         if array_param == "byte":
             return ak._util.tobytes(layout.data)

@@ -438,7 +438,7 @@ def test_virtual_arrays_are_loaded_from_many_threads():
             Numpy.instance(),
             (unknown,),
             np.dtype(np.int64),
-            lambda i=i: np.arange(i),
+            lambda i=i: np.arange(i, dtype=np.int64),
             shape_generator,
         )
         for i in range(300)
@@ -633,7 +633,9 @@ def test_patched_materialize(monkeypatch):
 
     monkeypatch.setattr(cls, "materialize", spy)
     unknown = ak._nplikes.shape.unknown_length
-    array = cls(Numpy.instance(), (unknown,), np.int64, lambda: np.arange(3))
+    # the default integers have 32 bits on 32-bit platforms
+    values = np.arange(3, dtype=np.int64)
+    array = cls(Numpy.instance(), (unknown,), np.int64, lambda: values)
     assert array.shape == (3,)
     assert calls == [array] or calls[0] is array
 
@@ -709,7 +711,7 @@ def test_wrong_objects_do_not_crash():
 
 def test_carry_does_not_write_into_read_only_memory():
     record = ak.contents.RecordArray([ak.contents.NumpyArray(np.arange(3))], ["x"])
-    where = np.array([-1, 0])
+    where = np.array([-1, 0], dtype=np.int64)
     where.flags.writeable = False
     with pytest.raises(ValueError, match="read-only"):
         record._carry(ak.index.Index64(where), "copied")
@@ -750,6 +752,14 @@ def test_slices_beyond_int64():
             assert array[:, :big].to_list() == array.to_list()
             assert array[:, big:].to_list() == [[]] * len(array)
             assert array[:, ::big].to_list() == [x[:1] for x in array.to_list()]
+            # the step is added to a position that is not zero
+            assert array[:, 1::big].to_list() == [x[1:2] for x in array.to_list()]
+            assert array[:, 1::-big].to_list() == [x[1::-9] for x in array.to_list()]
+    longer = ak.Array([list(range(10)), [1, 2, 3]])
+    for big in (2**62, 2**63 - 2, 2**64, np.int64(2**63 - 1), np.uint64(2**64 - 1)):
+        assert longer[:, 5::big].to_list() == [[5], []]
+        assert longer[:, big:].to_list() == [[], []]
+        assert longer[:, :big].to_list() == longer.to_list()
 
 
 def test_reducers_from_python(monkeypatch):
@@ -782,14 +792,14 @@ def test_nesting_is_limited():
     # compiled functions that call themselves would run out of stack
     layout = ak.contents.NumpyArray(np.arange(1))
     form = ak.forms.NumpyForm("int64")
-    for _ in range(1000):
+    for _ in range(400):
         layout = ak.contents.RegularArray(layout, 1)
         form = ak.forms.RecordForm([form], ["x"])
-    assert layout.minmax_depth == (1001, 1001)
+    assert layout.minmax_depth == (401, 401)
     assert layout.to_packed().is_equal_to(layout)
     assert isinstance(layout.form.type, ak.types.RegularType)
     assert form == ak.forms.from_dict(form.to_dict())
-    assert ak.sum(ak.Array(layout), axis=-1).ndim == 1000
+    assert ak.sum(ak.Array(layout), axis=-1).ndim == 400
     for make in (
         lambda: ak.contents.RegularArray(layout, 1),
         lambda: ak.contents.ListOffsetArray(ak.index.Index64(np.array([0, 1])), layout),
@@ -798,12 +808,62 @@ def test_nesting_is_limited():
         lambda: ak.forms.RegularForm(form, 1),
         lambda: ak.forms.UnionForm("i8", "i64", [form, ak.forms.EmptyForm()]),
     ):
-        with pytest.raises(RecursionError, match="nested more than 1000 levels"):
+        with pytest.raises(RecursionError, match="nested more than 400 levels"):
             make()
 
 
+def test_nesting_of_what_users_pass_is_limited():
+    # these functions call themselves before there is a layout or form
+    form = {"class": "ListOffsetArray", "offsets": "i64"}
+    form["content"] = form
+    record = {"class": "RecordArray", "fields": ["x"], "contents": []}
+    record["contents"].append(record)
+    type_ = ak.types.ListType(ak.types.NumpyType("int64"))
+    type_._content = type_
+    sequence = []
+    sequence.append(sequence)
+    for function in (
+        lambda: ak.forms.from_dict(form),
+        lambda: ak.forms.from_dict(record),
+        lambda: ak.from_buffers(form, 0, {}),
+        lambda: ak.forms.from_type(type_),
+        lambda: ak._nplikes.typetracer.TypeTracer.instance().asarray(sequence),
+    ):
+        with pytest.raises(RecursionError, match="nested more than 400 levels"):
+            function()
+
+
+@pytest.mark.thread_unsafe(reason="starts its own thread")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
+def test_nested_layouts_fit_into_a_small_stack():
+    layout = ak.contents.NumpyArray(np.arange(1))
+    for _ in range(380):
+        layout = ak.contents.RegularArray(layout, 1)
+    array = ak.Array(layout)
+    results = []
+
+    def work():
+        for function in (
+            lambda: array[..., :1],
+            lambda: array + array,
+            lambda: ak.sort(array, axis=-1),
+            lambda: ak.zip({"x": array, "y": array}),
+        ):
+            results.append(function().ndim)
+
+    # threads have this much in musl, and more elsewhere
+    previous = threading.stack_size(1024 * 1024)
+    try:
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(previous)
+    assert results == [381] * 4
+
+
 def test_shape_of_a_buffer_is_changed():
-    data = np.array([1])
+    data = np.array([1], dtype=np.int64)
     index = ak.index.Index64(data)
     layout = ak.contents.NumpyArray(data)
     with warnings.catch_warnings():
@@ -827,9 +887,10 @@ def test_virtual_array_is_loaded_while_it_is_copied():
             if self.original is not None:
                 self.original.materialize()
 
+    values = np.arange(3, dtype=np.int64)
     for copy_ in (copy.copy, copy.deepcopy):
         Subclass.original = None
-        array = Subclass(Numpy.instance(), (unknown,), np.int64, lambda: np.arange(3))
+        array = Subclass(Numpy.instance(), (unknown,), np.int64, lambda: values)
         Subclass.original = array
         copied = copy_(array)
         assert copied.shape == (3,)
@@ -885,7 +946,7 @@ def test_to_list_can_be_interrupted():
 def test_length_of_regular_array_with_virtual_content():
     unknown = ak._nplikes.shape.unknown_length
     virtual = ak._nplikes.virtual.VirtualNDArray(
-        Numpy.instance(), (unknown,), np.int64, lambda: np.arange(0)
+        Numpy.instance(), (unknown,), np.int64, lambda: np.arange(0, dtype=np.int64)
     )
     content = ak.contents.NumpyArray(virtual)
     assert ak.contents.RegularArray(content, 0, 11).length == 11
@@ -904,3 +965,23 @@ def test_concatenate_virtual_indexed_arrays(make):
     )
     assert ak.concatenate([array, array]).to_list() == [4.5, 1.5, 3, 4.5, 1.5, 3]
     assert index.data.tolist() == [3, 1, 2]
+
+
+def test_python_subclasses_are_freed():
+    def make(cls, use):
+        subclass = type("Subclass", (cls,), {})
+        use(subclass)
+        return weakref.ref(subclass)
+
+    data = np.arange(3)
+    references = [
+        make(ak._backends.numpy.NumpyBackend, lambda cls: cls.instance()),
+        make(ak.contents.NumpyArray, lambda cls: cls(data).to_list()),
+        make(ak.index.Index64, lambda cls: cls(data.astype(np.int64))[1:]),
+        make(ak.forms.NumpyForm, lambda cls: cls("int64").type),
+    ]
+    gc.collect()
+    assert [x() for x in references] == [None] * 4
+    cls = type("Subclass", (ak._backends.numpy.NumpyBackend,), {})
+    assert cls.instance() is cls.instance()
+    assert cls.instance() is not ak._backends.numpy.NumpyBackend.instance()

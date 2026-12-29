@@ -43,12 +43,10 @@ cdef extern from "Python.h":
     long long PyLong_AsLongLongAndOverflow(object, int*) except? -1
 
 
-cdef object clip_to_int64(object x):
-    """The kernels take 64-bit integers, of which the largest one means None."""
-    cdef long long largest = ak._util.kMaxInt64
+cdef object clip(object x, long long largest):
     cdef long long value
     cdef int overflow = 0
-    if type(x) is int:
+    if type(x) is int or isinstance(x, np.integer):
         value = PyLong_AsLongLongAndOverflow(x, &overflow)
         if overflow > 0 or value > largest:
             return largest
@@ -84,10 +82,14 @@ cpdef object normalize_slice(object slice_, object nplike):
                 raise ValueError("slice step cannot be zero")
 
     if nplike.known_data:
-        clipped = clip_to_int64(start), clip_to_int64(stop), clip_to_int64(step)
-        if clipped[0] is start and clipped[1] is stop and clipped[2] is step:
+        # The kernels take 64-bit integers, of which the largest one means None. They
+        # add the step to positions, so the sum has to fit, too.
+        clipped_start = clip(start, ak._util.kMaxInt64)
+        clipped_stop = clip(stop, ak._util.kMaxInt64)
+        clipped_step = clip(step, ak._util.kMaxInt64 // 2)
+        if clipped_start is start and clipped_stop is stop and clipped_step is step:
             return slice_
-        return slice(*clipped)
+        return slice(clipped_start, clipped_stop, clipped_step)
     # Unknown lengths mean that the slice index is unknown
     else:
         start = nplike.shape_item_as_index(start) if start is unknown_length else start

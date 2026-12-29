@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport publish
+from awkward._extension_types cimport MAX_NESTING, publish
 
 import copyreg
 from collections import Counter
@@ -33,12 +33,6 @@ cdef object remember(Meta self, str key, object value):
                 publish()
                 self._cache = cache
     return self._cache.setdefault(key, value)
-
-
-# Recursive C functions raise no RecursionError when they run out of stack. A level takes
-# up to 1.5 kB, and the smallest stacks have 1 to 2 MB.
-cdef enum:
-    MAX_NESTING = 1000
 
 
 cdef class Meta:

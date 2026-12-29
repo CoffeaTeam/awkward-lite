@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 cimport numpy as cnp
-from libc.string cimport memcmp
+from libc.string cimport memcmp, memcpy
 
 from awkward._extension_types cimport allow_patching, publish
 from awkward._nplikes.typetracer cimport TypeTracerArray
@@ -162,10 +162,17 @@ cdef bint same_index(Index a, Index b) except -1:
     return a._nplike.array_equal(a._data, b._data)
 
 
+cdef cnp.npy_int64 load(cnp.ndarray data, cnp.npy_intp i) noexcept:
+    # users can give us memory that is not aligned
+    cdef cnp.npy_int64 out
+    memcpy(&out, <char*>cnp.PyArray_DATA(data) + i * sizeof(out), sizeof(out))
+    return out
+
+
 cdef object first_of(Index self):
     """`self[0]`"""
     if self.real and self.tag == INDEX64 and cnp.PyArray_SIZE(<cnp.ndarray>self._data) > 0:
-        return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[0]
+        return load(<cnp.ndarray>self._data, 0)
     return self[0]
 
 
@@ -175,7 +182,7 @@ cdef object last_of(Index self):
     if self.real and self.tag == INDEX64:
         length = cnp.PyArray_SIZE(<cnp.ndarray>self._data)
         if length > 0:
-            return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[length - 1]
+            return load(<cnp.ndarray>self._data, length - 1)
     return self[-1]
 
 

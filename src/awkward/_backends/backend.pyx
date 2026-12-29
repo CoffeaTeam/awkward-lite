@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from cpython.object cimport Py_TPFLAGS_HEAPTYPE
+
 import operator
+import threading
 
 import awkward as ak
 from awkward._kernels import KernelError, KernelKeyType
@@ -16,8 +19,9 @@ numpy = Numpy.instance()
 
 KernelType: TypeAlias = "Callable[..., KernelError | None]"
 
-# the instance of each backend class
+# the instances of the compiled backend classes
 _instances: dict[type[Backend], Backend] = {}
+_instances_lock = threading.Lock()
 
 
 cdef class Backend:
@@ -39,7 +43,17 @@ cdef class Backend:
         try:
             return _instances[cls]
         except KeyError:
-            return _instances.setdefault(cls, cls.__new__(cls))
+            pass
+        with _instances_lock:
+            instance = _instances.get(cls) or cls.__dict__.get("_instance")
+            if instance is None:
+                instance = cls.__new__(cls)
+                if cls.__flags__ & Py_TPFLAGS_HEAPTYPE:
+                    # a Python class can be deleted, so nothing else may hold on to it
+                    cls._instance = instance
+                else:
+                    _instances[cls] = instance
+        return instance
 
     # this name is in pickled layouts
     _ensure_instance = instance

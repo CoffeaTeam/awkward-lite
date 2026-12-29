@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport allow_patching
+from awkward._extension_types cimport MAX_NESTING, allow_patching
 from awkward._meta.meta cimport (
     IS_INDEXED,
     IS_LIST,
@@ -73,7 +73,15 @@ reserved_nominal_parameters: Final = frozenset(
 )
 
 
-def from_dict(input: Mapping) -> Form:
+cdef int check_nesting(int depth) except -1:
+    """For functions that call themselves before there is a form that counts its levels."""
+    if depth > MAX_NESTING:
+        raise RecursionError(f"form is nested more than {MAX_NESTING} levels deep")
+    return 0
+
+
+cdef object form_from_dict(object input, int depth):
+    check_nesting(depth)
     assert input is not None
     if isinstance(input, str):
         return ak.forms.NumpyForm(primitive=input)
@@ -84,10 +92,10 @@ def from_dict(input: Mapping) -> Form:
 
     if input["class"] == "NumpyArray":
         primitive = input["primitive"]
-        inner_shape = tuple(
+        inner_shape = [
             unknown_length if item is None else item
             for item in input.get("inner_shape", [])
-        )
+        ]
         return ak.forms.NumpyForm(
             primitive, inner_shape, parameters=parameters, form_key=form_key
         )
@@ -97,7 +105,7 @@ def from_dict(input: Mapping) -> Form:
 
     elif input["class"] == "RegularArray":
         return ak.forms.RegularForm(
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             size=unknown_length if input["size"] is None else input["size"],
             parameters=parameters,
             form_key=form_key,
@@ -107,7 +115,7 @@ def from_dict(input: Mapping) -> Form:
         return ak.forms.ListForm(
             starts=input["starts"],
             stops=input["stops"],
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             parameters=parameters,
             form_key=form_key,
         )
@@ -120,7 +128,7 @@ def from_dict(input: Mapping) -> Form:
     ):
         return ak.forms.ListOffsetForm(
             offsets=input["offsets"],
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             parameters=parameters,
             form_key=form_key,
         )
@@ -130,18 +138,18 @@ def from_dict(input: Mapping) -> Form:
         if "fields" in input:
             if isinstance(input["contents"], Mapping):
                 raise TypeError("new-style RecordForm contents must not be mappings")
-            contents = [from_dict(content) for content in input["contents"]]
+            contents = [form_from_dict(content, depth + 1) for content in input["contents"]]
             fields = input["fields"]
         # Old style record
         elif isinstance(input["contents"], Mapping):
             contents = []
             fields = []
             for key, content in input["contents"].items():
-                contents.append(from_dict(content))
+                contents.append(form_from_dict(content, depth + 1))
                 fields.append(key)
         # Old style tuple
         else:
-            contents = [from_dict(content) for content in input["contents"]]
+            contents = [form_from_dict(content, depth + 1) for content in input["contents"]]
             fields = None
         return ak.forms.RecordForm(
             contents=contents,
@@ -158,7 +166,7 @@ def from_dict(input: Mapping) -> Form:
     ):
         return ak.forms.IndexedForm(
             index=input["index"],
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             parameters=parameters,
             form_key=form_key,
         )
@@ -170,7 +178,7 @@ def from_dict(input: Mapping) -> Form:
     ):
         return ak.forms.IndexedOptionForm(
             index=input["index"],
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             parameters=parameters,
             form_key=form_key,
         )
@@ -178,7 +186,7 @@ def from_dict(input: Mapping) -> Form:
     elif input["class"] == "ByteMaskedArray":
         return ak.forms.ByteMaskedForm(
             mask=input["mask"],
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             valid_when=input["valid_when"],
             parameters=parameters,
             form_key=form_key,
@@ -187,7 +195,7 @@ def from_dict(input: Mapping) -> Form:
     elif input["class"] == "BitMaskedArray":
         return ak.forms.BitMaskedForm(
             mask=input["mask"],
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             valid_when=input["valid_when"],
             lsb_order=input["lsb_order"],
             parameters=parameters,
@@ -196,7 +204,7 @@ def from_dict(input: Mapping) -> Form:
 
     elif input["class"] == "UnmaskedArray":
         return ak.forms.UnmaskedForm(
-            content=from_dict(input["content"]),
+            content=form_from_dict(input["content"], depth + 1),
             parameters=parameters,
             form_key=form_key,
         )
@@ -210,7 +218,7 @@ def from_dict(input: Mapping) -> Form:
         return ak.forms.UnionForm(
             tags=input["tags"],
             index=input["index"],
-            contents=[from_dict(content) for content in input["contents"]],
+            contents=[form_from_dict(content, depth + 1) for content in input["contents"]],
             parameters=parameters,
             form_key=form_key,
         )
@@ -224,11 +232,16 @@ def from_dict(input: Mapping) -> Form:
         )
 
 
+def from_dict(input: Mapping) -> Form:
+    return form_from_dict(input, 0)
+
+
 def from_json(input: str) -> Form:
     return from_dict(json.loads(input))
 
 
-def from_type(type_: ak.types.Type) -> Form:
+cdef object form_from_type(object type_, int depth):
+    check_nesting(depth)
     # Categorical types are reintroduced into forms using metadata
     if type_.parameter("__categorical__"):
         # Drop categorical placeholder parameter
@@ -239,7 +252,7 @@ def from_type(type_: ak.types.Type) -> Form:
             next_parameters.pop("__categorical__")
 
         if isinstance(type_, ak.types.OptionType):
-            next_content = from_type(type_.content)
+            next_content = form_from_type(type_.content, depth + 1)
             return ak.forms.IndexedOptionForm(
                 "i64",
                 next_content,
@@ -248,7 +261,7 @@ def from_type(type_: ak.types.Type) -> Form:
                 ),
             )
         else:
-            next_content = from_type(type_.copy(parameters=next_parameters))
+            next_content = form_from_type(type_.copy(parameters=next_parameters), depth)
             return ak.forms.IndexedForm(
                 "i64", next_content, parameters={"__array__": "categorical"}
             )
@@ -257,23 +270,23 @@ def from_type(type_: ak.types.Type) -> Form:
         return ak.forms.NumpyForm(type_.primitive, parameters=type_._parameters)
     elif isinstance(type_, ak.types.ListType):
         return ak.forms.ListOffsetForm(
-            "i64", from_type(type_.content), parameters=type_._parameters
+            "i64", form_from_type(type_.content, depth + 1), parameters=type_._parameters
         )
     elif isinstance(type_, ak.types.RegularType):
         return ak.forms.RegularForm(
-            from_type(type_.content),
+            form_from_type(type_.content, depth + 1),
             size=type_.size,
             parameters=type_._parameters,
         )
     elif isinstance(type_, ak.types.OptionType):
         return ak.forms.IndexedOptionForm(
             "i64",
-            from_type(type_.content),
+            form_from_type(type_.content, depth + 1),
             parameters=type_._parameters,
         )
     elif isinstance(type_, ak.types.RecordType):
         return ak.forms.RecordForm(
-            [from_type(c) for c in type_.contents],
+            [form_from_type(c, depth + 1) for c in type_.contents],
             type_.fields,
             parameters=type_._parameters,
         )
@@ -281,7 +294,7 @@ def from_type(type_: ak.types.Type) -> Form:
         return ak.forms.UnionForm(
             "i8",
             "i64",
-            [from_type(c) for c in type_.contents],
+            [form_from_type(c, depth + 1) for c in type_.contents],
             parameters=type_._parameters,
         )
     elif isinstance(type_, ak.types.UnknownType):
@@ -293,6 +306,10 @@ def from_type(type_: ak.types.Type) -> Form:
         )
     else:
         raise TypeError(f"unsupported type {type_!r}")
+
+
+def from_type(type_: ak.types.Type) -> Form:
+    return form_from_type(type_, 0)
 
 
 def _expand_braces(text, seen=None):

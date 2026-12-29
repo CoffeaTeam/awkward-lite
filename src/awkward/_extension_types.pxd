@@ -15,6 +15,12 @@ cdef inline void publish() noexcept:
     atomic_thread_fence(memory_order_release)
 
 
+# Recursive C functions raise no RecursionError when they run out of stack. A level of
+# nested layouts takes up to 2 kB (in slices), and the smallest stacks have 1 MB.
+cdef enum:
+    MAX_NESTING = 400
+
+
 cdef extern from "Python.h":
     int PyErr_CheckSignals() except -1
 

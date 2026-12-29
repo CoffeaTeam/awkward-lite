@@ -100,3 +100,31 @@ def test_unique_of_lists_with_missing_values():
             ),
         )
         assert ak._do.unique(layout, axis=-1).to_list() == expected
+
+
+def test_unique_of_lists_with_only_missing_values():
+    # some of the offsets were not initialized
+    lists = [[None], [2], [None], [1, 1], [None, None]] * 20
+    out = ak._do.unique(ak.Array(lists).layout, axis=-1)
+    assert ak.is_valid(out)
+    assert ak.drop_none(out).to_list() == [[], [2], [], [1], []] * 20
+
+
+def test_unique_of_strings_with_missing_values():
+    array = ak.Array([["a", "a"], ["a"], [""], [None, ""]])
+    assert ak._do.unique(array.layout, axis=-1).to_list() == ["", "a", None]
+
+
+def test_index_of_memory_that_is_not_aligned():
+    def shifted(values):
+        data = np.array(values, np.int64)
+        out = np.ndarray(data.shape, data.dtype, bytearray(data.nbytes + 1), offset=1)
+        out[:] = data
+        assert not out.flags.aligned
+        return out
+
+    layout = ak.contents.ListOffsetArray(
+        ak.index.Index64(shifted([1, 3, 6])), ak.contents.NumpyArray(np.arange(6))
+    )
+    assert (ak.Array(layout) + 1).to_list() == [[2, 3], [4, 5, 6]]
+    assert (ak.Array(layout) + ak.Array(layout)).to_list() == [[2, 4], [6, 8, 10]]

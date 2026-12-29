@@ -1038,7 +1038,8 @@ cdef class IndexedOptionArray(Content):
 
         out = next._unique(
             negaxis,
-            starts,
+            # a list of missing values only is empty in `next`
+            nextoffsets[:-1],
             nextoffsets,
             outlength,
         )
@@ -1067,7 +1068,8 @@ cdef class IndexedOptionArray(Content):
                 nextoutindex, out, parameters=self._parameters
             )
 
-        if isinstance(out, ListOffsetArray):
+        # the offsets of strings are those of their characters
+        if isinstance(out, ListOffsetArray) and not (<Content>out).is_string_like():
             # `unique_next_index_and_offsets` looks at one more than there are
             newnulls = Index64.zeros(self._index.length_() + 1, self._backend.nplike)
             _len_newnulls = Index64.empty(1, self._backend.nplike)
@@ -1121,7 +1123,7 @@ cdef class IndexedOptionArray(Content):
                 newoffsets, out, parameters=self._parameters
             )
 
-        if isinstance(out, NumpyArray):
+        if isinstance(out, (NumpyArray, ListOffsetArray)):
             nextoutindex = Index64.empty(
                 out.length + 1,
                 self._backend.nplike,

@@ -5,7 +5,7 @@ from __future__ import annotations
 cimport cython
 cimport numpy as cnp
 
-from awkward._extension_types cimport allow_patching
+from awkward._extension_types cimport MAX_NESTING, allow_patching
 from awkward._nplikes.array_like cimport ArrayOperators
 
 import operator
@@ -902,6 +902,12 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                 # remainder of the sequence against this shape.
                 def populate_shape_and_items(node, dim):
                     nonlocal has_seen_leaf
+
+                    # compiled functions that call themselves can run out of stack
+                    if dim > MAX_NESTING:
+                        raise RecursionError(
+                            f"sequence is nested more than {MAX_NESTING} levels deep"
+                        )
 
                     # If we've already computed the shape,
                     # ensure this item matches!

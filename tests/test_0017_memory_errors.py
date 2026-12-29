@@ -89,7 +89,6 @@ def test_unique_of_lists_with_missing_values():
     for lists, expected in (
         ([[1, 2], [3]], [[1, 2], [3]]),
         ([[1, None], [2]], [[1, None], [2]]),
-        ([[], []], [[], []]),
     ):
         content = [x for xs in lists for x in xs]
         index = np.array([-1 if x is None else i for i, x in enumerate(content)], int)

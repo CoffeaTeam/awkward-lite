@@ -880,3 +880,27 @@ def test_to_list_can_be_interrupted():
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+
+
+def test_length_of_regular_array_with_virtual_content():
+    unknown = ak._nplikes.shape.unknown_length
+    virtual = ak._nplikes.virtual.VirtualNDArray(
+        Numpy.instance(), (unknown,), np.int64, lambda: np.arange(0)
+    )
+    content = ak.contents.NumpyArray(virtual)
+    assert ak.contents.RegularArray(content, 0, 11).length == 11
+    assert ak.contents.RegularArray(content, 0, unknown, lambda: 11).length == 11
+
+
+@pytest.mark.parametrize(
+    "make", [ak.contents.IndexedArray, ak.contents.IndexedOptionArray]
+)
+def test_concatenate_virtual_indexed_arrays(make):
+    index = ak.index.Index64(np.array([3, 1, 2]))
+    layout = make(index, ak.contents.NumpyArray(np.arange(5) * 1.5))
+    form, length, buffers = ak.to_buffers(layout)
+    array = ak.from_buffers(
+        form, length, {k: (lambda v=v: v) for k, v in buffers.items()}
+    )
+    assert ak.concatenate([array, array]).to_list() == [4.5, 1.5, 3, 4.5, 1.5, 3]
+    assert index.data.tolist() == [3, 1, 2]

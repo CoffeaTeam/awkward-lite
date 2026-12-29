@@ -65,7 +65,15 @@ cdef object _calculate_regulararray_length(
     Content content, object size, object zeros_length, bint materialize=False
 ):
     length = content.length_() if materialize else content.maybe_length()
-    if length is unknown_length or size is unknown_length:
+    if (
+        length is unknown_length
+        and content._backend.known_data
+        and zeros_length is not unknown_length
+        and size == 0
+    ):
+        # it does not depend on a content that is not loaded yet
+        return zeros_length
+    elif length is unknown_length or size is unknown_length:
         return unknown_length
     elif size != 0:
         return length // size  # floor division

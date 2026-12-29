@@ -14,7 +14,7 @@ from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.recordarray cimport RecordArray
-from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.regulararray cimport RegularArray, new_regulararray
 from awkward.contents.unionarray cimport UnionArray
 from awkward.contents.unmaskedarray cimport UnmaskedArray
 from awkward.index cimport Index, Index64, last_of
@@ -690,5 +690,5 @@ cpdef Content getitem_next_array_wrap(
         size = shape[i]
         if size is None:
             size = 1
-        outcontent = RegularArray(outcontent, size, length, parameters=None)
+        outcontent = new_regulararray(outcontent, size, length, None)
     return outcontent

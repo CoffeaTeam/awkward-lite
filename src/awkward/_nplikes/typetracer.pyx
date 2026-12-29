@@ -328,7 +328,7 @@ cdef class TypeTracerArray(ArrayOperators):
 
     cdef object call_ufunc(self, object ufunc, object one, object two):
         # NumPy would find out that TypeTracer has to do this
-        cdef type x = type(one), y = type(two)
+        x, y = type(one), type(two)
         if (x is TypeTracerArray or x is int or x is float) and (
             y is TypeTracerArray or y is int or y is float
         ):

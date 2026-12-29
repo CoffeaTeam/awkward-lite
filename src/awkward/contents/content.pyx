@@ -28,7 +28,7 @@ from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.recordarray cimport RecordArray
-from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.regulararray cimport RegularArray, new_regulararray
 from awkward.index cimport Index, Index64, empty_index64
 
 import copy
@@ -764,12 +764,7 @@ cdef class Content(Meta):
             # set propagated named axis
             named_axis.mapping = _named_axis
 
-            next = RegularArray(
-                this,
-                this.length,
-                1,
-                parameters=None,
-            )
+            next = new_regulararray(this, (<Content>this).length_(), 1, None)
 
             out = next._getitem_next(nextwhere[0], nextwhere[1:], None)
 

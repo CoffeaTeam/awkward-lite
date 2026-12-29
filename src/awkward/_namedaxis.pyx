@@ -325,6 +325,9 @@ def _named_axis_to_positional_axis(
         >>> _named_axis_to_positional_axis({"x": 0, "y": 1, "z": 2}, "x")
         0
     """
+    if type(axis) is int:
+        return axis
+
     if _is_valid_named_axis(axis):
         if axis not in named_axis:
             raise ValueError(f"{axis=} not found in {named_axis=} mapping.")

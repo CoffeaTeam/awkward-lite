@@ -64,6 +64,8 @@ def regularize_axis(axis: Any, none_allowed: bool = True) -> int | None:
     """
     This function's main purpose is to convert [np,cp,...].array(0) to 0.
     """
+    if type(axis) is int:
+        return axis
     if is_integer_like(axis):
         if is_array_like(axis):
             regularized_axis = int(axis)

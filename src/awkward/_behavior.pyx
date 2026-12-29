@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._meta.meta cimport Meta
+
 from collections import ChainMap
 from collections.abc import Callable, Mapping
 
@@ -32,31 +34,34 @@ def overlay_behavior(behavior: Mapping | None) -> Mapping:
         return ChainMap(behavior, ak.behavior)  # type: ignore[arg-type]
 
 
-def get_array_class(layout: Content, behavior: Mapping | None) -> type[Array]:
-    from awkward.highlevel import Array
+cdef object class_from_behavior(object key, object behavior, object base):
+    cls = overlay_behavior(behavior).get(key)
+    return cls if isinstance(cls, type) and issubclass(cls, base) else None
 
-    behavior = overlay_behavior(behavior)
-    list_name = layout.parameter("__list__")
+
+def get_array_class(layout: Content, behavior: Mapping | None) -> type[Array]:
+    cdef Meta meta = layout
+    Array = highlevel_types()[0]
+
+    list_name = meta.get_parameter("__list__")
     if isinstance(list_name, str):
-        cls = behavior.get(list_name)
-        if isinstance(cls, type) and issubclass(cls, Array):
+        cls = class_from_behavior(list_name, behavior, Array)
+        if cls is not None:
             return cls
-    deep_list_record_name = layout.purelist_parameters("__record__", "__list__")
+    deep_list_record_name = meta.outer_parameters(("__record__", "__list__"))
     if isinstance(deep_list_record_name, str):
-        cls = behavior.get(("*", deep_list_record_name))
-        if isinstance(cls, type) and issubclass(cls, Array):
+        cls = class_from_behavior(("*", deep_list_record_name), behavior, Array)
+        if cls is not None:
             return cls
     return Array
 
 
 def get_record_class(layout: Record, behavior: Mapping | None) -> type[HighLevelRecord]:
-    from awkward.highlevel import Record
-
-    behavior = overlay_behavior(behavior)
+    Record = highlevel_types()[1]
     rec = layout.parameter("__record__")
     if isinstance(rec, str):
-        cls = behavior.get(rec)
-        if isinstance(cls, type) and issubclass(cls, Record):
+        cls = class_from_behavior(rec, behavior, Record)
+        if cls is not None:
             return cls
     return Record
 

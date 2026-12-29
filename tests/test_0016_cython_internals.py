@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import abc
 import collections
 import copy
 import gc
@@ -276,7 +277,7 @@ def test_contents_refuse_an_index_with_swapped_bytes():
 
 
 def test_python_subclass_of_index():
-    class PythonIndex(ak.index.Index):
+    class PythonIndex(ak.index.Index, metaclass=abc.ABCMeta):
         pass
 
     content = ak.contents.NumpyArray(np.arange(3))

@@ -176,8 +176,8 @@ cdef object last_of(Index self):
 
 cdef Index new_like(Index self, object data):
     """An Index of the same type, for a contiguous part of the data."""
-    cdef type cls = type(self)
-    cdef Index out = <Index>cls.__new__(cls)
+    cls = type(self)
+    cdef Index out = cls.__new__(cls)
     out._data = data
     out._nplike = self._nplike
     out._metadata = self._metadata

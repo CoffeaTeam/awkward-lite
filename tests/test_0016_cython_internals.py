@@ -419,3 +419,44 @@ def test_values_that_are_set_later_from_many_threads():
     for thread in threads:
         thread.join()
     assert errors == []
+
+
+@pytest.mark.thread_unsafe(reason="starts its own threads")
+def test_virtual_arrays_are_loaded_from_many_threads():
+    # a thread must not find that the array is missing, and then a generator that
+    # another thread has already replaced
+    num_threads = 6
+    barrier = threading.Barrier(num_threads)
+    unknown = ak._nplikes.shape.unknown_length
+    arrays = [
+        ak._nplikes.virtual.VirtualNDArray(
+            Numpy.instance(),
+            (unknown,),
+            np.dtype(np.int64),
+            lambda i=i: np.arange(i),
+            shape_generator,
+        )
+        for i in range(300)
+        for shape_generator in (None, lambda i=i: (i,))
+    ]
+    results = [[] for _ in range(num_threads)]
+    errors = []
+
+    def work(out):
+        try:
+            for array in arrays:
+                barrier.wait()
+                assert array[1:].shape == (max(0, array.shape[0] - 1),)
+                out.append(array.materialize())
+        except Exception as err:
+            errors.append(err)
+            barrier.abort()
+
+    threads = [threading.Thread(target=work, args=(out,)) for out in results]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    for loaded in zip(*results, strict=True):
+        assert all(x is loaded[0] for x in loaded)

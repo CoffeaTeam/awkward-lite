@@ -6,7 +6,8 @@ cimport cython
 cimport numpy as cnp
 from libc.string cimport memcmp
 
-from awkward._meta.meta cimport allow_patching, publish
+from awkward._extension_types cimport allow_patching, publish
+from awkward._nplikes.typetracer cimport TypeTracerArray
 
 import copy
 import copyreg
@@ -25,6 +26,8 @@ from awkward._typing import Any, DType, Final, Self, cast
 
 np: Final = NumpyMetadata.instance()
 numpy: Final = Numpy.instance()
+typetracer: Final = TypeTracer.instance()
+_longlong_num: Final[int] = np.dtype(np.longlong).num
 
 
 _dtype_to_form: Final[dict[DType, str]] = {
@@ -88,6 +91,16 @@ cdef int tag_of_array(cnp.ndarray data) noexcept:
         return INDEXU8
     else:
         return 0
+
+
+cdef int tag_of_tracer(TypeTracerArray data) except -1:
+    """The same for a typetracer array"""
+    if len(data._shape) != 1:
+        return 0
+    dtype = data._dtype
+    if not dtype.isnative or dtype.num == _longlong_num:
+        return 0
+    return dtype_to_tag.get((dtype.kind, dtype.itemsize), 0)
 
 
 cdef type class_of(int tag):
@@ -201,9 +214,18 @@ cdef class Index:
 
         if type(data) is cnp.ndarray and self._nplike is numpy:
             tag = tag_of_array(<cnp.ndarray>data)
+        elif type(data) is TypeTracerArray and self._nplike is typetracer:
+            tag = tag_of_tracer(<TypeTracerArray>data)
         if tag != 0 and (self.tag == 0 or self.tag == tag):
-            self._data = data
-            self.real = True
+            if type(data) is cnp.ndarray:
+                self._data = data
+                self.real = True
+            else:
+                # Not the same object: its form key and report can be changed
+                (<TypeTracerArray>data).mark_shape()
+                self._data = (<TypeTracerArray>data).with_shape(
+                    (<TypeTracerArray>data)._shape
+                )
         else:
             # We don't care about F, C (it's one dimensional), but we do need
             # the array to be contiguous. This should _not_ return a copy if already
@@ -279,8 +301,13 @@ cdef class Index:
         return self._nplike.memory_ptr(self._data)
 
     cdef object length_(self):
+        cdef TypeTracerArray data
         if self.real:
             return cnp.PyArray_DIM(<cnp.ndarray>self._data, 0)
+        elif isinstance(self._data, TypeTracerArray):
+            data = <TypeTracerArray>self._data
+            data.mark_shape()
+            return data._shape[0]
         else:
             return self._data.shape[0]
 
@@ -510,5 +537,3 @@ cdef class Index64(Index):
 
 for _cls in (Index, Index8, IndexU8, Index32, IndexU32, Index64):
     allow_patching(_cls)
-
-_longlong_num: Final[int] = np.dtype(np.longlong).num

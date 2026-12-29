@@ -4,9 +4,10 @@ from __future__ import annotations
 
 cimport numpy as cnp
 
+from awkward._extension_types cimport allow_patching
 from awkward._backends.backend cimport Backend
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_NUMPY, Meta, allow_patching
+from awkward._meta.meta cimport IS_NUMPY, Meta
 from awkward.contents.content cimport Content
 from awkward.index cimport Index
 

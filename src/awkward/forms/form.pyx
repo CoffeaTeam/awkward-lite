@@ -4,6 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
+from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport (
     IS_INDEXED,
     IS_LIST,
@@ -15,7 +16,6 @@ from awkward._meta.meta cimport (
     IS_UNKNOWN,
     IS_UNMASKED,
     Meta,
-    allow_patching,
     field_to_index,
     has_field,
     index_to_field,

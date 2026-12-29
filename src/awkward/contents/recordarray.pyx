@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
+from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_RECORD, Meta, allow_patching, field_to_index, has_field, index_to_field, select_content
+from awkward._meta.meta cimport (
+    IS_RECORD,
+    Meta,
+    field_to_index,
+    has_field,
+    index_to_field,
+    select_content,
+)
 cimport numpy as cnp
 
 from awkward._backends.backend cimport Backend

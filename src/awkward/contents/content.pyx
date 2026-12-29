@@ -4,9 +4,16 @@ from __future__ import annotations
 
 cimport cython
 
+from awkward._extension_types cimport allow_patching, publish
 from awkward._backends.backend cimport Backend
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_INDEXED, IS_LIST, IS_NUMPY, IS_RECORD, Meta, allow_patching, publish
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_LIST,
+    IS_NUMPY,
+    IS_RECORD,
+    Meta,
+)
 from awkward.index cimport (
     Index,
     Index64,

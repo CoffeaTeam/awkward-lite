@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_LIST, Meta, allow_patching
+from awkward._meta.meta cimport IS_LIST, Meta
 from awkward.contents.content cimport Content, check_string_content
 from awkward._backends.backend cimport Backend
 from awkward.index cimport (

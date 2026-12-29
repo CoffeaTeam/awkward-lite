@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+cimport cython
+cimport numpy as cnp
+
+from awkward._extension_types cimport allow_patching
+from awkward._nplikes.array_like cimport ArrayOperators
+
 from collections.abc import Callable, Collection, Iterator, Sequence, Set
 from functools import lru_cache
 from numbers import Number
@@ -20,7 +26,6 @@ from awkward._nplikes.numpy_like import (
 )
 from awkward._nplikes.placeholder import PlaceholderArray
 from awkward._nplikes.shape import ShapeItem, unknown_length
-from awkward._operators import NDArrayOperatorsMixin
 from awkward._regularize import is_integer, is_non_string_like_sequence
 from awkward._typing import (
     TYPE_CHECKING,
@@ -51,18 +56,29 @@ def is_unknown_length(array: Any) -> bool:
     return array is unknown_length
 
 
-def is_unknown_scalar(array: Any) -> TypeGuard[TypeTracerArray]:
-    return isinstance(array, TypeTracerArray) and array.ndim == 0
-
-
-def is_unknown_integer(array: Any) -> TypeGuard[TypeTracerArray]:
-    return cast(
-        bool, is_unknown_scalar(array) and np.issubdtype(array.dtype, np.integer)
+cpdef bint is_unknown_scalar(object array) except -1:
+    return (
+        isinstance(array, TypeTracerArray)
+        and len((<TypeTracerArray>array)._shape) == 0
     )
 
 
-def is_unknown_array(array: Any) -> TypeGuard[TypeTracerArray]:
-    return isinstance(array, TypeTracerArray) and array.ndim > 0
+cdef bint is_integer_dtype(object dtype) except -1:
+    """`np.issubdtype(dtype, np.integer)`, which includes time differences"""
+    return (<cnp.dtype>dtype).kind in (c"i", c"u", c"m")
+
+
+cpdef bint is_unknown_integer(object array) except -1:
+    return is_unknown_scalar(array) and is_integer_dtype(
+        (<TypeTracerArray>array)._dtype
+    )
+
+
+cpdef bint is_unknown_array(object array) except -1:
+    return (
+        isinstance(array, TypeTracerArray)
+        and len((<TypeTracerArray>array)._shape) > 0
+    )
 
 
 T = TypeVar("T")
@@ -237,20 +253,50 @@ class TypeTracerReport:
         return list(out)
 
 
-class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
-    _dtype: numpy.dtype
-    _shape: tuple[ShapeItem, ...]
+cdef TypeTracerArray new_tracer(
+    object dtype, tuple shape, object form_key=None, object report=None
+):
+    """`TypeTracerArray._new` for a dtype object, and int or unknown lengths"""
+    cdef TypeTracerArray self = TypeTracerArray.__new__(TypeTracerArray)
+    self._dtype = dtype
+    self._shape = shape
+    self.key = form_key
+    self.touch_report = report
+    return self
 
+
+cdef TypeTracerArray make_tracer(
+    object dtype, object shape, object form_key=None, object report=None
+):
+    """`TypeTracerArray._new`"""
+    if type(shape) is tuple and isinstance(dtype, cnp.dtype):
+        for dim in <tuple>shape:
+            if dim is not unknown_length and type(dim) is not int:
+                break
+        else:
+            return new_tracer(dtype, shape, form_key, report)
+    return TypeTracerArray._new(dtype, shape, form_key, report)
+
+
+class _CTypes:
+    data = 0
+
+
+cdef class TypeTracerArray(ArrayOperators):
     runtime_typechecks = True
 
-    def __new__(cls, *args, **kwargs):
+    def __init__(self, *args, **kwargs):
         raise TypeError(
             "internal_error: the `TypeTracer` nplike's `TypeTracerArray` object should never be directly instantiated"
         )
 
     def __reduce__(self):
-        # Fix pickling, as we ban `__new__`
-        return object.__new__, (type(self),), vars(self)
+        return TypeTracerArray._new, (
+            self._dtype,
+            self._shape,
+            self.form_key,
+            self.report,
+        )
 
     @classmethod
     def _new(
@@ -260,10 +306,6 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
         form_key: str | None = None,
         report: TypeTracerReport | None = None,
     ):
-        self = super().__new__(cls)
-        self.form_key = form_key
-        self.report = report
-
         if cls.runtime_typechecks:
             if not isinstance(shape, tuple):
                 raise TypeError("typetracer shape must be a tuple")
@@ -271,10 +313,27 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
                 raise TypeError("typetracer shape must be integers or unknown-length")
             if not isinstance(dtype, np.dtype):
                 raise TypeError("typetracer dtype must be an instance of np.dtype")
-        self._shape = tuple(dim if dim is unknown_length else int(dim) for dim in shape)
-        self._dtype = dtype
-
+        shape = tuple([dim if dim is unknown_length else int(dim) for dim in shape])
+        self = new_tracer(dtype, shape)
+        self.form_key = form_key
+        self.report = report
         return self
+
+    cdef TypeTracerArray with_shape(self, tuple shape):
+        cdef TypeTracerArray out = new_tracer(self._dtype, shape)
+        with cython.critical_section(self):
+            out.key = self.key
+            out.touch_report = self.touch_report
+        return out
+
+    cdef object call_ufunc(self, object ufunc, object one, object two):
+        # NumPy would find out that TypeTracer has to do this
+        cdef type x = type(one), y = type(two)
+        if (x is TypeTracerArray or x is int or x is float) and (
+            y is TypeTracerArray or y is int or y is float
+        ):
+            return tracer.apply_ufunc(ufunc, "__call__", (one, two), {})
+        return ufunc(one, two)
 
     def __repr__(self):
         dtype = repr(self._dtype)
@@ -286,9 +345,7 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
 
     @property
     def T(self) -> Self:
-        return TypeTracerArray._new(
-            self.dtype, self._shape[::-1], self.form_key, self.report
-        )
+        return self.with_shape(self._shape[::-1])
 
     @property
     def dtype(self) -> DType:
@@ -303,7 +360,7 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
 
     @property
     def shape(self) -> tuple[ShapeItem, ...]:
-        self.touch_shape()
+        self.mark_shape()
         return self._shape
 
     @property
@@ -315,40 +372,66 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
     @property
     def inner_shape(self) -> tuple[ShapeItem, ...]:
         if len(self._shape) > 1:
-            self.touch_shape()
+            self.mark_shape()
         return self._shape[1:]
 
     @property
     def form_key(self) -> str | None:
-        return self._form_key
+        with cython.critical_section(self):
+            return self.key
 
     @form_key.setter
     def form_key(self, value: str | None):
         if value is not None and not isinstance(value, str):
             raise TypeError("form_key must be None or a string")
-        self._form_key = value
+        with cython.critical_section(self):
+            self.key = value
 
     @property
     def report(self) -> TypeTracerReport | None:
-        return self._report
+        with cython.critical_section(self):
+            return self.touch_report
 
     @report.setter
     def report(self, value: TypeTracerReport | None):
         if value is not None and not isinstance(value, TypeTracerReport):
             raise TypeError("report must be None or a TypeTracerReport")
-        self._report = value
+        with cython.critical_section(self):
+            self.touch_report = value
+
+    @property
+    def _form_key(self):
+        return self.form_key
+
+    @property
+    def _report(self):
+        return self.report
+
+    cdef int mark_shape(self) except -1:
+        with cython.critical_section(self):
+            report = self.touch_report
+            key = self.key
+        if report is not None:
+            report.touch_shape(key)
+        return 0
+
+    cdef int mark_data(self) except -1:
+        with cython.critical_section(self):
+            report = self.touch_report
+            key = self.key
+        if report is not None:
+            report.touch_data(key)
+        return 0
 
     def touch_shape(self):
-        if self._report is not None:
-            self._report.touch_shape(self._form_key)
+        self.mark_shape()
 
     def touch_data(self):
-        if self._report is not None:
-            self._report.touch_data(self._form_key)
+        self.mark_data()
 
     @property
     def nplike(self) -> TypeTracer:
-        return TypeTracer.instance()
+        return tracer
 
     @property
     def ndim(self) -> int:
@@ -372,17 +455,12 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
             shape = (*self._shape[:-1], last)
         else:
             shape = self._shape
-        return self._new(
-            dtype, shape=shape, form_key=self._form_key, report=self._report
-        )
+        cdef TypeTracerArray out = self.with_shape(shape)
+        out._dtype = dtype
+        return out
 
     def forget_length(self) -> Self:
-        return self._new(
-            self._dtype,
-            (unknown_length, *self._shape[1:]),
-            self._form_key,
-            self._report,
-        )
+        return self.with_shape((unknown_length, *self._shape[1:]))
 
     def __iter__(self):
         raise AssertionError(
@@ -394,12 +472,9 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
             "Bug in Awkward Array: cannot convert TypeTracerArray into a concrete array"
         )
 
-    class _CTypes:
-        data = 0
-
     @property
     def ctypes(self):
-        return self._CTypes
+        return _CTypes
 
     def __len__(self):
         raise AssertionError(
@@ -414,6 +489,31 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
         | tuple[SupportsIndex | slice | EllipsisType | ArrayLike, ...]
         | ArrayLike,
     ) -> Self:
+        cdef TypeTracerArray index
+        # The usual indexes of one-dimensional buffers; what follows is for all of them
+        if len(self._shape) > 0 and not isinstance(key, tuple):
+            if isinstance(key, slice):
+                self.mark_shape()
+                length = self._shape[0]
+                if length is not unknown_length:
+                    length = tracer.derive_slice_for_length(key, length)[3]
+                return self.with_shape((length, *self._shape[1:]))
+            elif isinstance(key, int):
+                self.mark_data()
+                return self.with_shape(self._shape[1:])
+            elif isinstance(key, TypeTracerArray):
+                index = <TypeTracerArray>key
+                if is_integer_dtype(index._dtype) or (
+                    (<cnp.dtype>index._dtype).kind == c"b" and len(index._shape) == 1
+                ):
+                    index.mark_data()
+                    self.mark_data()
+                    if (<cnp.dtype>index._dtype).kind == c"b":
+                        shape = (unknown_length,)
+                    else:
+                        shape = index._shape
+                    return self.with_shape(shape + self._shape[1:])
+
         if not isinstance(key, tuple):
             key = (key,)
 
@@ -530,12 +630,7 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
         broadcast_shape = tuple(i for p in result_shape_parts for i in p)
         result_shape = broadcast_shape + tuple(iter_shape)
 
-        return self._new(
-            self._dtype,
-            result_shape,
-            self._form_key,
-            self._report,
-        )
+        return self.with_shape(result_shape)
 
     def __setitem__(
         self,
@@ -551,7 +646,7 @@ class TypeTracerArray(NDArrayOperatorsMixin, ArrayLike, metaclass=NominalMeta):
             raise ValueError("cannot assign shape larger than destination")
 
     def copy(self):
-        self.touch_data()
+        self.mark_data()
         return self
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
@@ -594,12 +689,12 @@ def _scalar_type_of(obj) -> DType:
 
 def try_touch_data(array: Any):
     if isinstance(array, TypeTracerArray):
-        array.touch_data()
+        (<TypeTracerArray>array).mark_data()
 
 
 def try_touch_shape(array: Any):
     if isinstance(array, TypeTracerArray):
-        array.touch_shape()
+        (<TypeTracerArray>array).mark_shape()
 
 
 @register_nplike
@@ -642,33 +737,32 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         args: Sequence[Any],
         kwargs: dict[str, Any] | None = None,
     ) -> TypeTracerArray | tuple[TypeTracerArray, ...]:
+        cdef list shapes = [], dtypes = []
         for x in args:
             try_touch_data(x)
 
         # Unwrap options, assume they don't occur
         args = [x.content if isinstance(x, MaybeNone) else x for x in args]
         # Determine input argument dtypes
-        input_arg_dtypes = [self._get_nep_50_dtype(obj) for obj in args]
+        for x in args:
+            if isinstance(x, TypeTracerArray):
+                dtypes.append((<TypeTracerArray>x)._dtype)
+            else:
+                dtypes.append(self._get_nep_50_dtype(x))
         # Resolve these for the given ufunc
-        arg_dtypes = tuple(input_arg_dtypes + [None] * ufunc.nout)
-        resolved_dtypes = ufunc.resolve_dtypes(arg_dtypes)
-        # Interpret the arguments under these dtypes
-        resolved_args = [
-            self.asarray(arg, dtype=dtype)
-            for arg, dtype in zip(args, resolved_dtypes[: len(args)], strict=True)
-        ]
+        result_dtypes = resolve_ufunc(ufunc, dtypes)
+        for x in args:
+            if type(x) is float or type(x) is int:
+                shapes.append(())
+            else:
+                shapes.append((<TypeTracerArray>self.asarray(x))._shape)
         # Broadcast to ensure all-scalar or all-nd-array
-        broadcasted_args = self.broadcast_arrays(*resolved_args)
-        broadcasted_shape = broadcasted_args[0].shape
-        result_dtypes = resolved_dtypes[ufunc.nin :]
+        shape = broadcast_shapes(shapes)
 
         if len(result_dtypes) == 1:
-            return TypeTracerArray._new(result_dtypes[0], shape=broadcasted_shape)
+            return make_tracer(result_dtypes[0], shape)
         else:
-            return tuple(
-                TypeTracerArray._new(dtype, shape=broadcasted_shape)
-                for dtype in result_dtypes
-            )
+            return tuple([make_tracer(dtype, shape) for dtype in result_dtypes])
 
     def _apply_ufunc_legacy(
         self,
@@ -711,10 +805,10 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             result_dtypes = [x.dtype for x in proxy_result]
 
         if len(result_dtypes) == 1:
-            return TypeTracerArray._new(result_dtypes[0], shape=broadcasted_shape)
+            return make_tracer(result_dtypes[0], broadcasted_shape)
         else:
             return tuple(
-                TypeTracerArray._new(dtype, shape=broadcasted_shape)
+                make_tracer(dtype, broadcasted_shape)
                 for dtype in result_dtypes
             )
 
@@ -752,25 +846,22 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         if isinstance(obj, ak.index.Index):
             obj = obj.data
 
+        cdef TypeTracerArray array, out
         if isinstance(obj, TypeTracerArray):
-            form_key = obj._form_key
-            report = obj._report
-
+            array = <TypeTracerArray>obj
             if dtype is None:
-                return obj
-            elif dtype == obj.dtype:
-                return TypeTracerArray._new(
-                    dtype, obj.shape, form_key=form_key, report=report
-                )
+                return array
+            elif dtype == array._dtype:
+                array.mark_shape()
             elif copy is False:
                 raise ValueError(
                     "asarray was called with copy=False for an array of a different dtype"
                 )
             else:
-                try_touch_data(obj)
-                return TypeTracerArray._new(
-                    dtype, obj.shape, form_key=form_key, report=report
-                )
+                array.mark_data()
+            out = array.with_shape(array._shape)
+            out._dtype = dtype
+            return out
         else:
             # Convert NumPy generics to scalars
             if isinstance(obj, np.generic):
@@ -789,11 +880,11 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                     )
                 else:
                     out_dtype = obj.dtype if dtype is None else dtype
-                    return TypeTracerArray._new(out_dtype, ak._util.maybe_shape_of(obj))
+                    return make_tracer(out_dtype, ak._util.maybe_shape_of(obj))
             # Python objects
             elif isinstance(obj, (Number, bool)):
                 as_array = numpy.asarray(obj)
-                return TypeTracerArray._new(as_array.dtype, ())
+                return make_tracer(as_array.dtype, ())
 
             elif is_non_string_like_sequence(obj):
                 shape: list[ShapeItem] = []
@@ -837,18 +928,17 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                 populate_shape_and_items(obj, 1)
                 if dtype is None:
                     dtype = numpy.result_type(*flat_items)
-                return TypeTracerArray._new(dtype, shape=tuple(shape))
+                return make_tracer(dtype, tuple(shape))
             else:
                 as_array = numpy.asarray(obj)
-                return TypeTracerArray._new(as_array.dtype, ())
+                return make_tracer(as_array.dtype, ())
 
     def ascontiguousarray(
         self, x: TypeTracerArray | PlaceholderArray
     ) -> TypeTracerArray | PlaceholderArray:
         assert isinstance(x, TypeTracerArray)
-        return TypeTracerArray._new(
-            x.dtype, shape=x.shape, form_key=x.form_key, report=x.report
-        )
+        (<TypeTracerArray>x).mark_shape()
+        return (<TypeTracerArray>x).with_shape((<TypeTracerArray>x)._shape)
 
     def frombuffer(
         self, buffer, *, dtype: DTypeLike | None = None, count: ShapeItem = -1
@@ -879,7 +969,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             dtype = np.dtype(np.finfo(float).dtype)
         else:
             dtype = np.dtype(dtype)
-        return TypeTracerArray._new(dtype, shape)
+        return make_tracer(dtype, shape)
 
     def ones(
         self,
@@ -893,7 +983,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             dtype = np.dtype(np.finfo(float).dtype)
         else:
             dtype = np.dtype(dtype)
-        return TypeTracerArray._new(dtype, shape)
+        return make_tracer(dtype, shape)
 
     def empty(
         self,
@@ -907,7 +997,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             dtype = np.dtype(np.finfo(float).dtype)
         else:
             dtype = np.dtype(dtype)
-        return TypeTracerArray._new(dtype, shape)
+        return make_tracer(dtype, shape)
 
     def full(
         self,
@@ -920,7 +1010,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         if not isinstance(shape, tuple):
             shape = (shape,)
         dtype = _scalar_type_of(fill_value) if dtype is None else np.dtype(dtype)
-        return TypeTracerArray._new(dtype, shape)
+        return make_tracer(dtype, shape)
 
     def zeros_like(
         self, x: TypeTracerArray | PlaceholderArray, *, dtype: DTypeLike | None = None
@@ -932,9 +1022,9 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         else:
             dtype = np.dtype(dtype)
         if is_unknown_scalar(x):
-            return TypeTracerArray._new(dtype, shape=())
+            return make_tracer(dtype, ())
         else:
-            return TypeTracerArray._new(dtype, shape=x.shape)
+            return make_tracer(dtype, x.shape)
 
     def ones_like(
         self, x: TypeTracerArray | PlaceholderArray, *, dtype: DTypeLike | None = None
@@ -981,7 +1071,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             dtype = np.dtype(np.iinfo(int).dtype)
         else:
             dtype = np.dtype(dtype)
-        return TypeTracerArray._new(dtype, (length,))
+        return make_tracer(dtype, (length,))
 
     def meshgrid(
         self, *arrays: TypeTracerArray, indexing: Literal["xy", "ij"] = "xy"
@@ -997,7 +1087,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             shape[:2] = shape[1], shape[0]
 
         dtype = numpy.result_type(*arrays)
-        return [TypeTracerArray._new(dtype, shape=tuple(shape)) for _ in arrays]
+        return [make_tracer(dtype, tuple(shape)) for _ in arrays]
 
     ############################ testing
 
@@ -1031,12 +1121,12 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             raise ValueError("x.size should equal sorter.size")
 
         # `searchsorted` returns insertion indices, not values from `x`.
-        return TypeTracerArray._new(np.dtype(np.intp), (values.size,))
+        return make_tracer(np.dtype(np.intp), (values.size,))
 
     ############################ manipulation
     def shape_item_as_index(self, x1: ShapeItem) -> IndexType:
         if x1 is unknown_length:
-            return TypeTracerArray._new(np.dtype(np.int64), shape=())
+            return make_tracer(np.dtype(np.int64), ())
         elif isinstance(x1, int):
             return x1
         else:
@@ -1144,7 +1234,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             return start, stop, step, self.index_as_shape_item(slice_length)
 
     def broadcast_shapes(self, *shapes: tuple[ShapeItem, ...]) -> tuple[ShapeItem, ...]:
-        return _broadcast_shapes(*shapes)
+        return broadcast_shapes(list(shapes))
 
     def broadcast_arrays(self, *arrays: TypeTracerArray) -> list[TypeTracerArray]:
         for x in arrays:
@@ -1154,10 +1244,9 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         if len(arrays) == 0:
             return []
 
-        shapes = [x.shape for x in arrays]
-        shape = self.broadcast_shapes(*shapes)
+        shape = broadcast_shapes([(<TypeTracerArray>x)._shape for x in arrays])
 
-        return [TypeTracerArray._new(x.dtype, shape=shape) for x in arrays]
+        return [new_tracer((<TypeTracerArray>x)._dtype, shape) for x in arrays]
 
     def broadcast_to(
         self, x: TypeTracerArray, shape: tuple[ShapeItem, ...]
@@ -1179,7 +1268,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                 continue
             if intended != result:
                 raise ValueError
-        return TypeTracerArray._new(x.dtype, shape=new_shape)
+        return make_tracer(x.dtype, new_shape)
 
     def reshape(
         self,
@@ -1231,7 +1320,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                     new_shape[i] = size // new_size
                 break
 
-        return TypeTracerArray._new(x.dtype, tuple(new_shape), x.form_key, x.report)
+        return make_tracer(x.dtype, tuple(new_shape), x.form_key, x.report)
 
     def cumsum(
         self,
@@ -1243,16 +1332,16 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
         if axis is None:
-            return TypeTracerArray._new(x.dtype, (x.size,))
+            return make_tracer(x.dtype, (x.size,))
         else:
             assert self._axis_is_valid(axis, x.ndim)
-            return TypeTracerArray._new(x.dtype, x.shape)
+            return make_tracer(x.dtype, x.shape)
 
     def nonzero(self, x: TypeTracerArray) -> tuple[TypeTracerArray, ...]:
         assert isinstance(x, TypeTracerArray)
         # array
         try_touch_data(x)
-        return (TypeTracerArray._new(np.dtype(np.int64), (unknown_length,)),) * len(
+        return (make_tracer(np.dtype(np.int64), (unknown_length,)),) * len(
             x.shape
         )
 
@@ -1264,21 +1353,21 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         assert not isinstance(x2, PlaceholderArray)
         condition, x1, x2 = self.broadcast_arrays(condition, x1, x2)
         result_dtype = numpy.result_type(x1, x2)
-        return TypeTracerArray._new(result_dtype, shape=condition.shape)
+        return make_tracer(result_dtype, condition.shape)
 
     def unique_values(self, x: TypeTracerArray) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
-        return TypeTracerArray._new(x.dtype, shape=(unknown_length,))
+        return make_tracer(x.dtype, (unknown_length,))
 
     def unique_all(self, x: TypeTracerArray) -> UniqueAllResult:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
         return UniqueAllResult(
-            TypeTracerArray._new(x.dtype, shape=(unknown_length,)),
-            TypeTracerArray._new(np.dtype(np.int64), shape=(unknown_length,)),
-            TypeTracerArray._new(np.dtype(np.int64), shape=x.shape),
-            TypeTracerArray._new(np.dtype(np.int64), shape=(unknown_length,)),
+            make_tracer(x.dtype, (unknown_length,)),
+            make_tracer(np.dtype(np.int64), (unknown_length,)),
+            make_tracer(np.dtype(np.int64), x.shape),
+            make_tracer(np.dtype(np.int64), (unknown_length,)),
         )
 
     def sort(
@@ -1291,7 +1380,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
     ) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
-        return TypeTracerArray._new(x.dtype, shape=x.shape)
+        return make_tracer(x.dtype, x.shape)
 
     def concat(self, arrays, *, axis: int | None = 0) -> TypeTracerArray:
         if axis is None:
@@ -1317,7 +1406,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         if inner_shape is None:
             raise ValueError("need at least one array to concatenate")
 
-        return TypeTracerArray._new(
+        return make_tracer(
             numpy.concatenate(emptyarrays).dtype, (unknown_length, *inner_shape)
         )
 
@@ -1339,14 +1428,14 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                 size = unknown_length
             else:
                 size = size * self.index_as_shape_item(repeats)
-            return TypeTracerArray._new(x.dtype, (size,))
+            return make_tracer(x.dtype, (size,))
         else:
             shape = list(x.shape)
             if isinstance(repeats, TypeTracerArray) and repeats.ndim > 0:
                 raise NotImplementedError
             else:
                 shape[axis] = shape[axis] * self.index_as_shape_item(repeats)
-            return TypeTracerArray._new(x.dtype, shape=tuple(shape))
+            return make_tracer(x.dtype, tuple(shape))
 
     def stack(
         self,
@@ -1371,7 +1460,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         inner_shape = self.broadcast_shapes(*(x.shape for x in arrays))
         result_shape = (*inner_shape[:axis], len(arrays), *inner_shape[axis:])
         result_dtype = numpy.result_type(*(a.dtype for a in arrays))
-        return TypeTracerArray._new(result_dtype, result_shape)
+        return make_tracer(result_dtype, result_shape)
 
     def packbits(
         self,
@@ -1407,7 +1496,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
     def byteswap(self, x: TypeTracerArray) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
-        return TypeTracerArray._new(x.dtype, shape=x.shape)
+        return make_tracer(x.dtype, x.shape)
 
     ############################ ufuncs
 
@@ -1500,7 +1589,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
     ) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
-        return TypeTracerArray._new(x.dtype, shape=x.shape)
+        return make_tracer(x.dtype, x.shape)
 
     def isclose(
         self,
@@ -1516,30 +1605,30 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         try_touch_data(x1)
         try_touch_data(x2)
         out, _ = self.broadcast_arrays(x1, x2)
-        return TypeTracerArray._new(np.dtype(np.bool_), shape=out.shape)
+        return make_tracer(np.dtype(np.bool_), out.shape)
 
     def isnan(self, x: TypeTracerArray) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
-        return TypeTracerArray._new(np.dtype(np.bool_), shape=x.shape)
+        return make_tracer(np.dtype(np.bool_), x.shape)
 
     def real(self, x: TypeTracerArray) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
         real_type = numpy.real(numpy.zeros(0, dtype=x.dtype)).dtype
-        return TypeTracerArray._new(real_type, shape=x.shape)
+        return make_tracer(real_type, x.shape)
 
     def imag(self, x: TypeTracerArray) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
         real_type = numpy.imag(numpy.zeros(0, dtype=x.dtype)).dtype
-        return TypeTracerArray._new(real_type, shape=x.shape)
+        return make_tracer(real_type, x.shape)
 
     def angle(self, x: TypeTracerArray, deg: bool = False) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
         float_type = numpy.angle(numpy.zeros(0, dtype=x.dtype)).dtype
-        return TypeTracerArray._new(float_type, shape=x.shape)
+        return make_tracer(float_type, x.shape)
 
     def round(
         self,
@@ -1548,7 +1637,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
     ) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
-        return TypeTracerArray._new(x.dtype, shape=x.shape)
+        return make_tracer(x.dtype, x.shape)
 
     ############################ reducers
 
@@ -1584,11 +1673,11 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         if keepdims:
             next_shape = list(x.shape)
             next_shape[axis] = 1
-            return TypeTracerArray._new(np.dtype(np.bool_), shape=tuple(next_shape))
+            return make_tracer(np.dtype(np.bool_), tuple(next_shape))
         else:
             next_shape = list(x.shape)
             del next_shape[axis]
-            return TypeTracerArray._new(np.dtype(np.bool_), shape=tuple(next_shape))
+            return make_tracer(np.dtype(np.bool_), tuple(next_shape))
 
     def any(
         self,
@@ -1606,7 +1695,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         assert isinstance(x, TypeTracerArray)
         try_touch_data(x)
         if axis is None:
-            return TypeTracerArray._new(np.dtype(np.intp), shape=())
+            return make_tracer(np.dtype(np.intp), ())
         else:
             raise NotImplementedError
 
@@ -1642,11 +1731,11 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         if keepdims:
             next_shape = list(x.shape)
             next_shape[axis] = 1
-            return TypeTracerArray._new(x.dtype, shape=tuple(next_shape))
+            return make_tracer(x.dtype, tuple(next_shape))
         else:
             next_shape = list(x.shape)
             del next_shape[axis]
-            return TypeTracerArray._new(x.dtype, shape=tuple(next_shape))
+            return make_tracer(x.dtype, tuple(next_shape))
 
     def max(
         self,
@@ -1694,7 +1783,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             next_shape[axis] = 1
         else:
             del next_shape[axis]
-        return TypeTracerArray._new(out_dtype, shape=tuple(next_shape))
+        return make_tracer(out_dtype, tuple(next_shape))
 
     def array_str(
         self,
@@ -1713,7 +1802,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
     ) -> TypeTracerArray:
         assert isinstance(x, TypeTracerArray)
         x.touch_data()
-        return TypeTracerArray._new(np.dtype(dtype), x.shape)
+        return make_tracer(np.dtype(dtype), x.shape)
 
     def can_cast(
         self,
@@ -1746,40 +1835,57 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         raise NotImplementedError
 
 
-@lru_cache
-def _broadcast_shapes(*shapes):
-    ndim = max((len(s) for s in shapes), default=0)
-    result: list[ShapeItem] = [1] * ndim
+cdef tuple broadcast_shapes(list shapes):
+    cdef tuple shape
+    cdef list result
+    cdef Py_ssize_t ndim = 0, missing, i
+    for shape in shapes:
+        ndim = max(ndim, len(shape))
+    result = [1] * ndim
 
     for shape in shapes:
         # Right broadcasting
-        missing_dim = ndim - len(shape)
-        if missing_dim > 0:
-            head: tuple[int, ...] = (1,) * missing_dim
-            shape = head + shape
+        missing = ndim - len(shape)
 
         # Fail if we absolutely know the shapes aren't compatible
-        for i, item in enumerate(shape):
+        for i in range(missing, ndim):
+            item = shape[i - missing]
+            existing = result[i]
             # Item is unknown, take it
-            if is_unknown_length(item):
+            if item is unknown_length:
                 result[i] = item
             # Existing item is unknown, keep it
-            elif is_unknown_length(result[i]):
+            elif existing is unknown_length:
                 continue
-            # Items match, continue
-            elif result[i] == item:
-                continue
-            # Item is broadcastable, take existing
-            elif item == 1:
+            # Items match, or the item is broadcastable, continue
+            elif existing == item or item == 1:
                 continue
             # Existing is broadcastable, take it
-            elif result[i] == 1:
+            elif existing == 1:
                 result[i] = item
             else:
                 raise ValueError(
                     "known component of shape does not match broadcast result"
                 )
     return tuple(result)
+
+
+@lru_cache(maxsize=1024)
+def _resolve_ufunc(ufunc, dtypes, numbers):
+    # `numbers` tells apart dtypes that are equal, such as int64 and longlong
+    return ufunc.resolve_dtypes(dtypes + (None,) * ufunc.nout)[ufunc.nin :]
+
+
+cdef tuple resolve_ufunc(object ufunc, list dtypes):
+    """The dtypes of the results of a ufunc"""
+    return _resolve_ufunc(
+        ufunc,
+        tuple(dtypes),
+        tuple([getattr(dtype, "num", None) for dtype in dtypes]),
+    )
+
+
+tracer = TypeTracer.instance()
 
 
 def _attach_report(
@@ -1858,3 +1964,6 @@ def typetracer_with_report(
     report.set_labels(form.expected_from_buffers(buffer_key))
 
     return layout, report
+
+
+allow_patching(TypeTracerArray)

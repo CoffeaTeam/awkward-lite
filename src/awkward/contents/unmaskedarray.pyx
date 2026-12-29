@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport (
     IS_INDEXED,
     IS_OPTION,
     IS_UNION,
     IS_UNMASKED,
     Meta,
-    allow_patching,
 )
 from awkward.contents.content cimport Content
 from awkward.index cimport Index

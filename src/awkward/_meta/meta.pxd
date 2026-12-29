@@ -45,8 +45,6 @@ cdef class Meta:
 cdef bint mergeable_next(
     Meta self, Meta other, bint mergebool, object mergecastable
 ) except -1
-cdef void publish() noexcept
-cdef void allow_patching(object cls) noexcept
 cdef Py_ssize_t field_to_index(Meta self, object field) except -1
 cdef object index_to_field(Meta self, object index)
 cdef bint has_field(Meta self, object field) except -1

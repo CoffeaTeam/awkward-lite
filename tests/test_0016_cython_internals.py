@@ -222,6 +222,15 @@ def test_methods_can_be_replaced(monkeypatch):
     assert set(calls) == {"_carry", "project"}
 
 
+def test_attributes_of_array_classes_can_be_set(monkeypatch):
+    # dask-awkward switches these checks off
+    cls = ak._nplikes.typetracer.TypeTracerArray
+    with pytest.raises(TypeError, match="shape must be a tuple"):
+        cls._new(np.dtype(np.int64), [1])
+    monkeypatch.setattr(cls, "runtime_typechecks", False)
+    assert cls._new(np.dtype(np.int64), [1]).shape == (1,)
+
+
 def test_names_of_fields_can_be_subclasses_of_str():
     names = np.array(["x", "y"])
     records = ak.zip({name: ak.Array([[1, 2], [3]]) for name in names})

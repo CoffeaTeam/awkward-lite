@@ -293,11 +293,10 @@ from libc.stdint cimport (
 from libcpp cimport bool as cbool
 
 from awkward._backends.backend cimport Backend
+from awkward._nplikes.array_like cimport MaterializableArray
+from awkward._nplikes.typetracer cimport TypeTracerArray
 
 import numpy
-
-from awkward._nplikes.array_like import MaterializableArray
-from awkward._nplikes.typetracer import try_touch_data
 
 cnp.import_array()
 
@@ -382,7 +381,8 @@ cdef long double longdouble(object x) except? -1:
 
 cdef object touch(tuple args):
     for arg in args:
-        try_touch_data(arg)
+        if isinstance(arg, TypeTracerArray):
+            (<TypeTracerArray>arg).mark_data()
 
 
 cdef class KernelError:

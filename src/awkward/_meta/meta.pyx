@@ -4,6 +4,8 @@ from __future__ import annotations
 
 cimport cython
 
+from awkward._extension_types cimport publish
+
 import copyreg
 from collections import Counter
 
@@ -17,39 +19,6 @@ from awkward.errors import FieldNotFoundError
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
-
-
-cdef extern from "<atomic>" namespace "std" nogil:
-    cdef enum memory_order "std::memory_order":
-        memory_order_release "std::memory_order_release"
-    void atomic_thread_fence(memory_order)
-
-
-cdef extern from *:
-    """
-    static void awkward_allow_patching(PyObject* cls) {
-        ((PyTypeObject*)cls)->tp_flags &= ~Py_TPFLAGS_IMMUTABLETYPE;
-        PyType_Modified((PyTypeObject*)cls);
-    }
-    """
-    void awkward_allow_patching(object)
-
-
-cdef void allow_patching(object cls) noexcept:
-    """
-    Let Python code replace methods of an extension type, as it can those of a Python
-    class (vector's tests do). Only calls through Python lookup see the new method.
-    """
-    awkward_allow_patching(cls)
-
-
-cdef void publish() noexcept:
-    """
-    Without the GIL, a field may be read while another thread sets it. That is safe
-    if the field changes only once, from None, in a critical section, and this is
-    called right before: the reader sees None or a complete object.
-    """
-    atomic_thread_fence(memory_order_release)
 
 
 cdef object cached(Meta self, str key):

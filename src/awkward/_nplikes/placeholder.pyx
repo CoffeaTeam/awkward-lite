@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from awkward._nplikes.array_like import MaterializableArray, maybe_materialize
+from awkward._extension_types cimport allow_patching
+from awkward._nplikes.array_like cimport MaterializableArray
+
+from awkward._nplikes.array_like import maybe_materialize
 from awkward._nplikes.numpy_like import NumpyLike, NumpyMetadata
 from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._typing import TYPE_CHECKING, Any, DType, Self
@@ -13,7 +16,7 @@ if TYPE_CHECKING:
     from numpy.typing import DTypeLike
 
 
-class PlaceholderArray(MaterializableArray):
+cdef class PlaceholderArray(MaterializableArray):
     def __init__(
         self,
         nplike: NumpyLike,
@@ -22,7 +25,7 @@ class PlaceholderArray(MaterializableArray):
         buffer_key: str | None = None,
     ):
         self._nplike = nplike
-        self._shape = tuple(dim if dim is unknown_length else int(dim) for dim in shape)
+        self._shape = tuple([dim if dim is unknown_length else int(dim) for dim in shape])
         self._dtype = np.dtype(dtype)
         self._buffer_key = buffer_key
 
@@ -211,3 +214,9 @@ class PlaceholderArray(MaterializableArray):
     def __dlpack__(self, stream: Any = None):
         del stream
         self.materialize()
+
+    def __reduce__(self):
+        return type(self), (self._nplike, self._shape, self._dtype, self._buffer_key)
+
+
+allow_patching(PlaceholderArray)

@@ -1,0 +1,35 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+cdef extern from "<atomic>" namespace "std" nogil:
+    cdef enum memory_order "std::memory_order":
+        memory_order_release "std::memory_order_release"
+    void atomic_thread_fence(memory_order)
+
+
+cdef inline void publish() noexcept:
+    """
+    Without the GIL, a field may be read while another thread sets it. That is safe
+    if the field changes only once, from None, in a critical section, and this is
+    called right before: the reader sees None or a complete object.
+    """
+    atomic_thread_fence(memory_order_release)
+
+
+cdef extern from *:
+    """
+    static void awkward_allow_patching(PyObject* cls) {
+        ((PyTypeObject*)cls)->tp_flags &= ~Py_TPFLAGS_IMMUTABLETYPE;
+        PyType_Modified((PyTypeObject*)cls);
+    }
+    """
+    void awkward_allow_patching(object)
+
+
+cdef inline void allow_patching(object cls) noexcept:
+    """
+    Let Python code set attributes of an extension type, as it can those of a Python
+    class: vector's tests replace methods, and dask-awkward sets
+    `TypeTracerArray.runtime_typechecks`. Only calls through Python lookup see a new
+    method.
+    """
+    awkward_allow_patching(cls)

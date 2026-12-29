@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from awkward._meta.meta cimport IS_UNKNOWN, Meta, allow_patching
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_UNKNOWN, Meta
 from awkward.contents.content cimport Content
 from awkward.index cimport Index
 

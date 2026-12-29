@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._extension_types cimport allow_patching
 from awkward.contents.numpyarray cimport NumpyArray, new_numpyarray
 from awkward.index cimport Index
 
@@ -21,9 +22,14 @@ DTypeLike = AnyType
 cdef class Reducer:
     name = None
 
-    # Does the output correspond to array positions?
-    needs_position = None
-    preferred_dtype = None
+    @property
+    def needs_position(self) -> bool:
+        """Does the output correspond to array positions?"""
+        raise NotImplementedError(f"{type(self).__name__} has no 'needs_position'")
+
+    @property
+    def preferred_dtype(self) -> DTypeLike:
+        raise NotImplementedError(f"{type(self).__name__} has no 'preferred_dtype'")
 
     @classmethod
     def highlevel_function(cls):
@@ -817,3 +823,23 @@ cdef class AxisNoneMax(Max):
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
         return new_numpyarray(result_array, None, array._backend)
+
+
+for _cls in (
+    Reducer,
+    KernelReducer,
+    ArgMin,
+    ArgMax,
+    Count,
+    CountNonzero,
+    Sum,
+    AxisNoneSum,
+    Prod,
+    Any,
+    All,
+    Min,
+    AxisNoneMin,
+    Max,
+    AxisNoneMax,
+):
+    allow_patching(_cls)

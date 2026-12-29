@@ -39,6 +39,24 @@ np = NumpyMetadata.instance()
 SliceItem: TypeAlias = "int | slice | str | Ellipsis | ArrayLike | Content | None"
 
 
+cdef extern from "Python.h":
+    long long PyLong_AsLongLongAndOverflow(object, int*) except? -1
+
+
+cdef object clip_to_int64(object x):
+    """The kernels take 64-bit integers, of which the largest one means None."""
+    cdef long long largest = ak._util.kMaxInt64
+    cdef long long value
+    cdef int overflow = 0
+    if type(x) is int:
+        value = PyLong_AsLongLongAndOverflow(x, &overflow)
+        if overflow > 0 or value > largest:
+            return largest
+        elif overflow < 0 or value < -largest:
+            return -largest
+    return x
+
+
 cpdef object normalize_slice(object slice_, object nplike):
     """
     Args:
@@ -66,7 +84,10 @@ cpdef object normalize_slice(object slice_, object nplike):
                 raise ValueError("slice step cannot be zero")
 
     if nplike.known_data:
-        return slice_
+        clipped = clip_to_int64(start), clip_to_int64(stop), clip_to_int64(step)
+        if clipped[0] is start and clipped[1] is stop and clipped[2] is step:
+            return slice_
+        return slice(*clipped)
     # Unknown lengths mean that the slice index is unknown
     else:
         start = nplike.shape_item_as_index(start) if start is unknown_length else start

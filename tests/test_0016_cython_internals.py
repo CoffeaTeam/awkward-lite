@@ -735,3 +735,43 @@ def test_actions_can_change_options():
         options.pop("broadcast_parameters_rule", None)
 
     ak.transform(action, lists, numbers, expect_return_value=False)
+
+
+def test_slices_beyond_int64():
+    flat = ak.Array([1.0, 2, 3, 4])
+    lists = ak.Array([[1, 2, 3], [], [4, 5]])
+    regular = ak.to_regular(ak.Array([[1, 2], [3, 4]]))
+    for big in (2**63 - 1, 2**63, 2**64):
+        assert flat[::big].to_list() == [1]
+        assert lists[::-big].to_list() == [[4, 5]]
+        for array in (lists, regular):
+            assert array[:, -big:].to_list() == array.to_list()
+            assert array[:, :big].to_list() == array.to_list()
+            assert array[:, big:].to_list() == [[]] * len(array)
+            assert array[:, ::big].to_list() == [x[:1] for x in array.to_list()]
+
+
+def test_reducers_from_python(monkeypatch):
+    class NoPosition(ak._reducers.Reducer):
+        name = "argmax"
+        preferred_dtype = np.float64
+
+        def apply(self, *args):
+            return ak._reducers.ArgMax().apply(*args)
+
+    layout = ak.Array([[1.0, None, 3.0]]).layout
+    with pytest.raises(NotImplementedError, match="needs_position"):
+        ak._do.reduce(layout, NoPosition(), axis=-1)
+
+    class Position(NoPosition):
+        needs_position = True
+
+    assert ak._do.reduce(layout, Position(), axis=-1).to_list() == [2]
+
+    calls = []
+    apply = ak._reducers.Sum.apply
+    monkeypatch.setattr(
+        ak._reducers.Sum, "apply", lambda *args: calls.append(1) or apply(*args)
+    )
+    assert ak.sum(ak.Array([[1, 2]]), axis=-1).to_list() == [3]
+    assert calls == [1]

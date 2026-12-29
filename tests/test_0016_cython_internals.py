@@ -635,3 +635,81 @@ def test_patched_materialize(monkeypatch):
     array = cls(Numpy.instance(), (unknown,), np.int64, lambda: np.arange(3))
     assert array.shape == (3,)
     assert calls == [array] or calls[0] is array
+
+
+def test_contents_of_another_backend_are_refused():
+    array = ak.Array([{"x": [1, 2, 3], "y": 1}, {"x": [], "y": 2}])
+    tracer = ak.to_backend(array, "typetracer")
+
+    def to_numpy(layout, **kwargs):
+        if layout.is_numpy:
+            return ak.contents.NumpyArray(np.arange(30))
+
+    def to_typetracer(layout, **kwargs):
+        if layout.is_numpy:
+            return layout.to_typetracer()
+
+    for function, x in (
+        (to_numpy, tracer.x),
+        (to_numpy, tracer[["y"]]),
+        (to_typetracer, array.x),
+        (to_typetracer, array[["y"]]),
+    ):
+        with pytest.raises((AssertionError, TypeError)):
+            ak.transform(function, x)
+
+
+@pytest.mark.thread_unsafe(reason="starts its own threads")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
+def test_lengths_are_computed_from_many_threads():
+    unknown = ak._nplikes.shape.unknown_length
+    empty = ak.contents.EmptyArray()
+    layouts = []
+    for _ in range(1000):
+        layouts.append(ak.contents.RecordArray([], [], unknown, lambda: 7))
+        layouts.append(ak.contents.RegularArray(empty, 0, unknown, lambda: 7))
+        # the content is longer than the record
+        content = ak.contents.NumpyArray(np.arange(9))
+        layouts.append(ak.contents.RecordArray([content], ["x"], unknown, lambda: 7))
+    num_threads = 6
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def work(number):
+        try:
+            barrier.wait()
+            for layout in layouts:
+                assert (layout.copy() if number % 2 else layout).length == 7
+        except BaseException as err:
+            errors.append(err)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(num_threads)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+
+
+def test_wrong_objects_do_not_crash():
+    record = ak.contents.RecordArray.__new__(ak.contents.RecordArray)
+    with pytest.raises((AttributeError, TypeError)):
+        repr(record)
+    record = ak.contents.RecordArray([ak.contents.NumpyArray(np.arange(3))], ["x"])
+    record.contents.append(5)
+    for function in (
+        lambda: record.minmax_depth,
+        lambda: record[0:1],
+        lambda: ak._do.recursively_apply(record, lambda layout, **kwargs: None),
+    ):
+        with pytest.raises((AttributeError, TypeError)):
+            function()
+
+
+def test_carry_does_not_write_into_read_only_memory():
+    record = ak.contents.RecordArray([ak.contents.NumpyArray(np.arange(3))], ["x"])
+    where = np.array([-1, 0])
+    where.flags.writeable = False
+    with pytest.raises(ValueError, match="read-only"):
+        record._carry(ak.index.Index64(where), "copied")
+    assert where.tolist() == [-1, 0]

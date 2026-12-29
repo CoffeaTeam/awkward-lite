@@ -1528,6 +1528,8 @@ cdef class LazyLengthContent(Content):
         with cython.critical_section(self):
             return self.generator
 
+    # To make a layout with the length of this one, ask for the generator first. If
+    # another thread computes the length in between, the generator is not needed.
     @property
     def _length_generator(self):
         return self.get_generator()
@@ -1540,8 +1542,12 @@ cdef class LazyLengthContent(Content):
 
     cdef object length_(self):
         if self._backend.known_data and self._length is unknown_length:
+            generator = self.get_generator()
+            if self._length is not unknown_length:
+                # another thread was faster and took the generator away
+                return self._length
             # the generator is any Python function, so do not hold a lock
-            length = self.compute_length(self.get_generator())
+            length = self.compute_length(generator)
             with cython.critical_section(self):
                 if self._length is unknown_length:
                     publish()

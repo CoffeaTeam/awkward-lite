@@ -122,9 +122,9 @@ cdef class Meta:
         if self.flags & IS_UNION:
             contents = self.children()
             for key in keys:
-                out = (<Meta>contents[0]).outer_parameters((key,))
+                out = (<Meta?>contents[0]).outer_parameters((key,))
                 for content in contents[1:]:
-                    if out != (<Meta>content).outer_parameters((key,)):
+                    if out != (<Meta?>content).outer_parameters((key,)):
                         out = None
                         break
                 if out is not None:
@@ -174,7 +174,7 @@ cdef class Meta:
             return True
         elif self.flags & IS_UNION:
             for content in self.children():
-                if not (<Meta>content).all_regular():
+                if not (<Meta?>content).all_regular():
                     return False
             return True
         elif self.flags & IS_LIST and not self.flags & IS_REGULAR:
@@ -199,9 +199,9 @@ cdef class Meta:
         elif self.flags & IS_UNION:
             contents = self.children()
             assert len(contents) != 0
-            out = (<Meta>contents[0]).depth()
+            out = (<Meta?>contents[0]).depth()
             for content in contents[1:]:
-                if out != (<Meta>content).depth():
+                if out != (<Meta?>content).depth():
                     return -1
             return out
         elif self.flags & IS_LIST:
@@ -238,9 +238,9 @@ cdef class Meta:
             contents = self.children()
             if len(contents) == 0:
                 return (1, 1) if self.flags & IS_RECORD else (0, 0)
-            mindepth, maxdepth = (<Meta>contents[0]).depth_range()
+            mindepth, maxdepth = (<Meta?>contents[0]).depth_range()
             for content in contents[1:]:
-                mindepth_, maxdepth_ = (<Meta>content).depth_range()
+                mindepth_, maxdepth_ = (<Meta?>content).depth_range()
                 if mindepth_ < mindepth:
                     mindepth = mindepth_
                 if maxdepth_ > maxdepth:
@@ -273,7 +273,7 @@ cdef class Meta:
             any_branch = False
             min_depth = None
             for content in contents:
-                branch, depth = (<Meta>content).depth_branch()
+                branch, depth = (<Meta?>content).depth_branch()
                 if min_depth is None:
                     min_depth = depth
                 if branch or min_depth != depth:
@@ -312,7 +312,7 @@ cdef class Meta:
                 return out
             contents = self.children()
             field_counts = Counter(
-                [f for c in contents for f in (<Meta>c).field_names()]
+                [f for c in contents for f in (<Meta?>c).field_names()]
             )
             return remember(
                 self, "fields", [f for f, n in field_counts.items() if n == len(contents)]
@@ -332,7 +332,7 @@ cdef class Meta:
         elif self.flags & IS_UNION:
             contents = self.children()
             for content in contents:
-                if not (<Meta>content).tuple_like():
+                if not (<Meta?>content).tuple_like():
                     return False
             return len(contents) > 0
         else:
@@ -347,7 +347,7 @@ cdef class Meta:
             return True
         elif self.flags & IS_UNION:
             for content in self.children():
-                if (<Meta>content).option_dimension():
+                if (<Meta?>content).option_dimension():
                     return True
         return False
 

@@ -1945,6 +1945,9 @@ cdef class ListOffsetArray(Content):
         return 0
 
     cdef object join(self, Continuation next, list contents):
+        if (<Content?>contents[0])._backend is not self._backend:
+            # raises an error
+            return ListOffsetArray(next.buffers[0], contents[0])
         return new_listoffsetarray(
             next.buffers[0], contents[0], next.parameters_of(self)
         )

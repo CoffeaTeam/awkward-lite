@@ -234,11 +234,12 @@ cdef class RegularArray(LazyLengthContent):
         *,
         parameters=UNSET,
     ):
+        generator = self._zeros_length_generator
         return RegularArray(
             self._content if content is UNSET else content,
             self._size if size is UNSET else size,
             self._length if zeros_length is UNSET else zeros_length,
-            self._zeros_length_generator
+            generator
             if zeros_length_generator is UNSET
             else zeros_length_generator,
             parameters=self._parameters if parameters is UNSET else parameters,
@@ -410,22 +411,24 @@ cdef class RegularArray(LazyLengthContent):
     def _getitem_field(
         self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()
     ) -> Content:
+        generator = self._zeros_length_generator
         return RegularArray(
             self._content._getitem_field(where, only_fields),
             self._size,
             self._length,
-            self._zeros_length_generator,
+            generator,
             parameters=None,
         )
 
     def _getitem_fields(
         self, where: list[str | SupportsIndex], only_fields: tuple[str, ...] = ()
     ) -> Content:
+        generator = self._zeros_length_generator
         return RegularArray(
             self._content._getitem_fields(where, only_fields),
             self._size,
             self._length,
-            self._zeros_length_generator,
+            generator,
             parameters=None,
         )
 
@@ -1424,11 +1427,12 @@ cdef class RegularArray(LazyLengthContent):
 
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)
+        generator = self._zeros_length_generator
         return RegularArray(
             content,
             self._size,
             zeros_length=self._length,
-            zeros_length_generator=self._zeros_length_generator,
+            zeros_length_generator=generator,
             parameters=self._parameters,
         )
 

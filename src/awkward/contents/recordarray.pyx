@@ -349,11 +349,12 @@ cdef class RecordArray(LazyLengthContent):
         parameters=UNSET,
         backend=UNSET,
     ):
+        generator = self._length_generator
         return RecordArray(
             self._contents if contents is UNSET else contents,
             self._fields if fields is UNSET else fields,
             self._length if length is UNSET else length,
-            self._length_generator if length_generator is UNSET else length_generator,
+            generator if length_generator is UNSET else length_generator,
             parameters=self._parameters if parameters is UNSET else parameters,
             backend=self._backend if backend is UNSET else backend,
         )
@@ -389,11 +390,12 @@ cdef class RecordArray(LazyLengthContent):
         )
 
     def to_tuple(self) -> Self:
+        generator = self._length_generator
         return RecordArray(
             self._contents,
             None,
             self._length,
-            self._length_generator,
+            generator,
             parameters=None,
             backend=self._backend,
         )
@@ -432,7 +434,7 @@ cdef class RecordArray(LazyLengthContent):
         byteorder: str,
     ):
         assert isinstance(form, self.form_cls)
-        for i, content in enumerate(self._contents):
+        for i, content in enumerate(<object>self._contents):
             content._to_buffers(form.content(i), getkey, container, backend, byteorder)
 
     def _to_typetracer(self, forget_length: bool) -> Self:
@@ -479,12 +481,12 @@ cdef class RecordArray(LazyLengthContent):
         out.append("\n")
 
         if self._fields is None:
-            for i, x in enumerate(self._contents):
+            for i, x in enumerate(<object>self._contents):
                 out.append(f"{indent}    <content index={str(i)!r}>\n")
                 out.append(x._repr(indent + "        ", "", "\n"))
                 out.append(indent + "    </content>\n")
         else:
-            for i, x in enumerate(self._contents):
+            for i, x in enumerate(<object>self._contents):
                 out.append(
                     f"{indent}    <content index={str(i)!r} field={self._fields[i]!r}>\n"
                 )
@@ -566,7 +568,7 @@ cdef class RecordArray(LazyLengthContent):
         else:
             return new_recordarray(
                 [
-                    (<Content>x)._getitem_range(start, stop) for x in self._contents
+                    (<Content?>x)._getitem_range(start, stop) for x in self._contents
                 ],
                 self._fields,
                 length,
@@ -608,11 +610,12 @@ cdef class RecordArray(LazyLengthContent):
                 contents = [
                     self.content(i)._getitem_fields(nexthead, nexttail) for i in indexes
                 ]
+        generator = self._length_generator
         return RecordArray(
             contents,
             fields,
             self._length,
-            self._length_generator,
+            generator,
             parameters=None,
             backend=self._backend,
         )
@@ -627,7 +630,11 @@ cdef class RecordArray(LazyLengthContent):
             if allow_lazy != "copied":
                 where = where.copy()
 
-            if (<Index>carry).real and (<Index>carry).tag == INDEX64:
+            if (
+                (<Index>carry).real
+                and (<Index>carry).tag == INDEX64
+                and cnp.PyArray_ISWRITEABLE(<cnp.ndarray>where)
+            ):
                 if not wrap_negative(<cnp.ndarray>where, self.length_()):
                     raise ak._errors.index_error(self, where)
             elif self._backend.known_data:
@@ -1180,7 +1187,7 @@ cdef class RecordArray(LazyLengthContent):
                         else b"False",
                     },
                 )
-                for i, x in enumerate(self._contents)
+                for i, x in enumerate(<object>self._contents)
             ]
         )
 
@@ -1255,7 +1262,7 @@ cdef class RecordArray(LazyLengthContent):
             next.contents = []
         elif self._backend.known_data:
             length = self.length_()
-            next.contents = [first(<Content>x, length) for x in self._contents]
+            next.contents = [first(<Content?>x, length) for x in self._contents]
         else:
             self._touch_data(recursive=False)
             next.contents = self._contents
@@ -1267,6 +1274,10 @@ cdef class RecordArray(LazyLengthContent):
         return 0
 
     cdef object join(self, Continuation next, list contents):
+        for content in contents:
+            if (<Content?>content)._backend is not self._backend:
+                # raises an error
+                return RecordArray(contents, self._fields, backend=self._backend)
         return new_recordarray(
             contents,
             self._fields,
@@ -1314,11 +1325,12 @@ cdef class RecordArray(LazyLengthContent):
 
     def _to_backend(self, Backend backend) -> Self:
         contents = [content.to_backend(backend) for content in self._contents]
+        generator = self._length_generator
         return RecordArray(
             contents,
             self._fields,
             length=self._length,
-            length_generator=self._length_generator,
+            length_generator=generator,
             parameters=self._parameters,
             backend=backend,
         )

@@ -490,7 +490,7 @@ cdef class UnionArray(Content):
         return self.form_cls(
             self._tags.form,
             self._index.form,
-            [x._form_with_key_path((*path, i)) for i, x in enumerate(self._contents)],
+            [x._form_with_key_path((*path, i)) for i, x in enumerate(<object>self._contents)],
             parameters=self._parameters,
             form_key=repr(path),
         )
@@ -512,7 +512,7 @@ cdef class UnionArray(Content):
         container[key2] = ak._util.native_to_byteorder(
             self._index.raw(backend.nplike), byteorder
         )
-        for i, content in enumerate(self._contents):
+        for i, content in enumerate(<object>self._contents):
             content._to_buffers(form.content(i), getkey, container, backend, byteorder)
 
     def _to_typetracer(self, forget_length: bool) -> Self:
@@ -551,7 +551,7 @@ cdef class UnionArray(Content):
         out.append(self._tags._repr(indent + "    ", "<tags>", "</tags>\n"))
         out.append(self._index._repr(indent + "    ", "<index>", "</index>\n"))
 
-        for i, x in enumerate(self._contents):
+        for i, x in enumerate(<object>self._contents):
             out.append(f"{indent}    <content index={str(i)!r}>\n")
             out.append(x._repr(indent + "        ", "", "\n"))
             out.append(f"{indent}    </content>\n")
@@ -657,7 +657,7 @@ cdef class UnionArray(Content):
 
     def _union_of_optionarrays(self, index, parameters):
         tag_for_missing = 0
-        for i, content in enumerate(self._contents):
+        for i, content in enumerate(<object>self._contents):
             if content.is_option:
                 tag_for_missing = i
                 break
@@ -667,7 +667,7 @@ cdef class UnionArray(Content):
             nexttags = self._tags._data
             nextindex = self._index._data
             contents = []
-            for tag, content in enumerate(self._contents):
+            for tag, content in enumerate(<object>self._contents):
                 if tag == tag_for_missing:
                     indexedoption_index = self._backend.nplike.arange(
                         content.length + 1, dtype=np.int64
@@ -710,7 +710,7 @@ cdef class UnionArray(Content):
                 )
 
             contents = []
-            for tag, content in enumerate(self._contents):
+            for tag, content in enumerate(<object>self._contents):
                 if tag == tag_for_missing:
                     indexedoption_index = self._backend.nplike.arange(
                         content.length + 1, dtype=np.int64
@@ -1373,7 +1373,7 @@ cdef class UnionArray(Content):
 
         lencontents = self._backend.nplike.empty(len(self.contents), dtype=np.int64)
         if self._backend.known_data:
-            for j, _content_j in enumerate(self._contents):
+            for j, _content_j in enumerate(<object>self._contents):
                 lencontents[j] = _content_j.length
 
         error = kernels.awkward_UnionArray_validity(
@@ -1396,13 +1396,13 @@ cdef class UnionArray(Content):
             return f'at {path} ("{type(self)}"): {message} at i={error.id}{filename}'
 
         # Check triangular pairs (i, j) are not mergeable
-        for i, content_i in enumerate(self._contents):
+        for i, content_i in enumerate(<object>self._contents):
             for j in range(i):
                 content_j = self._contents[j]
                 if ak._do.mergeable(content_i, content_j, mergebool=False):
                     return f"at {path}: content({i}) is mergeable with content({j})"
 
-        for i, content in enumerate(self._contents):
+        for i, content in enumerate(<object>self._contents):
             sub = content._validity_error(path + f".content({i})")
             if sub != "":
                 return sub
@@ -1443,7 +1443,7 @@ cdef class UnionArray(Content):
         copied_index = False
 
         values = []
-        for tag, content in enumerate(self._contents):
+        for tag, content in enumerate(<object>self._contents):
             selected_tags = nptags == tag
             this_index = npindex[selected_tags]
 

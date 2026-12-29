@@ -242,13 +242,14 @@ cdef class BitMaskedArray(LazyLengthContent):
         *,
         parameters=UNSET,
     ):
+        generator = self._length_generator
         return BitMaskedArray(
             self._mask if mask is UNSET else mask,
             self._content if content is UNSET else content,
             self._valid_when if valid_when is UNSET else valid_when,
             self._length if length is UNSET else length,
             self._lsb_order if lsb_order is UNSET else lsb_order,
-            self._length_generator if length_generator is UNSET else length_generator,
+            generator if length_generator is UNSET else length_generator,
             parameters=self._parameters if parameters is UNSET else parameters,
         )
 
@@ -816,13 +817,14 @@ cdef class BitMaskedArray(LazyLengthContent):
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)
         mask = self._mask.to_nplike(backend.nplike)
+        generator = self._length_generator
         return BitMaskedArray(
             mask,
             content,
             valid_when=self._valid_when,
             length=self._length,
             lsb_order=self._lsb_order,
-            length_generator=self._length_generator,
+            length_generator=generator,
             parameters=self._parameters,
         )
 

@@ -21,6 +21,7 @@ src/awkward/_cpp/kernels.pyx
 array*.parquet
 
 ############################################################# Sphinx & Doxygen
+docs/_autoapi_sources
 docs/_build
 docs/reference/generated
 

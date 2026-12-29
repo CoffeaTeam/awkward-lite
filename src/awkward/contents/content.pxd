@@ -13,6 +13,10 @@ cdef class Content(Meta):
     # the same, but does not resolve the shape of virtual arrays
     cdef object maybe_length(self)
 
+    # raise an IndexError for the error of a kernel, if there is one
+    cdef int maybe_index_error(self, object error, object slicer) except -1
+    cdef int raise_index_error(self, object error, object slicer) except -1
+
     cpdef object _getitem_at(self, object where)
     cpdef Content _getitem_range(self, object start, object stop)
     cpdef Content _getitem_nothing(self)

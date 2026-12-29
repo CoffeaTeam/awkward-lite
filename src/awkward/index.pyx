@@ -21,7 +21,6 @@ from awkward._nplikes.numpy_like import NumpyLike, NumpyMetadata
 from awkward._nplikes.shape import ShapeItem
 from awkward._nplikes.typetracer import TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
-from awkward._slicing import normalize_slice
 from awkward._typing import Any, DType, Final, Self, cast
 
 np: Final = NumpyMetadata.instance()
@@ -426,7 +425,7 @@ cdef class Index:
                 ):
                     return self
             else:
-                where = normalize_slice(where, nplike=self._nplike)
+                where = ak._slicing.normalize_slice(where, self._nplike)
 
         out = self._data[where]
 

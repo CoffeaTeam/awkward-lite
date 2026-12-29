@@ -6,14 +6,16 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD
 from awkward.contents.content cimport Content
-from awkward.index cimport (
-    INDEX8,
-    INDEX_32_OR_64,
-    Index,
-    Index64,
-    Index8,
-)
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
+from awkward.index cimport INDEX8, INDEX_32_OR_64, Index, Index64, Index8
 
 import copy
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
@@ -30,7 +32,6 @@ from awkward._nplikes.typetracer import OneOf, TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._parameters import parameters_intersect, parameters_union
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -41,12 +42,6 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.unionform import UnionForm
@@ -297,15 +292,15 @@ cdef class UnionArray(Content):
                 )
 
             # Remap self_tags to consecutive indices (0, 1, 2, ...)
-            remapped_tags = ak.index.Index8(inverse)
+            remapped_tags = Index8(inverse)
 
             # Update self_contents and self_tags to use the remapped versions
             self_contents = remapped_contents
             self_tags = remapped_tags
 
         length = self_tags.length
-        tags = ak.index.Index8.empty(length, backend.nplike)
-        index = ak.index.Index64.empty(length, backend.nplike)
+        tags = Index8.empty(length, backend.nplike)
+        index = Index64.empty(length, backend.nplike)
         contents = []
 
         # For each outer union content
@@ -440,7 +435,7 @@ cdef class UnionArray(Content):
         # other contents cannot be unions. Thus, it's safe to simply erase the outer indexed type.
         for tag, content in enumerate(contents):
             if (
-                isinstance(content, ak.contents.IndexedArray)
+                isinstance(content, IndexedArray)
                 and content.parameter("__array__") != "categorical"
             ):
                 # only want to affect the part of the UnionArray.index for this tag
@@ -462,7 +457,7 @@ cdef class UnionArray(Content):
                 if c.is_option
                 else c.to_IndexedOptionArray64()
                 if c.is_indexed
-                else ak.contents.UnmaskedArray(c)
+                else UnmaskedArray(c)
                 for c in contents
             ]
 
@@ -642,7 +637,7 @@ cdef class UnionArray(Content):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> Content:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         try:
             nexttags = self._tags[carry.data]
@@ -675,12 +670,12 @@ cdef class UnionArray(Content):
                         content.length + 1, dtype=np.int64
                     )
                     contents.append(
-                        ak.contents.IndexedOptionArray.simplified(
-                            ak.index.Index64(indexedoption_index), content
+                        IndexedOptionArray.simplified(
+                            Index64(indexedoption_index), content
                         )
                     )
                 else:
-                    contents.append(ak.contents.UnmaskedArray.simplified(content))
+                    contents.append(UnmaskedArray.simplified(content))
 
         else:
             # like _carry, above
@@ -719,16 +714,16 @@ cdef class UnionArray(Content):
                     )
                     indexedoption_index[content.length] = -1
                     contents.append(
-                        ak.contents.IndexedOptionArray.simplified(
-                            ak.index.Index64(indexedoption_index), content
+                        IndexedOptionArray.simplified(
+                            Index64(indexedoption_index), content
                         )
                     )
                 else:
-                    contents.append(ak.contents.UnmaskedArray.simplified(content))
+                    contents.append(UnmaskedArray.simplified(content))
 
         return UnionArray.simplified(
-            ak.index.Index(nexttags),
-            ak.index.Index(nextindex),
+            Index(nexttags),
+            Index(nextindex),
             contents,
             parameters=parameters_union(self._parameters, parameters),
         )
@@ -738,8 +733,8 @@ cdef class UnionArray(Content):
         assert (
             self._index.length_() is unknown_length or lentags is unknown_length
         ) or self._index.length_() >= lentags
-        lenout = ak.index.Index64.empty(1, self._backend.nplike)
-        tmpcarry = ak.index.Index64.empty(lentags, self._backend.nplike)
+        lenout = Index64.empty(1, self._backend.nplike)
+        tmpcarry = Index64.empty(lentags, self._backend.nplike)
         assert (
             lenout.nplike is self._backend.nplike
             and tmpcarry.nplike is self._backend.nplike
@@ -757,7 +752,7 @@ cdef class UnionArray(Content):
                 index,
             )
         )
-        nextcarry = ak.index.Index64(
+        nextcarry = Index64(
             tmpcarry.data[: lenout[0]], nplike=self._backend.nplike
         )
         return self._contents[index]._carry(nextcarry, True)
@@ -772,7 +767,7 @@ cdef class UnionArray(Content):
         tags = tags.to_nplike(backend.nplike)
 
         lentags = tags.length
-        _size = ak.index.Index64.empty(1, nplike=backend.nplike)
+        _size = Index64.empty(1, nplike=backend.nplike)
         assert _size.nplike is backend.nplike and tags.nplike is backend.nplike
         backend.maybe_kernel_error(
             kernels.awkward_UnionArray_regular_index_getsize(
@@ -821,7 +816,7 @@ cdef class UnionArray(Content):
         offsets = offsets.to_nplike(nplike)
         counts = [c.to_nplike(nplike) for c in counts]
 
-        f_offsets = ak.index.Index64(nplike.asarray(offsets.data, copy=True))
+        f_offsets = Index64(nplike.asarray(offsets.data, copy=True))
         contentlen = nplike.index_as_shape_item(
             f_offsets[nplike.shape_item_as_index(f_offsets.length - 1)]
         )
@@ -850,10 +845,10 @@ cdef class UnionArray(Content):
         return (tags, index)
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
-        if isinstance(self, ak.contents.UnionArray):
+        if isinstance(self, UnionArray):
             raise ak._errors.index_error(
                 self,
-                ak.contents.ListArray(
+                ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
                 "cannot apply jagged slices to irreducible union arrays",
@@ -877,7 +872,7 @@ cdef class UnionArray(Content):
             return self
 
         elif is_integer_like(head) or isinstance(
-            head, (slice, ak.index.Index64, ak.contents.ListOffsetArray)
+            head, (slice, Index64, ListOffsetArray)
         ):
             outcontents = []
             for i in range(len(self._contents)):
@@ -904,7 +899,7 @@ cdef class UnionArray(Content):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -932,7 +927,7 @@ cdef class UnionArray(Content):
                 has_offsets = offsets.length != 0
 
             if has_offsets:
-                total_length = ak.index.Index64.empty(1, nplike=self._backend.nplike)
+                total_length = Index64.empty(1, nplike=self._backend.nplike)
                 assert (
                     total_length.nplike is self._backend.nplike
                     and self._tags._nplike is self._backend.nplike
@@ -950,13 +945,13 @@ cdef class UnionArray(Content):
                         )
                     )
 
-                totags = ak.index.Index8.empty(
+                totags = Index8.empty(
                     total_length[0], nplike=self._backend.nplike
                 )
-                toindex = ak.index.Index64.empty(
+                toindex = Index64.empty(
                     total_length[0], nplike=self._backend.nplike
                 )
-                tooffsets = ak.index.Index64.empty(
+                tooffsets = Index64.empty(
                     self._tags.length_() + 1, nplike=self._backend.nplike
                 )
 
@@ -991,7 +986,7 @@ cdef class UnionArray(Content):
                 )
 
             else:
-                offsets = ak.index.Index64.zeros(
+                offsets = Index64.zeros(
                     0,
                     nplike=self._backend.nplike,
                     dtype=np.int64,
@@ -1026,11 +1021,11 @@ cdef class UnionArray(Content):
         theirlength = other.length
         mylength = self.length_()
 
-        tags = ak.index.Index8.empty(
+        tags = Index8.empty(
             theirlength + mylength,
             nplike=self._backend.nplike,
         )
-        index = ak.index.Index64.empty(
+        index = Index64.empty(
             theirlength + mylength,
             nplike=self._backend.nplike,
         )
@@ -1091,7 +1086,7 @@ cdef class UnionArray(Content):
         if len(contents) > MAX_UNION_CONTENTS:
             raise ValueError("UnionArray cannot have more than 128 content types")
 
-        return ak.contents.UnionArray.simplified(
+        return UnionArray.simplified(
             tags, index, contents, parameters=self._parameters
         )
 
@@ -1106,19 +1101,19 @@ cdef class UnionArray(Content):
         for array in head:
             total_length += array.length
 
-        nexttags = ak.index.Index8.empty(total_length, nplike=nplike)
-        nextindex = ak.index.Index64.empty(total_length, nplike=nplike)
+        nexttags = Index8.empty(total_length, nplike=nplike)
+        nextindex = Index64.empty(total_length, nplike=nplike)
 
         nextcontents = []
         length_so_far = 0
 
         parameters = self._parameters
         for array in head:
-            if isinstance(array, ak.contents.EmptyArray):
+            if isinstance(array, EmptyArray):
                 continue
 
             parameters = parameters_intersect(parameters, array._parameters)
-            if isinstance(array, ak.contents.UnionArray):
+            if isinstance(array, UnionArray):
                 union_tags = array.tags
                 union_index = array.index
                 union_contents = array.contents
@@ -1150,7 +1145,7 @@ cdef class UnionArray(Content):
             # This pathway is covered by `.simplified`, but we can avoid an extra array operation
             # by performing this now
             elif (
-                isinstance(array, ak.contents.IndexedArray)
+                isinstance(array, IndexedArray)
                 and array.parameter("__array__") != "categorical"
             ):
                 assert nexttags.nplike is nplike
@@ -1202,7 +1197,7 @@ cdef class UnionArray(Content):
         if len(nextcontents) > MAX_UNION_CONTENTS:
             raise ValueError("UnionArray cannot have more than 128 content types")
 
-        next = ak.contents.UnionArray.simplified(
+        next = UnionArray.simplified(
             nexttags,
             nextindex,
             nextcontents,
@@ -1251,7 +1246,7 @@ cdef class UnionArray(Content):
                         n, replacement, recordlookup, parameters, axis, depth
                     )
                 )
-            return ak.contents.UnionArray(
+            return UnionArray(
                 self._tags,
                 self._index,
                 contents,
@@ -1262,7 +1257,7 @@ cdef class UnionArray(Content):
         contents = []
         for x in self._contents:
             contents.append(x._numbers_to_type(name, including_unknown))
-        return ak.contents.UnionArray(
+        return UnionArray(
             self._tags,
             self._index,
             contents,
@@ -1277,7 +1272,7 @@ cdef class UnionArray(Content):
             parameters=self._parameters,
             mergebool=True,
         )
-        if isinstance(simplified, ak.contents.UnionArray):
+        if isinstance(simplified, UnionArray):
             raise ValueError("cannot check if an irreducible UnionArray is unique")
 
         return simplified._is_unique(negaxis, starts, offsets, outlength)
@@ -1290,7 +1285,7 @@ cdef class UnionArray(Content):
             parameters=self._parameters,
             mergebool=True,
         )
-        if isinstance(simplified, ak.contents.UnionArray):
+        if isinstance(simplified, UnionArray):
             raise ValueError("cannot make a unique irreducible UnionArray")
 
         return simplified._unique(negaxis, starts, offsets, outlength)
@@ -1306,13 +1301,13 @@ cdef class UnionArray(Content):
             mergebool=True,
         )
         if simplified.length is not unknown_length and simplified.length == 0:
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 self._backend.nplike.empty(0, dtype=np.int64),
                 parameters=None,
                 backend=self._backend,
             )
 
-        if isinstance(simplified, ak.contents.UnionArray):
+        if isinstance(simplified, UnionArray):
             raise ValueError("cannot argsort an irreducible UnionArray")
 
         return simplified._argsort_next(
@@ -1333,7 +1328,7 @@ cdef class UnionArray(Content):
         if simplified.length is not unknown_length and simplified.length == 0:
             return simplified
 
-        if isinstance(simplified, ak.contents.UnionArray):
+        if isinstance(simplified, UnionArray):
             raise ValueError("cannot sort an irreducible UnionArray")
 
         return simplified._sort_next(
@@ -1412,7 +1407,7 @@ cdef class UnionArray(Content):
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))
-            return ak.contents.UnionArray.simplified(
+            return UnionArray.simplified(
                 self.tags,
                 self.index,
                 contents,
@@ -1533,7 +1528,7 @@ cdef class UnionArray(Content):
         for i in range(self._tags.length_()):
             content = (
                 self._contents[self._tags[i]]
-                ._carry(ak.index.Index(self._index._data[i]), False)
+                ._carry(Index(self._index._data[i]), False)
                 ._remove_structure(backend, options)
             )
             out.extend(content)
@@ -1630,8 +1625,8 @@ cdef class UnionArray(Content):
             )
 
         return UnionArray(
-            ak.index.Index8(tags, nplike=self._backend.nplike),
-            ak.index.Index(index, nplike=self._backend.nplike),
+            Index8(tags, nplike=self._backend.nplike),
+            Index(index, nplike=self._backend.nplike),
             contents,
             parameters=self._parameters,
         )

@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
+from awkward._backends.backend cimport Backend
+from awkward.contents.content cimport Content, first
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.recordarray cimport RecordArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.unionarray cimport UnionArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
+from awkward.index cimport Index, Index64, last_of
 
 import operator
 
 import awkward as ak
-from awkward._backends.backend import Backend
 from awkward._nplikes import to_nplike
 from awkward._nplikes.dispatch import nplike_of_obj
 from awkward._nplikes.numpy_like import NumpyMetadata
@@ -18,7 +32,6 @@ from awkward._typing import TYPE_CHECKING, Sequence, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
     from awkward._nplikes.numpy_like import ArrayLike, NumpyLike
-    from awkward.contents.content import Content
 
 np = NumpyMetadata.instance()
 
@@ -26,7 +39,7 @@ np = NumpyMetadata.instance()
 SliceItem: TypeAlias = "int | slice | str | Ellipsis | ArrayLike | Content | None"
 
 
-def normalize_slice(slice_: slice, *, nplike: NumpyLike) -> slice:
+cpdef object normalize_slice(object slice_, object nplike):
     """
     Args:
         slice_: slice object
@@ -71,18 +84,18 @@ class _NoHead:
         return f"{__name__}.NO_HEAD"
 
 
-NO_HEAD = _NoHead()
+cdef object NO_HEAD = _NoHead()
 S = TypeVar("S", bound=Sequence)
 
 
-def head_tail(sequence: S[T]) -> tuple[T | type(NO_HEAD), S[T]]:
+cpdef tuple head_tail(object sequence):
     if len(sequence) == 0:
         return NO_HEAD, ()
     else:
         return sequence[0], sequence[1:]
 
 
-def prepare_advanced_indexing(items, backend: Backend):
+cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     """Broadcast index objects to satisfy NumPy indexing rules
 
     Args:
@@ -99,7 +112,7 @@ def prepare_advanced_indexing(items, backend: Backend):
     broadcastable = []
     n_awkward_contents = 0
     for item in items:
-        if isinstance(item, ak.contents.Content):
+        if isinstance(item, Content):
             n_awkward_contents += 1
         if (
             isinstance(
@@ -107,8 +120,8 @@ def prepare_advanced_indexing(items, backend: Backend):
                 (
                     slice,
                     list,  # of strings
-                    ak.contents.ListOffsetArray,
-                    ak.contents.IndexedOptionArray,
+                    ListOffsetArray,
+                    IndexedOptionArray,
                     str,
                 ),
             )
@@ -129,6 +142,10 @@ def prepare_advanced_indexing(items, backend: Backend):
             "though you can perform multiple slices "
         )
 
+    # There is nothing else to do for slices, field names and Awkward Arrays
+    if len(broadcastable) == 0:
+        return tuple(items)
+
     # Then broadcast the index items
     nplike = backend.nplike
     broadcasted = nplike.broadcast_arrays(*[nplike.asarray(x) for x in broadcastable])
@@ -145,23 +162,23 @@ def prepare_advanced_indexing(items, backend: Backend):
         if len(x.shape) == 0:
             prepared.append(x)
         elif np.issubdtype(x.dtype, np.int64):
-            prepared.append(ak.index.Index64(nplike.reshape(x, (-1,))))
+            prepared.append(Index64(nplike.reshape(x, (-1,))))
             prepared[-1].metadata["shape"] = x.shape
         elif np.issubdtype(x.dtype, np.integer):
             prepared.append(
-                ak.index.Index64(
+                Index64(
                     nplike.reshape(nplike.astype(x, dtype=np.int64), (-1,))
                 )
             )
             prepared[-1].metadata["shape"] = x.shape
         elif np.issubdtype(x.dtype, np.bool_):
             if len(x.shape) == 1:
-                current = ak.index.Index64(nplike.nonzero(x)[0])
+                current = Index64(nplike.nonzero(x)[0])
                 prepared.append(current)
                 prepared[-1].metadata["shape"] = current.data.shape
             else:
                 for w in nplike.nonzero(x):
-                    prepared.append(ak.index.Index64(w))
+                    prepared.append(Index64(w))
         else:
             raise TypeError(
                 "array slice must be an array of integers or booleans, not\n\n    {}".format(
@@ -178,7 +195,7 @@ def prepare_advanced_indexing(items, backend: Backend):
     it = iter(prepared)
     # Find an array
     for item in it:
-        if isinstance(item, ak.index.Index):
+        if isinstance(item, Index):
             break
     # Then find a separator
     for item in it:
@@ -186,7 +203,7 @@ def prepare_advanced_indexing(items, backend: Backend):
             break
     # Now error if we find another array
     for item in it:
-        if isinstance(item, ak.index.Index):
+        if isinstance(item, Index):
             raise ValueError(
                 "NumPy advanced indexing with array indices separated by None "
                 "(np.newaxis), Ellipsis, or slice are not permitted with Awkward Arrays"
@@ -194,7 +211,9 @@ def prepare_advanced_indexing(items, backend: Backend):
     return tuple(prepared)
 
 
-def normalize_integer_like(x) -> int | ArrayLike:
+cpdef object normalize_integer_like(object x):
+    if type(x) is int:
+        return x
     if is_array_like(x):
         if np.issubdtype(x.dtype, np.integer) and x.ndim == 0:
             return x
@@ -204,7 +223,7 @@ def normalize_integer_like(x) -> int | ArrayLike:
         return operator.index(x)
 
 
-def normalise_item(item, backend: Backend) -> SliceItem:
+cpdef object normalise_item(object item, Backend backend):
     """
     Args:
         item: content to normalise
@@ -215,14 +234,14 @@ def normalise_item(item, backend: Backend) -> SliceItem:
     of integers.
     """
     # Basic indices
-    if is_integer_like(item):
-        return normalize_integer_like(item)
-
-    elif isinstance(item, slice):
-        return normalize_slice(item, nplike=backend.nplike)
+    if isinstance(item, slice):
+        return normalize_slice(item, backend.nplike)
 
     elif isinstance(item, str):
         return item
+
+    elif not isinstance(item, Content) and is_integer_like(item):
+        return normalize_integer_like(item)
 
     elif item is np.newaxis:
         return item
@@ -234,13 +253,13 @@ def normalise_item(item, backend: Backend) -> SliceItem:
         return normalise_item(item.layout, backend)
 
     # Advanced / Ragged / Masked index items
-    elif isinstance(item, ak.contents.EmptyArray):
+    elif isinstance(item, EmptyArray):
         return normalise_item(item.to_NumpyArray(np.int64), backend)
 
-    elif isinstance(item, ak.contents.NumpyArray):
+    elif isinstance(item, NumpyArray):
         return to_nplike(item.data, backend.nplike)
 
-    elif isinstance(item, ak.contents.RegularArray):
+    elif isinstance(item, RegularArray):
         # Pure NumPy arrays (without masks) follow NumPy advanced indexing
         # If we can produce such a content, return the underlying NumPy array
         # Otherwise, we probably have options or are not purelist_regular, etc.
@@ -251,7 +270,7 @@ def normalise_item(item, backend: Backend) -> SliceItem:
         if as_numpy is None:
             out = _normalise_item_bool_to_int(_normalise_item_nested(item), backend)
             assert out.backend is backend
-            assert not isinstance(out, ak.contents.NumpyArray)
+            assert not isinstance(out, NumpyArray)
             return out
         else:
             return to_nplike(
@@ -259,10 +278,10 @@ def normalise_item(item, backend: Backend) -> SliceItem:
             )
 
     # Ragged indexing should be performed with integer contents
-    elif isinstance(item, ak.contents.Content):
+    elif isinstance(item, Content):
         out = _normalise_item_bool_to_int(_normalise_item_nested(item), backend)
         assert out.backend is backend
-        if isinstance(out, ak.contents.NumpyArray):
+        if isinstance(out, NumpyArray):
             return out.data
         else:
             return out
@@ -290,7 +309,7 @@ def normalise_item(item, backend: Backend) -> SliceItem:
             return backend.nplike.empty(0, dtype=np.int64)
 
         # List of strings
-        elif all(isinstance(x, str) for x in item):
+        elif all([isinstance(x, str) for x in item]):
             return list(item)
 
         # Other iterable
@@ -317,39 +336,39 @@ def normalise_item(item, backend: Backend) -> SliceItem:
         )
 
 
-def normalise_items(where: Sequence, backend: Backend) -> list:
+cpdef list normalise_items(object where, Backend backend):
     # First prepare items for broadcasting into like-types
-    return [normalise_item(x, backend=backend) for x in where]
+    return [normalise_item(x, backend) for x in where]
 
 
-def _normalise_item_RegularArray_to_ListOffsetArray64(item: Content) -> Content:
-    if isinstance(item, ak.contents.RegularArray):
+cdef Content _normalise_item_RegularArray_to_ListOffsetArray64(Content item):
+    if isinstance(item, RegularArray):
         next = item.to_ListOffsetArray64()
-        return ak.contents.ListOffsetArray(
+        return ListOffsetArray(
             next.offsets,
             _normalise_item_RegularArray_to_ListOffsetArray64(next.content),
             parameters=item.parameters,
         )
 
-    elif isinstance(item, ak.contents.NumpyArray) and item.purelist_depth == 1:
+    elif isinstance(item, NumpyArray) and item.purelist_depth == 1:
         return item
 
     else:
         raise AssertionError(type(item))
 
 
-def _normalise_item_nested(item: Content) -> Content:
-    if isinstance(item, ak.contents.EmptyArray):
+cdef Content _normalise_item_nested(Content item):
+    if isinstance(item, EmptyArray):
         # policy: unknown -> int
         return _normalise_item_nested(item.to_NumpyArray(np.int64))
 
-    elif isinstance(item, ak.contents.NumpyArray) and issubclass(
+    elif isinstance(item, NumpyArray) and issubclass(
         item.dtype.type, (bool, np.bool_, np.integer)
     ):
         if issubclass(item.dtype.type, (bool, np.bool_, np.int64)):
             next = item
         else:
-            next = ak.contents.NumpyArray(
+            next = NumpyArray(
                 item.backend.nplike.astype(item.data, np.int64),
                 parameters=item.parameters,
                 backend=item.backend,
@@ -362,9 +381,9 @@ def _normalise_item_nested(item: Content) -> Content:
 
     elif isinstance(
         item,
-        ak.contents.ListOffsetArray,
+        ListOffsetArray,
     ) and issubclass(item.offsets.dtype.type, np.int64):
-        return ak.contents.ListOffsetArray(
+        return ListOffsetArray(
             item.offsets,
             _normalise_item_nested(item.content),
             parameters=item.parameters,
@@ -373,9 +392,9 @@ def _normalise_item_nested(item: Content) -> Content:
     elif isinstance(
         item,
         (
-            ak.contents.ListOffsetArray,
-            ak.contents.ListArray,
-            ak.contents.RegularArray,
+            ListOffsetArray,
+            ListArray,
+            RegularArray,
         ),
     ):
         next = item.to_ListOffsetArray64(False)
@@ -384,49 +403,49 @@ def _normalise_item_nested(item: Content) -> Content:
     elif isinstance(
         item,
         (
-            ak.contents.IndexedArray,
-            ak.contents.IndexedOptionArray,
-            ak.contents.ByteMaskedArray,
-            ak.contents.BitMaskedArray,
-            ak.contents.UnmaskedArray,
+            IndexedArray,
+            IndexedOptionArray,
+            ByteMaskedArray,
+            BitMaskedArray,
+            UnmaskedArray,
         ),
     ) and isinstance(
         item.content,
         (
-            ak.contents.IndexedArray,
-            ak.contents.IndexedOptionArray,
-            ak.contents.ByteMaskedArray,
-            ak.contents.BitMaskedArray,
-            ak.contents.UnmaskedArray,
+            IndexedArray,
+            IndexedOptionArray,
+            ByteMaskedArray,
+            BitMaskedArray,
+            UnmaskedArray,
         ),
     ):
         return _normalise_item_nested(item)
 
     elif isinstance(
         item,
-        ak.contents.IndexedArray,
+        IndexedArray,
     ):
         next = item.project()
         return _normalise_item_nested(next)
 
     elif isinstance(
         item,
-        ak.contents.IndexedOptionArray,
+        IndexedOptionArray,
     ):
         nextindex = item.backend.nplike.astype(
             item.index.data, dtype=np.int64
         )  # this ALWAYS copies
         nonnull = nextindex >= 0
 
-        projected = item.content._carry(ak.index.Index64(nextindex[nonnull]), False)
+        projected = item.content._carry(Index64(nextindex[nonnull]), False)
 
         # content has been projected; index must agree
         nextindex[nonnull] = item.backend.nplike.arange(
             projected.length, dtype=np.int64
         )
 
-        return ak.contents.IndexedOptionArray(
-            ak.index.Index64(nextindex),
+        return IndexedOptionArray(
+            Index64(nextindex),
             _normalise_item_nested(projected),
             parameters=item.parameters,
         )
@@ -434,16 +453,16 @@ def _normalise_item_nested(item: Content) -> Content:
     elif isinstance(
         item,
         (
-            ak.contents.ByteMaskedArray,
-            ak.contents.BitMaskedArray,
-            ak.contents.UnmaskedArray,
+            ByteMaskedArray,
+            BitMaskedArray,
+            UnmaskedArray,
         ),
     ):
         is_valid = item.mask_as_bool(valid_when=True)
         positions_where_valid = item.backend.nplike.nonzero(is_valid)[0]
 
         nextcontent = _normalise_item_nested(
-            item.content._carry(ak.index.Index64(positions_where_valid), False)
+            item.content._carry(Index64(positions_where_valid), False)
         )
 
         nextindex = item.backend.nplike.full(is_valid.shape[0], -1, dtype=np.int64)
@@ -451,18 +470,18 @@ def _normalise_item_nested(item: Content) -> Content:
             positions_where_valid.shape[0], dtype=np.int64
         )
 
-        return ak.contents.IndexedOptionArray(
-            ak.index.Index64(nextindex, nplike=item.backend.nplike),
+        return IndexedOptionArray(
+            Index64(nextindex, nplike=item.backend.nplike),
             nextcontent,
             parameters=item.parameters,
         )
 
-    elif isinstance(item, ak.contents.UnionArray):
+    elif isinstance(item, UnionArray):
         raise TypeError(
             "irreducible unions (different types at the same level in an array) can't be used as slices"
         )
 
-    elif isinstance(item, ak.contents.RecordArray):
+    elif isinstance(item, RecordArray):
         raise TypeError("record arrays can't be used as slices")
 
     else:
@@ -475,7 +494,7 @@ def _normalise_item_nested(item: Content) -> Content:
         )
 
 
-def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
+cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
     """
     Args:
         item: content to normalise
@@ -483,11 +502,10 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
 
     Normalise boolean mask advanced indices into integer advanced indices.
     """
-    from awkward.contents.indexedoptionarray import IndexedOptionArray
-    from awkward.contents.listoffsetarray import ListOffsetArray
-    from awkward.contents.numpyarray import NumpyArray
 
-    item_backend = item.backend
+    cdef Backend item_backend = item._backend
+    cdef Index offsets
+    cdef NumpyArray flat_mask
 
     # actually convert leaf-node booleans to integers
     if (
@@ -495,18 +513,19 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
         and isinstance(item.content, NumpyArray)
         and np.issubdtype(item.content.dtype, np.bool_)
     ):
-        if item_backend.nplike.known_data:
+        if item_backend.known_data:
             nplike = item_backend.nplike
             item = item.to_ListOffsetArray64(True)
-            flat_mask = ak._do.flatten(item, axis=1)
-            assert flat_mask.is_numpy
+            offsets = (<ListOffsetArray>item)._offsets
+            flat_mask = <NumpyArray>first(
+                (<ListOffsetArray>item)._content, last_of(offsets)
+            )
 
             # bool and int8 have the same width, so this is a view, not a copy
-            mask_data = nplike.ascontiguousarray(flat_mask.data).view(np.int8)
-            offsets = item.offsets
-            nextoffsets = ak.index.Index64.empty(offsets.length, nplike)
+            mask_data = nplike.ascontiguousarray(flat_mask._data).view(np.int8)
+            nextoffsets = Index64.empty(offsets.length, nplike)
             carrylength = nplike.index_as_shape_item(nplike.count_nonzero(mask_data))
-            nextcarry = ak.index.Index64.empty(carrylength, nplike)
+            nextcarry = Index64.empty(carrylength, nplike)
             item_backend.maybe_kernel_error(
                 kernels.awkward_ListOffsetArray_getitem_boolmask(
                     item_backend,
@@ -536,7 +555,7 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
         and isinstance(item.content.content, NumpyArray)
         and np.issubdtype(item.content.content.dtype, np.bool_)
     ):
-        if item_backend.nplike.known_data:
+        if item_backend.known_data:
             # missing values as any integer other than -1 are extremely rare
             isnegative = item.content.index.data < 0
             if item_backend.nplike.any(item.content.index.data < -1):
@@ -566,10 +585,10 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
             cumsum[0] = 0
             item_backend.nplike.cumsum(expanded, maybe_out=cumsum[1:])
             item_offsets = item_backend.nplike.asarray(item.offsets.data)
-            nextoffsets = ak.index.Index(cumsum[item_offsets])
+            nextoffsets = Index(cumsum[item_offsets])
 
             # outindex fits into the lists; non-missing are sequential
-            outindex = ak.index.Index64(
+            outindex = Index64(
                 item_backend.nplike.full(nextoffsets[-1], -1, dtype=np.int64)
             )
             outindex[~isnegative[expanded]] = item_backend.nplike.arange(
@@ -604,7 +623,7 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
         if isinstance(item.content, NumpyArray) and issubclass(
             item.content.dtype.type, (bool, np.bool_)
         ):
-            if item_backend.nplike.known_data:
+            if item_backend.known_data:
                 # missing values as any integer other than -1 are extremely rare
                 isnegative = item.index.data < 0
                 if item_backend.nplike.any(item.index.data < -1):
@@ -631,7 +650,7 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
 
                 # non-missing are sequential
                 non_negative = item_backend.nplike.logical_not(isnegative[expanded])
-                outindex = ak.index.Index64(
+                outindex = Index64(
                     item_backend.nplike.full(lenoutindex, -1, dtype=np.int64)
                 )
                 outindex[to_nplike(non_negative, item_backend.nplike)] = (
@@ -661,13 +680,13 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
         raise AssertionError(type(item))
 
 
-def getitem_next_array_wrap(
-    outcontent: Content, shape: tuple[int], outer_length: int = 0
-) -> Content:
+cpdef Content getitem_next_array_wrap(
+    Content outcontent, object shape, object outer_length=0
+):
     for i in range(len(shape))[::-1]:
         length = shape[i - 1] if i > 0 else outer_length
         size = shape[i]
         if size is None:
             size = 1
-        outcontent = ak.contents.RegularArray(outcontent, size, length, parameters=None)
+        outcontent = RegularArray(outcontent, size, length, parameters=None)
     return outcontent

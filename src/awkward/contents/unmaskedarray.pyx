@@ -10,8 +10,14 @@ from awkward._meta.meta cimport (
     IS_UNMASKED,
     Meta,
 )
+from awkward._slicing cimport NO_HEAD
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content
-from awkward.index cimport Index
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport Index, Index64, Index8, IndexU8
 
 import copy
 import math
@@ -30,7 +36,6 @@ from awkward._parameters import (
     parameters_union,
 )
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -41,19 +46,12 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.unmaskedform import UnmaskedForm
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
-    from awkward.contents import IndexedOptionArray
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
@@ -219,15 +217,15 @@ cdef class UnmaskedArray(Content):
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
         arange = self._backend.nplike.arange(self._content.length_(), dtype=np.int64)
-        return ak.contents.IndexedOptionArray(
-            ak.index.Index64(arange, nplike=self._backend.nplike),
+        return IndexedOptionArray(
+            Index64(arange, nplike=self._backend.nplike),
             self._content,
             parameters=self._parameters,
         )
 
     def to_ByteMaskedArray(self, valid_when):
-        return ak.contents.ByteMaskedArray(
-            ak.index.Index8(
+        return ByteMaskedArray(
+            Index8(
                 self.mask_as_bool(valid_when).view(np.int8),
                 nplike=self._backend.nplike,
             ),
@@ -245,8 +243,8 @@ cdef class UnmaskedArray(Content):
         else:
             bitmask = self._backend.nplike.zeros(bitlength, dtype=np.uint8)
 
-        return ak.contents.BitMaskedArray(
-            ak.index.IndexU8(bitmask),
+        return BitMaskedArray(
+            IndexU8(bitmask),
             self._content,
             valid_when,
             self.length_(),
@@ -310,10 +308,10 @@ cdef class UnmaskedArray(Content):
             self._content._carry(carry, allow_lazy), parameters=self._parameters
         )
 
-    def _nextcarry_outindex(self) -> tuple[int, ak.index.Index64, ak.index.Index64]:
+    def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
         counting = self._backend.nplike.arange(self._content.length_())
-        nextcarry = ak.index.Index64(counting, nplike=self._backend.nplike)
-        outindex = ak.index.Index64(counting, nplike=self._backend.nplike)
+        nextcarry = Index64(counting, nplike=self._backend.nplike)
+        outindex = Index64(counting, nplike=self._backend.nplike)
         return 0, nextcarry, outindex
 
     def _getitem_next_jagged(
@@ -336,7 +334,7 @@ cdef class UnmaskedArray(Content):
             return self
 
         elif is_integer_like(head) or isinstance(
-            head, (slice, ak.index.Index64, ak.contents.ListOffsetArray)
+            head, (slice, Index64, ListOffsetArray)
         ):
             return UnmaskedArray.simplified(
                 self._content._getitem_next(head, tail, advanced),
@@ -355,7 +353,7 @@ cdef class UnmaskedArray(Content):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -363,7 +361,7 @@ cdef class UnmaskedArray(Content):
 
     def project(self, mask=None):
         if mask is not None:
-            return ak.contents.ByteMaskedArray(
+            return ByteMaskedArray(
                 mask, self._content, False, parameters=self._parameters
             ).project()
         else:
@@ -418,7 +416,7 @@ cdef class UnmaskedArray(Content):
             )
 
     def _numbers_to_type(self, name, including_unknown):
-        return ak.contents.UnmaskedArray(
+        return UnmaskedArray(
             self._content._numbers_to_type(name, including_unknown),
             parameters=self._parameters,
         )
@@ -440,9 +438,9 @@ cdef class UnmaskedArray(Content):
             negaxis, starts, shifts, offsets, outlength, ascending, stable
         )
 
-        if isinstance(out, ak.contents.RegularArray):
-            tmp = ak.contents.UnmaskedArray.simplified(out._content, parameters=None)
-            return ak.contents.RegularArray(tmp, out.size, out.length, parameters=None)
+        if isinstance(out, RegularArray):
+            tmp = UnmaskedArray.simplified(out._content, parameters=None)
+            return RegularArray(tmp, out.size, out.length, parameters=None)
 
         else:
             return out
@@ -452,12 +450,12 @@ cdef class UnmaskedArray(Content):
             negaxis, starts, offsets, outlength, ascending, stable
         )
 
-        if isinstance(out, ak.contents.RegularArray):
-            tmp = ak.contents.UnmaskedArray.simplified(
+        if isinstance(out, RegularArray):
+            tmp = UnmaskedArray.simplified(
                 out._content, parameters=self._parameters
             )
 
-            return ak.contents.RegularArray(
+            return RegularArray(
                 tmp, out.size, out.length, parameters=self._parameters
             )
 
@@ -469,7 +467,7 @@ cdef class UnmaskedArray(Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._combinations_axis0(n, replacement, recordlookup, parameters)
         else:
-            return ak.contents.UnmaskedArray(
+            return UnmaskedArray(
                 self._content._combinations(
                     n, replacement, recordlookup, parameters, axis, depth
                 ),
@@ -513,7 +511,7 @@ cdef class UnmaskedArray(Content):
         elif posaxis is not None and posaxis + 1 == depth + 1:
             return self._content._pad_none(target, axis, depth, clip)
         else:
-            return ak.contents.UnmaskedArray(
+            return UnmaskedArray(
                 self._content._pad_none(target, axis, depth, clip),
                 parameters=self._parameters,
             )

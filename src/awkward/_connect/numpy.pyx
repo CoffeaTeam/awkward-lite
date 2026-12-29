@@ -207,7 +207,7 @@ def _array_ufunc_adjust(
 ):
     args = [
         wrap_layout(x, behavior)
-        if isinstance(x, (ak.contents.Content, ak.record.Record))
+        if isinstance(x, (Content, ak.record.Record))
         else x
         for x in inputs
     ]
@@ -269,10 +269,10 @@ def _array_ufunc_categorical(
     if (
         ufunc is numpy.equal
         and len(inputs) == 2
-        and isinstance(inputs[0], ak.contents.Content)
+        and isinstance(inputs[0], Content)
         and inputs[0].is_indexed
         and inputs[0].parameter("__array__") == "categorical"
-        and isinstance(inputs[1], ak.contents.Content)
+        and isinstance(inputs[1], Content)
         and inputs[1].is_indexed
         and inputs[1].parameter("__array__") == "categorical"
     ):
@@ -329,7 +329,7 @@ def _array_ufunc_string_likes(
 
     left, right = inputs
 
-    if isinstance(left, ak.contents.Content) and left.parameter("__array__") in (
+    if isinstance(left, Content) and left.parameter("__array__") in (
         "string",
         "bytestring",
     ):
@@ -339,7 +339,7 @@ def _array_ufunc_string_likes(
     else:
         return
 
-    if isinstance(right, ak.contents.Content) and right.parameter("__array__") in (
+    if isinstance(right, Content) and right.parameter("__array__") in (
         "string",
         "bytestring",
     ):

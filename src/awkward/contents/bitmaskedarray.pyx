@@ -5,11 +5,12 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content, LazyLengthContent
-from awkward.index cimport (
-    INDEXU8,
-    Index,
-)
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.index cimport INDEXU8, Index, Index64, Index8, IndexU8
 
 import copy
 import json
@@ -26,7 +27,6 @@ from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._nplikes.typetracer import MaybeNone, TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._regularize import is_integer, is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -37,19 +37,11 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.bytemaskedarray import ByteMaskedArray
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.forms.bitmaskedform import BitMaskedForm
 from awkward.forms.form import Form, FormKeyPathT
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
-    from awkward.contents import IndexedOptionArray
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
@@ -282,7 +274,7 @@ cdef class BitMaskedArray(LazyLengthContent):
     ):
         if content.is_union or content.is_indexed or content.is_option:
             backend = content.backend
-            index = ak.index.Index64.empty(mask.length * 8, backend.nplike)
+            index = Index64.empty(mask.length * 8, backend.nplike)
             backend.maybe_kernel_error(
                 kernels.awkward_BitMaskedArray_to_IndexedOptionArray(
                     backend,
@@ -296,7 +288,7 @@ cdef class BitMaskedArray(LazyLengthContent):
             if content.is_union:
                 return content._union_of_optionarrays(index[0:length], parameters)
             else:
-                return ak.contents.IndexedOptionArray.simplified(
+                return IndexedOptionArray.simplified(
                     index[0:length], content, parameters=parameters
                 )
         else:
@@ -394,7 +386,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        index = ak.index.Index64.empty(self._mask.length_() * 8, self._backend.nplike)
+        index = Index64.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             index.nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
@@ -409,12 +401,12 @@ cdef class BitMaskedArray(LazyLengthContent):
                 self._lsb_order,
             ),
         )
-        return ak.contents.IndexedOptionArray(
+        return IndexedOptionArray(
             index[0 : self.length_()], self._content, parameters=self._parameters
         )
 
     def to_ByteMaskedArray(self):
-        bytemask = ak.index.Index8.empty(self._mask.length_() * 8, self._backend.nplike)
+        bytemask = Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             bytemask.nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
@@ -442,7 +434,7 @@ cdef class BitMaskedArray(LazyLengthContent):
                 return self
             else:
                 return BitMaskedArray(
-                    ak.index.IndexU8(~self._mask._data),
+                    IndexU8(~self._mask._data),
                     self._content,
                     valid_when,
                     self.length_(),
@@ -461,7 +453,7 @@ cdef class BitMaskedArray(LazyLengthContent):
                 bitmask = ~bitmask
 
             return BitMaskedArray(
-                ak.index.IndexU8(bitmask),
+                IndexU8(bitmask),
                 self._content,
                 valid_when,
                 self.length_(),
@@ -473,7 +465,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         if valid_when is None:
             valid_when = self._valid_when
 
-        bytemask = ak.index.Index8.empty(self._mask.length_() * 8, self._backend.nplike)
+        bytemask = Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             bytemask.nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
@@ -555,7 +547,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> Content:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
         return self.to_ByteMaskedArray()._carry(carry, allow_lazy)
 
     def _getitem_next_jagged(
@@ -575,7 +567,7 @@ cdef class BitMaskedArray(LazyLengthContent):
             return self
 
         elif is_integer_like(head) or isinstance(
-            head, (slice, ak.index.Index64, ak.contents.ListOffsetArray)
+            head, (slice, Index64, ListOffsetArray)
         ):
             return self.to_ByteMaskedArray()._getitem_next(head, tail, advanced)
 
@@ -591,7 +583,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -804,7 +796,7 @@ cdef class BitMaskedArray(LazyLengthContent):
                 else next._content[: self.length_()]
             )
 
-            return ak.contents.IndexedOptionArray(
+            return IndexedOptionArray(
                 next._index, content, parameters=next._parameters
             )
 

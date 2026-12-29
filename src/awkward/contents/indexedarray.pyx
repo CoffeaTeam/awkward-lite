@@ -5,12 +5,18 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD, head_tail
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content
-from awkward.index cimport (
-    INDEX_32_OR_64,
-    Index,
-    empty_index64,
-)
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.recordarray cimport RecordArray
+from awkward.contents.unionarray cimport UnionArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
+from awkward.index cimport INDEX_32_OR_64, Index, Index64, empty_index64
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -30,7 +36,6 @@ from awkward._parameters import (
     parameters_union,
 )
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -41,19 +46,12 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.indexedform import IndexedForm
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
-    from awkward.contents.indexedoptionarray import IndexedOptionArray
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
@@ -196,7 +194,7 @@ cdef class IndexedArray(Content):
                 inner = content.index
             else:
                 inner = content.to_IndexedOptionArray64().index
-            result = ak.index.Index64.empty(index.length, nplike=backend.nplike)
+            result = Index64.empty(index.length, nplike=backend.nplike)
 
             backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_simplify(
@@ -208,14 +206,14 @@ cdef class IndexedArray(Content):
                     inner.length,
                 )
             )
-            if isinstance(content, ak.contents.IndexedArray):
-                return ak.contents.IndexedArray(
+            if isinstance(content, IndexedArray):
+                return IndexedArray(
                     result,
                     content.content,
                     parameters=parameters_union(content._parameters, parameters),
                 )
             else:
-                return ak.contents.IndexedOptionArray(
+                return IndexedOptionArray(
                     result,
                     content.content,
                     parameters=parameters_union(content._parameters, parameters),
@@ -293,7 +291,7 @@ cdef class IndexedArray(Content):
         index = self._index
         if index.dtype != np.dtype(np.int64):
             index = index.to64()
-        return ak.contents.IndexedOptionArray(
+        return IndexedOptionArray(
             index, self._content, parameters=self._parameters
         )
 
@@ -364,7 +362,7 @@ cdef class IndexedArray(Content):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> IndexedArray:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         try:
             nextindex = self._index[carry.data]
@@ -377,7 +375,7 @@ cdef class IndexedArray(Content):
         if self._backend.known_data and slicestarts.length != self.length_():
             raise ak._errors.index_error(
                 self,
-                ak.contents.ListArray(
+                ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
                 f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
@@ -388,16 +386,15 @@ cdef class IndexedArray(Content):
             nextcarry.nplike is self._backend.nplike
             and self._index._nplike is self._backend.nplike
         )
-        self._maybe_index_error(
-            kernels.awkward_IndexedArray_getitem_nextcarry(
-                self._backend,
-                nextcarry.data,
-                self._index._data,
-                self._index.length_(),
-                self._content.length_(),
-            ),
-            slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
+        error = kernels.awkward_IndexedArray_getitem_nextcarry(
+            self._backend,
+            nextcarry.data,
+            self._index._data,
+            self._index.length_(),
+            self._content.length_(),
         )
+        if error is not None:
+            self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
         # an eager carry (allow_lazy = false) to avoid infinite loop (unproven)
         next = self._content._carry(nextcarry, False)
         return next._getitem_next_jagged(slicestarts, slicestops, slicecontent, tail)
@@ -419,16 +416,16 @@ cdef class IndexedArray(Content):
             return self
 
         elif is_integer_like(head) or isinstance(
-            head, (slice, ak.index.Index64, ak.contents.ListOffsetArray)
+            head, (slice, Index64, ListOffsetArray)
         ):
-            _nexthead, _nexttail = ak._slicing.head_tail(tail)
+            _nexthead, _nexttail = head_tail(tail)
 
             nextcarry = empty_index64(self._index.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
             )
-            self._maybe_index_error(
+            self.maybe_index_error(
                 kernels.awkward_IndexedArray_getitem_nextcarry(
                     self._backend,
                     nextcarry.data,
@@ -436,7 +433,7 @@ cdef class IndexedArray(Content):
                     self._index.length_(),
                     self._content.length_(),
                 ),
-                slicer=head,
+                head,
             )
 
             next = self._content._carry(nextcarry, False)
@@ -454,7 +451,7 @@ cdef class IndexedArray(Content):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -466,7 +463,7 @@ cdef class IndexedArray(Content):
                 raise ValueError(
                     f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({self._index.length_()})"
                 )
-            nextindex = ak.index.Index64.empty(self._index.length_(), self._backend.nplike)
+            nextindex = Index64.empty(self._index.length_(), self._backend.nplike)
             assert (
                 nextindex.nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
@@ -481,13 +478,13 @@ cdef class IndexedArray(Content):
                     self._index.length_(),
                 )
             )
-            next = ak.contents.IndexedOptionArray(
+            next = IndexedOptionArray(
                 nextindex, self._content, parameters=self._parameters
             )
             return next.project()
 
         else:
-            nextcarry = ak.index.Index64.empty(self.length_(), self._backend.nplike)
+            nextcarry = Index64.empty(self.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
@@ -529,7 +526,7 @@ cdef class IndexedArray(Content):
 
         it_others = iter(others)
         for other in it_others:
-            if isinstance(other, ak.contents.UnionArray):
+            if isinstance(other, UnionArray):
                 tail.append(other)
                 tail.extend(it_others)
                 break
@@ -544,7 +541,7 @@ cdef class IndexedArray(Content):
         return head, tail
 
     def _reverse_merge(self, other):
-        if isinstance(other, ak.contents.EmptyArray):
+        if isinstance(other, EmptyArray):
             return self
 
         # FIXME: support categorical-categorical merging
@@ -561,7 +558,7 @@ cdef class IndexedArray(Content):
 
         theirlength = other.length
         mylength = self.length_()
-        index = ak.index.Index64.empty((theirlength + mylength), self._backend.nplike)
+        index = Index64.empty((theirlength + mylength), self._backend.nplike)
 
         content = other._mergemany([self._content])
 
@@ -596,7 +593,7 @@ cdef class IndexedArray(Content):
         else:
             parameters = self._parameters
 
-        return ak.contents.IndexedArray.simplified(
+        return IndexedArray.simplified(
             index, content, parameters=parameters
         )
 
@@ -613,25 +610,25 @@ cdef class IndexedArray(Content):
         contents = []
         contentlength_so_far = 0
         length_so_far = 0
-        nextindex = ak.index.Index64.empty(total_length, nplike=self._backend.nplike)
+        nextindex = Index64.empty(total_length, nplike=self._backend.nplike)
 
         parameters = self._parameters
         for array in head:
-            if isinstance(array, ak.contents.EmptyArray):
+            if isinstance(array, EmptyArray):
                 continue
 
             if isinstance(
                 array,
                 (
-                    ak.contents.ByteMaskedArray,
-                    ak.contents.BitMaskedArray,
-                    ak.contents.UnmaskedArray,
+                    ByteMaskedArray,
+                    BitMaskedArray,
+                    UnmaskedArray,
                 ),
             ):
                 array = array.to_IndexedOptionArray64()
 
             if isinstance(
-                array, (ak.contents.IndexedOptionArray, ak.contents.IndexedArray)
+                array, (IndexedOptionArray, IndexedArray)
             ):
                 array = array._trim()  # see: #3185 and #3119
                 parameters = parameters_intersect(parameters, array._parameters)
@@ -689,11 +686,11 @@ cdef class IndexedArray(Content):
 
         # Options win out!
         if any(x.is_option for x in head):
-            next = ak.contents.IndexedOptionArray(
+            next = IndexedOptionArray(
                 nextindex, nextcontent, parameters=parameters
             )
         else:
-            next = ak.contents.IndexedArray(
+            next = IndexedArray(
                 nextindex, nextcontent, parameters=parameters
             )
 
@@ -723,13 +720,13 @@ cdef class IndexedArray(Content):
             return self.project()._local_index(axis, depth)
 
     def _unique_index(self):
-        return ak.index.Index64(
+        return Index64(
             self._backend.nplike.unique_values(self._index._data),
             nplike=self._backend.nplike,
         )
 
     def _numbers_to_type(self, name, including_unknown):
-        return ak.contents.IndexedArray(
+        return IndexedArray(
             self._index,
             self._content._numbers_to_type(name, including_unknown),
             parameters=self._parameters,
@@ -834,7 +831,7 @@ cdef class IndexedArray(Content):
         elif posaxis is not None and posaxis + 1 == depth + 1:
             return self.project()._pad_none(target, axis, depth, clip)
         else:
-            return ak.contents.IndexedArray(
+            return IndexedArray(
                 self._index,
                 self._content._pad_none(target, axis, depth, clip),
                 parameters=self._parameters,
@@ -906,7 +903,7 @@ cdef class IndexedArray(Content):
         else:
             # Original empty content check is now redundant (handled above)
             # but kept for clarity in non-categorical path
-            next = self._content._carry(ak.index.Index(index), False)
+            next = self._content._carry(Index(index), False)
 
             next2 = next.copy(
                 parameters=parameters_union(next._parameters, self._parameters)
@@ -933,7 +930,7 @@ cdef class IndexedArray(Content):
             npindex = self._index._data
             indexmin = self._backend.nplike.min(npindex)
             indexmax = self._backend.nplike.max(npindex)
-            index = ak.index.Index(npindex - indexmin, nplike=self._backend.nplike)
+            index = Index(npindex - indexmin, nplike=self._backend.nplike)
             content = self._content[indexmin : indexmax + 1]
         else:
             if not self._backend.known_data:
@@ -1004,7 +1001,7 @@ cdef class IndexedArray(Content):
             return out
 
         (index,) = maybe_materialize(self._index.raw(numpy))
-        nextcontent = self._content._carry(ak.index.Index(index), False)
+        nextcontent = self._content._carry(Index(index), False)
         return nextcontent._to_list(behavior, json_conversions)
 
     def _to_backend(self, backend: Backend) -> Self:
@@ -1025,11 +1022,11 @@ cdef class IndexedArray(Content):
     def _is_any_materialized(self) -> bool:
         return self._content.is_any_materialized or self._index.is_any_materialized
 
-    def _push_inside_record_or_project(self) -> Self | ak.contents.RecordArray:
+    def _push_inside_record_or_project(self) -> Self | RecordArray:
         if self.content.is_record:
-            return ak.contents.RecordArray(
+            return RecordArray(
                 contents=[
-                    ak.contents.IndexedArray.simplified(self._index, c)
+                    IndexedArray.simplified(self._index, c)
                     for c in self.content.contents
                 ],
                 fields=self.content._fields,

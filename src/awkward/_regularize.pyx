@@ -39,6 +39,8 @@ def is_array_like(x) -> bool:
 def is_integer_like(x) -> bool:
     if type(x) is int:
         return True
+    elif x is None or x is Ellipsis or type(x) in (slice, str, tuple, list):
+        return False
     # Integral types
     if isinstance(x, numbers.Integral):
         return not isinstance(x, bool)

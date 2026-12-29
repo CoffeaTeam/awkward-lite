@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from awkward.contents.content cimport Content
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.index cimport Index64
+
 import copy
 from collections.abc import Mapping, MutableMapping
 from numbers import Integral
@@ -10,7 +14,6 @@ import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._typing import Any, AxisMaybeNone, Literal
-from awkward.contents.content import ActionType, Content
 from awkward.contents.remove_structure import remove_structure
 from awkward.errors import AxisError
 from awkward.forms import form
@@ -145,8 +148,8 @@ def combinations(
 
 def is_unique(layout, axis: Integral | None = None) -> bool:
     negaxis = axis if axis is None else -axis
-    starts = ak.index.Index64.zeros(1, nplike=layout._backend.nplike)
-    offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)
+    starts = Index64.zeros(1, nplike=layout._backend.nplike)
+    offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
     return layout._is_unique(negaxis, starts, offsets, 1)
 
 
@@ -175,8 +178,8 @@ def unique(layout: Content, axis=None):
                         f"axis={axis} exceeds the depth of this array ({depth})"
                     )
 
-        starts = ak.index.Index64.zeros(1, nplike=layout._backend.nplike)
-        offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)
+        starts = Index64.zeros(1, nplike=layout._backend.nplike)
+        offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
 
         return layout._unique(negaxis, starts, offsets, 1)
 
@@ -310,7 +313,7 @@ def reduce(
                 "cannot use axis=None on an array containing irreducible unions"
             )
         elif len(parts) == 0:
-            layout = ak.contents.EmptyArray()
+            layout = EmptyArray()
         else:
             (layout,) = parts
 
@@ -324,8 +327,8 @@ def reduce(
             # overwrite reducer if it has an axis=None version
             reducer = specialization
 
-        starts = ak.index.Index64.zeros(1, layout.backend.nplike)
-        offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)
+        starts = Index64.zeros(1, layout.backend.nplike)
+        offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
         shifts = None
         next = layout._reduce_next(
             reducer,
@@ -378,8 +381,8 @@ def reduce(
                 )
             del original_reducer  # not used below this point
 
-        starts = ak.index.Index64.zeros(1, layout.backend.nplike)
-        offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)
+        starts = Index64.zeros(1, layout.backend.nplike)
+        offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
 
         shifts = None
         next = layout._reduce_next(
@@ -430,8 +433,8 @@ def argsort(
                 f"(which is {depth})"
             )
 
-    starts = ak.index.Index64.zeros(1, nplike=layout.backend.nplike)
-    offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)
+    starts = Index64.zeros(1, nplike=layout.backend.nplike)
+    offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
 
     return layout._argsort_next(
         negaxis,
@@ -470,8 +473,8 @@ def sort(
                 f"(which is {depth})"
             )
 
-    starts = ak.index.Index64.zeros(1, nplike=layout.backend.nplike)
-    offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)
+    starts = Index64.zeros(1, nplike=layout.backend.nplike)
+    offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
 
     return layout._sort_next(negaxis, starts, offsets, 1, ascending, stable)
 

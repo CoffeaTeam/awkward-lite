@@ -16,12 +16,16 @@ from awkward._meta.meta cimport (
     IS_UNKNOWN,
     IS_UNMASKED,
 )
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content, first
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray, new_listoffsetarray
+from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.recordarray cimport RecordArray
 from awkward.contents.regulararray cimport RegularArray, new_regulararray
 from awkward.contents.unionarray cimport UnionArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
 from awkward.index cimport Index, Index8, Index64, last_of, same_index
 
 import copy
@@ -48,10 +52,6 @@ from awkward._parameters import (
 )
 from awkward._typing import Any, JSONMapping
 from awkward._util import Sentinel
-from awkward.contents.bytemaskedarray import ByteMaskedArray
-from awkward.contents.indexedoptionarray import IndexedOptionArray
-from awkward.contents.numpyarray import NumpyArray
-from awkward.contents.unmaskedarray import UnmaskedArray
 from awkward.forms import ByteMaskedForm
 from awkward.record import Record
 

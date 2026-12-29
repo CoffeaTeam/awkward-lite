@@ -15,15 +15,20 @@ from awkward._meta.meta cimport (
 cimport numpy as cnp
 
 from awkward._backends.backend cimport Backend
+from awkward._slicing cimport NO_HEAD, head_tail
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport (
     Content,
     LazyLengthContent,
     first,
 )
-from awkward.index cimport (
-    INDEX64,
-    Index,
-)
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport INDEX64, Index, Index64, Index8
 
 import copy
 import json
@@ -43,7 +48,6 @@ from awkward._parameters import (
     parameters_intersect,
 )
 from awkward._regularize import is_integer
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -54,12 +58,6 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.recordform import RecordForm
@@ -517,11 +515,11 @@ cdef class RecordArray(LazyLengthContent):
         if self.has_field(index_or_field):
             return self.content(index_or_field)
         else:
-            return ak.contents.IndexedOptionArray(
-                ak.index.Index64(
+            return IndexedOptionArray(
+                Index64(
                     self._backend.nplike.full(self.length_(), -1, dtype=np.int64)
                 ),
-                ak.contents.EmptyArray(),
+                EmptyArray(),
             )
 
     cpdef Content _getitem_nothing(self):
@@ -585,7 +583,7 @@ cdef class RecordArray(LazyLengthContent):
             return self.content(where)
 
         else:
-            nexthead, nexttail = ak._slicing.head_tail(only_fields)
+            nexthead, nexttail = head_tail(only_fields)
             if isinstance(nexthead, str):
                 return self.content(where)._getitem_field(nexthead, nexttail)
             else:
@@ -603,7 +601,7 @@ cdef class RecordArray(LazyLengthContent):
         if len(only_fields) == 0:
             contents = [self.content(i) for i in indexes]
         else:
-            nexthead, nexttail = ak._slicing.head_tail(only_fields)
+            nexthead, nexttail = head_tail(only_fields)
             if isinstance(nexthead, str):
                 contents = [
                     self.content(i)._getitem_field(nexthead, nexttail) for i in indexes
@@ -622,7 +620,7 @@ cdef class RecordArray(LazyLengthContent):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> Content:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         if allow_lazy:
             where = carry.data
@@ -641,8 +639,8 @@ cdef class RecordArray(LazyLengthContent):
                 if self._backend.nplike.any(where >= self.length_()):
                     raise ak._errors.index_error(self, where)
 
-            nextindex = ak.index.Index64(where, nplike=self._backend.nplike)
-            return ak.contents.IndexedArray(nextindex, self, parameters=None)
+            nextindex = Index64(where, nplike=self._backend.nplike)
+            return IndexedArray(nextindex, self, parameters=None)
 
         else:
             contents = [
@@ -690,11 +688,11 @@ cdef class RecordArray(LazyLengthContent):
         elif isinstance(head, list):
             return self._getitem_next_fields(head, tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
-            nexthead, nexttail = ak._slicing.head_tail(tail)
+            nexthead, nexttail = head_tail(tail)
 
             contents = []
             for i in range(len(self._contents)):
@@ -706,8 +704,8 @@ cdef class RecordArray(LazyLengthContent):
                     head,
                     (
                         slice,
-                        ak.contents.ListOffsetArray,
-                        ak.contents.IndexedOptionArray,
+                        ListOffsetArray,
+                        IndexedOptionArray,
                     ),
                 )
                 or head is Ellipsis
@@ -748,7 +746,7 @@ cdef class RecordArray(LazyLengthContent):
                         "RecordArray content with axis > depth + 1 returned a non-empty offsets from offsets_and_flattened"
                     )
                 contents.append(flattened)
-            offsets = ak.index.Index64.zeros(
+            offsets = Index64.zeros(
                 1,
                 nplike=self._backend.nplike,
                 dtype=np.int64,
@@ -780,12 +778,12 @@ cdef class RecordArray(LazyLengthContent):
 
         if self.is_tuple:
             for array in headless:
-                if isinstance(array, ak.contents.EmptyArray):
+                if isinstance(array, EmptyArray):
                     continue
 
                 parameters = parameters_intersect(parameters, array._parameters)
 
-                if isinstance(array, ak.contents.RecordArray):
+                if isinstance(array, RecordArray):
                     if self.is_tuple:
                         if len(self.contents) == len(array.contents):
                             for i in range(len(self.contents)):
@@ -812,7 +810,7 @@ cdef class RecordArray(LazyLengthContent):
             for array in headless:
                 parameters = parameters_intersect(parameters, array._parameters)
 
-                if isinstance(array, ak.contents.RecordArray):
+                if isinstance(array, RecordArray):
                     if not array.is_tuple:
                         those_fields = array._fields.copy()
                         those_fields.sort()
@@ -830,7 +828,7 @@ cdef class RecordArray(LazyLengthContent):
                     else:
                         raise AssertionError("cannot merge non-tuple record with tuple")
 
-                elif isinstance(array, ak.contents.EmptyArray):
+                elif isinstance(array, EmptyArray):
                     pass
                 else:
                     raise AssertionError(
@@ -910,7 +908,7 @@ cdef class RecordArray(LazyLengthContent):
         contents = []
         for x in self._contents:
             contents.append(x._numbers_to_type(name, including_unknown))
-        return ak.contents.RecordArray(
+        return RecordArray(
             contents,
             self._fields,
             self.length_(),
@@ -934,7 +932,7 @@ cdef class RecordArray(LazyLengthContent):
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
         if len(self.fields) == 0:
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 self._backend.nplike.instance().empty(0, dtype=np.int64),
                 parameters=None,
                 backend=self._backend,
@@ -971,7 +969,7 @@ cdef class RecordArray(LazyLengthContent):
                         n, replacement, recordlookup, parameters, axis, depth
                     )
                 )
-            return ak.contents.RecordArray(
+            return RecordArray(
                 contents,
                 recordlookup,
                 self.length_(),
@@ -1011,7 +1009,7 @@ cdef class RecordArray(LazyLengthContent):
             # is already in bin order.
             out = _apply_record_reducer(
                 reducer_recordclass,
-                ak.contents.ListOffsetArray(offsets, self),
+                ListOffsetArray(offsets, self),
                 reducer_should_mask,
                 behavior,
             )
@@ -1044,7 +1042,7 @@ cdef class RecordArray(LazyLengthContent):
             # positions in the original, with-Nones coordinate system, and the
             # override cannot know about it.
             if reducer.needs_position and shifts is not None:
-                assert isinstance(out, ak.contents.NumpyArray)
+                assert isinstance(out, NumpyArray)
                 # Under typetracer, overrides use `length_zero_if_typetracer`
                 # and return a length-zero NumPy-backed layout; move it back
                 # onto our backend (where the kernels below are no-ops).
@@ -1061,7 +1059,7 @@ cdef class RecordArray(LazyLengthContent):
                 # kernels compute `toptr[k] -= starts[k]` (skipping masked,
                 # negative entries), so passing the *negated* bin starts adds
                 # `offsets[k]` on.
-                negated_bin_starts = ak.index.Index64(-offsets.data)
+                negated_bin_starts = Index64(-offsets.data)
                 self._backend.maybe_kernel_error(
                     kernels.awkward_NumpyArray_reduce_adjust_starts_64(
                         self._backend,
@@ -1089,7 +1087,7 @@ cdef class RecordArray(LazyLengthContent):
                 )
 
             if mask:
-                outmask = ak.index.Index8.empty(outlength, self._backend.nplike)
+                outmask = Index8.empty(outlength, self._backend.nplike)
                 assert outmask.nplike is self._backend.nplike
 
                 self._backend.maybe_kernel_error(
@@ -1101,12 +1099,12 @@ cdef class RecordArray(LazyLengthContent):
                     )
                 )
 
-                out = ak.contents.ByteMaskedArray.simplified(
+                out = ByteMaskedArray.simplified(
                     outmask, out, False, parameters=None
                 )
 
             if keepdims:
-                out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
+                out = RegularArray(out, 1, self.length_(), parameters=None)
 
             return out
 
@@ -1143,7 +1141,7 @@ cdef class RecordArray(LazyLengthContent):
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))
-            return ak.contents.RecordArray(
+            return RecordArray(
                 contents,
                 self._fields,
                 self.length_(),

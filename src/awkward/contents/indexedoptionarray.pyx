@@ -5,12 +5,19 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD, head_tail
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content
-from awkward.index cimport (
-    INDEX32,
-    INDEX64,
-    Index,
-)
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.unionarray cimport UnionArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
+from awkward.index cimport INDEX32, INDEX64, Index, Index64, Index8
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -30,7 +37,6 @@ from awkward._parameters import (
     parameters_union,
 )
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -41,12 +47,6 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.indexedoptionform import IndexedOptionForm
@@ -191,7 +191,7 @@ cdef class IndexedOptionArray(Content):
                 inner = content.index
             else:
                 inner = content.to_IndexedOptionArray64().index
-            result = ak.index.Index64.empty(index.length, nplike=backend.nplike)
+            result = Index64.empty(index.length, nplike=backend.nplike)
 
             backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_simplify(
@@ -290,14 +290,14 @@ cdef class IndexedOptionArray(Content):
             )
 
     def to_ByteMaskedArray(self, valid_when):
-        mask = ak.index.Index8(self.mask_as_bool(valid_when))
+        mask = Index8(self.mask_as_bool(valid_when))
 
         carry = self._index._data
         too_negative = carry < -1
         if self._backend.known_data and self._backend.nplike.any(too_negative):
             carry = carry.copy()
             carry[too_negative] = -1
-        carry = ak.index.Index(carry)
+        carry = Index(carry)
 
         if (
             self._content.length_() is not unknown_length
@@ -321,7 +321,7 @@ cdef class IndexedOptionArray(Content):
         else:
             content = self._content._carry(carry, False)
 
-        return ak.contents.ByteMaskedArray(
+        return ByteMaskedArray(
             mask, content, valid_when, parameters=self._parameters
         )
 
@@ -400,7 +400,7 @@ cdef class IndexedOptionArray(Content):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> IndexedOptionArray:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         try:
             nextindex = self._index[carry.data]
@@ -413,7 +413,7 @@ cdef class IndexedOptionArray(Content):
         backend = self._backend
         nplike = backend.nplike
 
-        _numnull = ak.index.Index64.empty(1, nplike=backend.nplike)
+        _numnull = Index64.empty(1, nplike=backend.nplike)
         assert _numnull.nplike is nplike and self._index._nplike is nplike
         self._backend.maybe_kernel_error(
             kernels.awkward_IndexedArray_numnull(
@@ -424,11 +424,11 @@ cdef class IndexedOptionArray(Content):
             )
         )
         numnull = nplike.index_as_shape_item(_numnull[0])
-        nextcarry = ak.index.Index64.empty(
+        nextcarry = Index64.empty(
             self._index.length_() - numnull,
             nplike,
         )
-        outindex = ak.index.Index.empty(
+        outindex = Index.empty(
             self._index.length_(),
             nplike,
             dtype=self._index.dtype,
@@ -459,7 +459,7 @@ cdef class IndexedOptionArray(Content):
         if self._backend.known_data and slicestarts.length != self.length_():
             raise ak._errors.index_error(
                 self,
-                ak.contents.ListArray(
+                ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
                 f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
@@ -467,11 +467,11 @@ cdef class IndexedOptionArray(Content):
 
         numnull, nextcarry, outindex = self._nextcarry_outindex()
 
-        reducedstarts = ak.index.Index64.empty(
+        reducedstarts = Index64.empty(
             self.length_() - numnull,
             nplike=self._backend.nplike,
         )
-        reducedstops = ak.index.Index64.empty(
+        reducedstops = Index64.empty(
             self.length_() - numnull,
             nplike=self._backend.nplike,
         )
@@ -482,22 +482,21 @@ cdef class IndexedOptionArray(Content):
             and reducedstarts.nplike is self._backend.nplike
             and reducedstops.nplike is self._backend.nplike
         )
-        self._maybe_index_error(
-            kernels.awkward_MaskedArray_getitem_next_jagged_project(
-                self._backend,
-                outindex.data,
-                slicestarts.data,
-                slicestops.data,
-                reducedstarts.data,
-                reducedstops.data,
-                self.length_(),
-            ),
-            slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
+        error = kernels.awkward_MaskedArray_getitem_next_jagged_project(
+            self._backend,
+            outindex.data,
+            slicestarts.data,
+            slicestops.data,
+            reducedstarts.data,
+            reducedstops.data,
+            self.length_(),
         )
+        if error is not None:
+            self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
         next = self._content._carry(nextcarry, True)
         out = next._getitem_next_jagged(reducedstarts, reducedstops, slicecontent, tail)
 
-        return ak.contents.IndexedOptionArray.simplified(
+        return IndexedOptionArray.simplified(
             outindex, out, parameters=self._parameters
         )
 
@@ -518,9 +517,9 @@ cdef class IndexedOptionArray(Content):
             return self
 
         elif is_integer_like(head) or isinstance(
-            head, (slice, ak.index.Index64, ak.contents.ListOffsetArray)
+            head, (slice, Index64, ListOffsetArray)
         ):
-            _nexthead, _nexttail = ak._slicing.head_tail(tail)
+            _nexthead, _nexttail = head_tail(tail)
 
             _numnull, nextcarry, outindex = self._nextcarry_outindex()
 
@@ -542,7 +541,7 @@ cdef class IndexedOptionArray(Content):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -554,7 +553,7 @@ cdef class IndexedOptionArray(Content):
                 raise ValueError(
                     f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({self._index.length_()})"
                 )
-            nextindex = ak.index.Index64.empty(self._index.length_(), self._backend.nplike)
+            nextindex = Index64.empty(self._index.length_(), self._backend.nplike)
             assert (
                 nextindex.nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
@@ -569,12 +568,12 @@ cdef class IndexedOptionArray(Content):
                     self._index.length_(),
                 )
             )
-            next = ak.contents.IndexedOptionArray(
+            next = IndexedOptionArray(
                 nextindex, self._content, parameters=self._parameters
             )
             return next.project()
         else:
-            _numnull = ak.index.Index64.empty(1, self._backend.nplike)
+            _numnull = Index64.empty(1, self._backend.nplike)
             assert (
                 _numnull.nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
@@ -588,7 +587,7 @@ cdef class IndexedOptionArray(Content):
                 )
             )
             numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
-            nextcarry = ak.index.Index64.empty(
+            nextcarry = Index64.empty(
                 self.length_() - numnull,
                 self._backend.nplike,
             )
@@ -622,13 +621,13 @@ cdef class IndexedOptionArray(Content):
             if offsets.length is not unknown_length and offsets.length == 0:
                 return (
                     offsets,
-                    ak.contents.IndexedOptionArray(
+                    IndexedOptionArray(
                         outindex, flattened, parameters=self._parameters
                     ),
                 )
 
             else:
-                outoffsets = ak.index.Index64.empty(
+                outoffsets = Index64.empty(
                     offsets.length + numnull,
                     self._backend.nplike,
                     dtype=np.int64,
@@ -662,7 +661,7 @@ cdef class IndexedOptionArray(Content):
 
         it_others = iter(others)
         for other in it_others:
-            if isinstance(other, ak.contents.UnionArray):
+            if isinstance(other, UnionArray):
                 tail.append(other)
                 tail.extend(it_others)
                 break
@@ -677,7 +676,7 @@ cdef class IndexedOptionArray(Content):
         return head, tail
 
     def _reverse_merge(self, other):
-        if isinstance(other, ak.contents.EmptyArray):
+        if isinstance(other, EmptyArray):
             return self
 
         # FIXME: support categorical-categorical merging
@@ -694,7 +693,7 @@ cdef class IndexedOptionArray(Content):
 
         theirlength = other.length
         mylength = self.length_()
-        index = ak.index.Index64.empty(
+        index = Index64.empty(
             theirlength + mylength,
             self._backend.nplike,
         )
@@ -735,7 +734,7 @@ cdef class IndexedOptionArray(Content):
         else:
             parameters = self._parameters
 
-        return ak.contents.IndexedOptionArray.simplified(
+        return IndexedOptionArray.simplified(
             index, content, parameters=parameters
         )
 
@@ -752,25 +751,25 @@ cdef class IndexedOptionArray(Content):
         contents = []
         contentlength_so_far = 0
         length_so_far = 0
-        nextindex = ak.index.Index64.empty(total_length, self._backend.nplike)
+        nextindex = Index64.empty(total_length, self._backend.nplike)
         parameters = self._parameters
 
         for array in head:
-            if isinstance(array, ak.contents.EmptyArray):
+            if isinstance(array, EmptyArray):
                 continue
 
             if isinstance(
                 array,
                 (
-                    ak.contents.ByteMaskedArray,
-                    ak.contents.BitMaskedArray,
-                    ak.contents.UnmaskedArray,
+                    ByteMaskedArray,
+                    BitMaskedArray,
+                    UnmaskedArray,
                 ),
             ):
                 array = array.to_IndexedOptionArray64()
 
             if isinstance(
-                array, (ak.contents.IndexedOptionArray, ak.contents.IndexedArray)
+                array, (IndexedOptionArray, IndexedArray)
             ):
                 array = array._trim()  # see: #3185 and #3119
                 # If we're merging an option, then merge parameters before pulling out `content`
@@ -821,7 +820,7 @@ cdef class IndexedOptionArray(Content):
 
         tail_contents = contents[1:]
         nextcontent = contents[0]._mergemany(tail_contents)
-        next = ak.contents.IndexedOptionArray(
+        next = IndexedOptionArray(
             nextindex, nextcontent, parameters=parameters
         )
 
@@ -864,7 +863,7 @@ cdef class IndexedOptionArray(Content):
         index = self._index._data
         is_none = index < 0
         gathered = content.data[nplike.where(is_none, 0, index)]
-        return ak.contents.NumpyArray(
+        return NumpyArray(
             nplike.where(is_none, value.data, gathered),
             parameters=parameters_union(
                 parameters_intersect(content._parameters, value._parameters),
@@ -884,8 +883,8 @@ cdef class IndexedOptionArray(Content):
             return filled
 
         contents = [self._content, value]
-        tags = ak.index.Index8(self.mask_as_bool(valid_when=False))
-        index = ak.index.Index64.empty(tags.length, self._backend.nplike)
+        tags = Index8(self.mask_as_bool(valid_when=False))
+        index = Index64.empty(tags.length, self._backend.nplike)
 
         assert (
             index.nplike is self._backend.nplike
@@ -894,7 +893,7 @@ cdef class IndexedOptionArray(Content):
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_fillna(self._backend, index.data, self._index._data, tags.length)
         )
-        return ak.contents.UnionArray.simplified(
+        return UnionArray.simplified(
             tags,
             index,
             contents,
@@ -911,16 +910,16 @@ cdef class IndexedOptionArray(Content):
 
             next = self._content._carry(nextcarry, False)
             out = next._local_index(axis, depth)
-            out2 = ak.contents.IndexedOptionArray(
+            out2 = IndexedOptionArray(
                 outindex, out, parameters=self._parameters
             )
             return out2
 
     def _is_subrange_equal(self, starts, stops, length, sorted=True):
-        nextstarts = ak.index.Index64.empty(length, self._backend.nplike)
-        nextstops = ak.index.Index64.empty(length, self._backend.nplike)
+        nextstarts = Index64.empty(length, self._backend.nplike)
+        nextstops = Index64.empty(length, self._backend.nplike)
 
-        subranges_length = ak.index.Index64.empty(1, self._backend.nplike)
+        subranges_length = Index64.empty(1, self._backend.nplike)
         assert (
             self._index._nplike is self._backend.nplike
             and starts.nplike is self._backend.nplike
@@ -942,7 +941,7 @@ cdef class IndexedOptionArray(Content):
             )
         )
 
-        nextcarry = ak.index.Index64.empty(subranges_length[0], self._backend.nplike)
+        nextcarry = Index64.empty(subranges_length[0], self._backend.nplike)
         assert (
             self._index._nplike is self._backend.nplike
             and starts.nplike is self._backend.nplike
@@ -969,7 +968,7 @@ cdef class IndexedOptionArray(Content):
             )
 
     def _numbers_to_type(self, name, including_unknown):
-        return ak.contents.IndexedOptionArray(
+        return IndexedOptionArray(
             self._index,
             self._content._numbers_to_type(name, including_unknown),
             parameters=self._parameters,
@@ -992,8 +991,8 @@ cdef class IndexedOptionArray(Content):
             nplike.astype(self._index._data >= 0, np.int64),
             maybe_out=prefix[1:],
         )
-        nextstarts = ak.index.Index64(prefix[starts.data], nplike=nplike)
-        nextoffsets = ak.index.Index64(prefix[offsets.data], nplike=nplike)
+        nextstarts = Index64(prefix[starts.data], nplike=nplike)
+        nextoffsets = Index64(prefix[offsets.data], nplike=nplike)
         return projected._is_unique(negaxis, nextstarts, nextoffsets, outlength)
 
     def _unique(self, negaxis, starts, offsets, outlength):
@@ -1017,7 +1016,7 @@ cdef class IndexedOptionArray(Content):
         )
 
         if branch or (negaxis is not None and negaxis != depth):
-            nextoutindex = ak.index.Index64.empty(index_length, self._backend.nplike)
+            nextoutindex = Index64.empty(index_length, self._backend.nplike)
             assert (
                 nextoutindex.nplike is self._backend.nplike
                 and starts.nplike is self._backend.nplike
@@ -1036,13 +1035,13 @@ cdef class IndexedOptionArray(Content):
                 )
             )
 
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 nextoutindex, out, parameters=self._parameters
             )
 
-        if isinstance(out, ak.contents.ListOffsetArray):
-            newnulls = ak.index.Index64.empty(self._index.length_(), self._backend.nplike)
-            _len_newnulls = ak.index.Index64.empty(1, self._backend.nplike)
+        if isinstance(out, ListOffsetArray):
+            newnulls = Index64.empty(self._index.length_(), self._backend.nplike)
+            _len_newnulls = Index64.empty(1, self._backend.nplike)
             assert (
                 newnulls.nplike is self._backend.nplike
                 and _len_newnulls.nplike is self._backend.nplike
@@ -1059,12 +1058,12 @@ cdef class IndexedOptionArray(Content):
             )
             len_newnulls = self._backend.nplike.index_as_shape_item(_len_newnulls[0])
 
-            newindex = ak.index.Index64.empty(
+            newindex = Index64.empty(
                 self._backend.nplike.index_as_shape_item(out._offsets[-1])
                 + len_newnulls,
                 self._backend.nplike,
             )
-            newoffsets = ak.index.Index64.empty(
+            newoffsets = Index64.empty(
                 out._offsets.length, self._backend.nplike
             )
             assert (
@@ -1084,15 +1083,15 @@ cdef class IndexedOptionArray(Content):
                 )
             )
 
-            out = ak.contents.IndexedOptionArray.simplified(
+            out = IndexedOptionArray.simplified(
                 newindex[: newoffsets[-1]], out._content, parameters=self._parameters
             )
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 newoffsets, out, parameters=self._parameters
             )
 
-        if isinstance(out, ak.contents.NumpyArray):
-            nextoutindex = ak.index.Index64.empty(
+        if isinstance(out, NumpyArray):
+            nextoutindex = Index64.empty(
                 out.length + 1,
                 self._backend.nplike,
             )
@@ -1105,19 +1104,19 @@ cdef class IndexedOptionArray(Content):
                 )
             )
 
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 nextoutindex, out, parameters=self._parameters
             )
 
         if inject_nones:
-            out = ak.contents.RegularArray(
+            out = RegularArray(
                 out, out.length, 0, parameters=self._parameters
             )
 
         return out
 
     def _rearrange_nextshifts(self, next_length, shifts):
-        nextshifts = ak.index.Index64.empty(next_length, self._backend.nplike)
+        nextshifts = Index64.empty(next_length, self._backend.nplike)
         assert nextshifts.nplike is self._backend.nplike
 
         if shifts is None:
@@ -1157,7 +1156,7 @@ cdef class IndexedOptionArray(Content):
             and offsets.nplike is self._backend.nplike
         )
         index_length = self._index.length_()
-        _numnull = ak.index.Index64.empty(1, self._backend.nplike)
+        _numnull = Index64.empty(1, self._backend.nplike)
         assert _numnull.nplike is self._backend.nplike
 
         self._backend.maybe_kernel_error(
@@ -1171,9 +1170,9 @@ cdef class IndexedOptionArray(Content):
         numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
 
         next_length = index_length - numnull
-        nextcarry = ak.index.Index64.empty(next_length, self._backend.nplike)
-        nextoffsets = ak.index.Index64.empty(outlength + 1, self._backend.nplike)
-        outindex = ak.index.Index64.empty(index_length, self._backend.nplike)
+        nextcarry = Index64.empty(next_length, self._backend.nplike)
+        nextoffsets = Index64.empty(outlength + 1, self._backend.nplike)
+        outindex = Index64.empty(index_length, self._backend.nplike)
         assert (
             nextcarry.nplike is self._backend.nplike
             and nextoffsets.nplike is self._backend.nplike
@@ -1245,14 +1244,14 @@ cdef class IndexedOptionArray(Content):
             # The argsort happens below this option type, so `out` keeps the
             # order of the non-missing entries; put the missing ones back at
             # their original positions.
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 outindex, out, parameters=parameters
             )
 
         # Locate the nulls within their sublists. The migrated kernel takes
         # offsets/outlength to derive the bin for each null position internally.
         nulls_merged = False
-        nulls_index = ak.index.Index64.empty(numnull, self._backend.nplike)
+        nulls_index = Index64.empty(numnull, self._backend.nplike)
         assert nulls_index.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
             kernels.awkward_IndexedArray_index_of_nulls(
@@ -1264,14 +1263,14 @@ cdef class IndexedOptionArray(Content):
                 starts.data,
             )
         )
-        nulls_index_content = ak.contents.NumpyArray(
+        nulls_index_content = NumpyArray(
             nulls_index.data, parameters=None, backend=self._backend
         )
         if out._mergeable_next(nulls_index_content, True, "same_kind"):
             out = out._mergemany([nulls_index_content])
             nulls_merged = True
 
-        nextoutindex = ak.index.Index64.empty(index_length, self._backend.nplike)
+        nextoutindex = Index64.empty(index_length, self._backend.nplike)
         assert (
             nextoutindex.nplike is self._backend.nplike
             and starts.nplike is self._backend.nplike
@@ -1303,7 +1302,7 @@ cdef class IndexedOptionArray(Content):
                 parameters=parameters_union(out._parameters, parameters)
             )
         else:
-            out = ak.contents.IndexedOptionArray.simplified(
+            out = IndexedOptionArray.simplified(
                 nextoutindex, out, parameters=parameters
             )
 
@@ -1331,11 +1330,11 @@ cdef class IndexedOptionArray(Content):
             # The sort happens below this option type, so `out` keeps the
             # order of the non-missing entries; put the missing ones back at
             # their original positions.
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 outindex, out, parameters=self._parameters
             )
 
-        nextoutindex = ak.index.Index64.empty(index_length, self._backend.nplike)
+        nextoutindex = Index64.empty(index_length, self._backend.nplike)
         assert nextoutindex.nplike is self._backend.nplike
 
         self._backend.maybe_kernel_error(
@@ -1348,7 +1347,7 @@ cdef class IndexedOptionArray(Content):
                 outlength,
             )
         )
-        return ak.contents.IndexedOptionArray.simplified(
+        return IndexedOptionArray.simplified(
             nextoutindex, out, parameters=self._parameters
         )
 
@@ -1393,9 +1392,9 @@ cdef class IndexedOptionArray(Content):
         if not branch and negaxis == depth:
             return out
         else:
-            if isinstance(out, ak.contents.RegularArray):
+            if isinstance(out, RegularArray):
                 out_content = out.content
-            elif isinstance(out, ak.contents.ListOffsetArray):
+            elif isinstance(out, ListOffsetArray):
                 # The `outindex` that will index into `out_content` is 0-based, so we should
                 # ensure that we normalise the list content to start at the first offset.
                 out_content = out.content[out.offsets[0] :]
@@ -1413,11 +1412,11 @@ cdef class IndexedOptionArray(Content):
                     f"ListOffsetArray whose offsets start at zero ({starts[0]})"
                 )
             if starts.length is unknown_length:
-                outoffsets = ak.index.Index64.empty(
+                outoffsets = Index64.empty(
                     unknown_length, self._backend.nplike
                 )
             else:
-                outoffsets = ak.index.Index64.empty(
+                outoffsets = Index64.empty(
                     starts.length + 1,
                     self._backend.nplike,
                 )
@@ -1435,11 +1434,11 @@ cdef class IndexedOptionArray(Content):
                 )
             )
 
-            inner = ak.contents.IndexedOptionArray.simplified(
+            inner = IndexedOptionArray.simplified(
                 outindex, out_content, parameters=self._parameters
             )
 
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 outoffsets, inner, parameters=self._parameters
             )
 
@@ -1486,8 +1485,8 @@ cdef class IndexedOptionArray(Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         elif posaxis is not None and posaxis + 1 == depth + 1:
-            mask = ak.index.Index8(self.mask_as_bool(valid_when=False))
-            index = ak.index.Index64.empty(mask.length, self._backend.nplike)
+            mask = Index8(self.mask_as_bool(valid_when=False))
+            index = Index64.empty(mask.length, self._backend.nplike)
             assert (
                 index.nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
@@ -1496,11 +1495,11 @@ cdef class IndexedOptionArray(Content):
                 kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(self._backend, index.data, mask.data, mask.length)
             )
             next = self.project()._pad_none(target, axis, depth, clip)
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 index, next, parameters=self._parameters
             )
         else:
-            return ak.contents.IndexedOptionArray(
+            return IndexedOptionArray(
                 self._index,
                 self._content._pad_none(target, axis, depth, clip),
                 parameters=self._parameters,
@@ -1529,8 +1528,8 @@ cdef class IndexedOptionArray(Content):
             next_parameters = None
             mask_node = self
 
-        next = ak.contents.IndexedArray(
-            ak.index.Index(index), self._content, parameters=next_parameters
+        next = IndexedArray(
+            Index(index), self._content, parameters=next_parameters
         )
         return next._to_arrow(
             pyarrow,
@@ -1609,7 +1608,7 @@ cdef class IndexedOptionArray(Content):
             if self._backend.nplike.any(npselect):
                 indexmin = self._backend.nplike.min(npindex[npselect])
                 indexmax = self._backend.nplike.max(npindex)
-                index = ak.index.Index(npindex - indexmin, nplike=self._backend.nplike)
+                index = Index(npindex - indexmin, nplike=self._backend.nplike)
                 content = self._content[indexmin : indexmax + 1]
             else:
                 index, content = self._index, self._content
@@ -1668,7 +1667,7 @@ cdef class IndexedOptionArray(Content):
     def _to_packed(self, recursive: bool = True) -> Self:
         if self.parameter("__array__") == "categorical":
             content = self._content.to_packed(True) if recursive else self._content
-            return ak.contents.IndexedOptionArray(
+            return IndexedOptionArray(
                 self._index, content, parameters=self._parameters
             )
 
@@ -1684,8 +1683,8 @@ cdef class IndexedOptionArray(Content):
                 dtype=self._index.dtype,
             )
             projected = self.project()
-            return ak.contents.IndexedOptionArray(
-                ak.index.Index(new_index, nplike=self._backend.nplike),
+            return IndexedOptionArray(
+                Index(new_index, nplike=self._backend.nplike),
                 projected.to_packed(True) if recursive else projected,
                 parameters=self._parameters,
             )
@@ -1701,7 +1700,7 @@ cdef class IndexedOptionArray(Content):
         (index,) = maybe_materialize(self._index.raw(numpy))
         not_missing = index >= 0
         content = ak.to_backend(self._content, "cpu", highlevel=False)
-        nextcontent = content._carry(ak.index.Index(index[not_missing]), False)
+        nextcontent = content._carry(Index(index[not_missing]), False)
         out = nextcontent._to_list(behavior, json_conversions)
 
         for i, isvalid in enumerate(not_missing):

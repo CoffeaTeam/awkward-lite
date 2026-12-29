@@ -1,6 +1,9 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
+from awkward.contents.content cimport Content
+from awkward.contents.recordarray cimport RecordArray
+
 import copy
 from collections.abc import Iterable
 
@@ -17,7 +20,6 @@ from awkward._nplikes.shape import unknown_length
 from awkward._regularize import is_integer
 from awkward._typing import JSONSerializable, Self
 from awkward._util import UNSET
-from awkward.contents.content import Content
 
 np = NumpyMetadata.instance()
 
@@ -38,7 +40,7 @@ class Record:
     """
 
     def __init__(self, array, at):
-        if not isinstance(array, ak.contents.RecordArray):
+        if not isinstance(array, RecordArray):
             raise TypeError(f"Record 'array' must be a RecordArray, not {array!r}")
         if not is_integer(at):
             raise TypeError(f"Record 'at' must be an integer, not {at!r}")
@@ -167,7 +169,7 @@ class Record:
         elif isinstance(where, ak.highlevel.Array):
             raise IndexError("scalar Record cannot be sliced by an array")
 
-        elif isinstance(where, ak.contents.Content):
+        elif isinstance(where, Content):
             raise IndexError("scalar Record cannot be sliced by an array")
 
         elif isinstance(where, Content):

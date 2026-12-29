@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.index cimport Index
 
 from abc import abstractmethod
 
@@ -42,12 +44,12 @@ class Reducer(Protocol):
     @abstractmethod
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray: ...
+    ) -> NumpyArray: ...
 
 
 class KernelReducer(Reducer):
@@ -86,10 +88,10 @@ class KernelReducer(Reducer):
 
 
 def apply_positional_corrections(
-    reduced: ak.contents.NumpyArray,
-    offsets: ak.index.Index,
-    starts: ak.index.Index,
-    shifts: ak.index.Index | None,
+    reduced: NumpyArray,
+    offsets: Index,
+    starts: Index,
+    shifts: Index | None,
 ):
     if shifts is None:
         assert (
@@ -138,13 +140,13 @@ class ArgMin(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
         result = array.backend.nplike.empty(outlength, dtype=np.int64)
         if array.dtype.kind == "c":
@@ -170,7 +172,7 @@ class ArgMin(KernelReducer):
                     outlength,
                 )
             )
-        result_array = ak.contents.NumpyArray(result, backend=array.backend)
+        result_array = NumpyArray(result, backend=array.backend)
         apply_positional_corrections(result_array, offsets, starts, shifts)
         return result_array
 
@@ -190,13 +192,13 @@ class ArgMax(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
         result = array.backend.nplike.empty(outlength, dtype=np.int64)
         if array.dtype.kind == "c":
@@ -222,7 +224,7 @@ class ArgMax(KernelReducer):
                     outlength,
                 )
             )
-        result_array = ak.contents.NumpyArray(result, backend=array.backend)
+        result_array = NumpyArray(result, backend=array.backend)
         apply_positional_corrections(result_array, offsets, starts, shifts)
         return result_array
 
@@ -234,13 +236,13 @@ class Count(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         result = array.backend.nplike.empty(outlength, dtype=np.int64)
         assert offsets.nplike is array.backend.nplike
         array.backend.maybe_kernel_error(
@@ -251,7 +253,7 @@ class Count(KernelReducer):
                 outlength,
             )
         )
-        return ak.contents.NumpyArray(result, backend=array.backend)
+        return NumpyArray(result, backend=array.backend)
 
 
 class CountNonzero(KernelReducer):
@@ -261,13 +263,13 @@ class CountNonzero(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
 
         result = array.backend.nplike.empty(outlength, dtype=np.int64)
@@ -293,7 +295,7 @@ class CountNonzero(KernelReducer):
                     outlength,
                 )
             )
-        return ak.contents.NumpyArray(result, backend=array.backend)
+        return NumpyArray(result, backend=array.backend)
 
 
 class Sum(KernelReducer):
@@ -306,13 +308,13 @@ class Sum(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         if array.dtype.kind == "M":
             raise ValueError(f"cannot compute the sum (ak.sum) of {array.dtype!r}")
 
@@ -345,7 +347,7 @@ class Sum(KernelReducer):
                 )
             else:
                 raise NotImplementedError
-            return ak.contents.NumpyArray(result, backend=array.backend)
+            return NumpyArray(result, backend=array.backend)
         else:
             kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
             result = array.backend.nplike.empty(
@@ -375,7 +377,7 @@ class Sum(KernelReducer):
                     )
                 )
 
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 result.view(self._promote_integer_rank(array.dtype)),
                 backend=array.backend,
             )
@@ -384,13 +386,13 @@ class Sum(KernelReducer):
 class AxisNoneSum(Sum):
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        _offsets: ak.index.Index,
-        _starts: ak.index.Index,
-        _shifts: ak.index.Index | None,
+        array: NumpyArray,
+        _offsets: Index,
+        _starts: Index,
+        _shifts: Index | None,
         _outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         if array.dtype.kind == "M":
             raise ValueError(f"cannot compute the sum (ak.sum) of {array.dtype!r}")
 
@@ -399,7 +401,7 @@ class AxisNoneSum(Sum):
         result_scalar = reduce_fn(array.data, axis=None)
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return ak.contents.NumpyArray(result_array, backend=array.backend)
+        return NumpyArray(result_array, backend=array.backend)
 
 
 class Prod(KernelReducer):
@@ -409,13 +411,13 @@ class Prod(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         if array.dtype.kind.upper() == "M":
             raise ValueError(f"cannot compute the product (ak.prod) of {array.dtype!r}")
 
@@ -434,7 +436,7 @@ class Prod(KernelReducer):
                     outlength,
                 )
             )
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 array.backend.nplike.astype(
                     result, dtype=self._promote_integer_rank(array.dtype)
                 ),
@@ -469,7 +471,7 @@ class Prod(KernelReducer):
                     )
                 )
 
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 result.view(self._promote_integer_rank(array.dtype)),
                 backend=array.backend,
             )
@@ -482,13 +484,13 @@ class Any(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
         result = array.backend.nplike.empty(outlength, dtype=np.bool_)
 
@@ -514,7 +516,7 @@ class Any(KernelReducer):
                     outlength,
                 )
             )
-        return ak.contents.NumpyArray(result, backend=array.backend)
+        return NumpyArray(result, backend=array.backend)
 
 
 class All(KernelReducer):
@@ -524,13 +526,13 @@ class All(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
         result = array.backend.nplike.empty(outlength, dtype=np.bool_)
 
@@ -556,7 +558,7 @@ class All(KernelReducer):
                     outlength,
                 )
             )
-        return ak.contents.NumpyArray(result, backend=array.backend)
+        return NumpyArray(result, backend=array.backend)
 
 
 class Min(KernelReducer):
@@ -601,13 +603,13 @@ class Min(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         if array.dtype == np.bool_:
             result = array.backend.nplike.empty(outlength, dtype=np.bool_)
             assert offsets.nplike is array.backend.nplike
@@ -620,7 +622,7 @@ class Min(KernelReducer):
                     outlength,
                 )
             )
-            return ak.contents.NumpyArray(result, backend=array.backend)
+            return NumpyArray(result, backend=array.backend)
         else:
             kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
             result = array.backend.nplike.empty(
@@ -651,7 +653,7 @@ class Min(KernelReducer):
                         self._identity_for(result.dtype),
                     )
                 )
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 result.view(array.dtype), backend=array.backend
             )
 
@@ -659,13 +661,13 @@ class Min(KernelReducer):
 class AxisNoneMin(Min):
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        _offsets: ak.index.Index,
-        _starts: ak.index.Index,
-        _shifts: ak.index.Index | None,
+        array: NumpyArray,
+        _offsets: Index,
+        _starts: Index,
+        _shifts: Index | None,
         _outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         nplike = array.backend.nplike
         data = array.data
 
@@ -691,7 +693,7 @@ class AxisNoneMin(Min):
 
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return ak.contents.NumpyArray(result_array, backend=array.backend)
+        return NumpyArray(result_array, backend=array.backend)
 
 
 class Max(KernelReducer):
@@ -736,13 +738,13 @@ class Max(KernelReducer):
 
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        offsets: ak.index.Index,
-        starts: ak.index.Index,
-        shifts: ak.index.Index | None,
+        array: NumpyArray,
+        offsets: Index,
+        starts: Index,
+        shifts: Index | None,
         outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         if array.dtype == np.bool_:
             result = array.backend.nplike.empty(outlength, dtype=np.bool_)
             assert offsets.nplike is array.backend.nplike
@@ -755,7 +757,7 @@ class Max(KernelReducer):
                     outlength,
                 )
             )
-            return ak.contents.NumpyArray(result, backend=array.backend)
+            return NumpyArray(result, backend=array.backend)
         else:
             kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
             result = array.backend.nplike.empty(
@@ -786,7 +788,7 @@ class Max(KernelReducer):
                         self._identity_for(result.dtype),
                     )
                 )
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 result.view(array.dtype), backend=array.backend
             )
 
@@ -794,13 +796,13 @@ class Max(KernelReducer):
 class AxisNoneMax(Max):
     def apply(
         self,
-        array: ak.contents.NumpyArray,
-        _offsets: ak.index.Index,
-        _starts: ak.index.Index,
-        _shifts: ak.index.Index | None,
+        array: NumpyArray,
+        _offsets: Index,
+        _starts: Index,
+        _shifts: Index | None,
         _outlength: ShapeItem,
-    ) -> ak.contents.NumpyArray:
-        assert isinstance(array, ak.contents.NumpyArray)
+    ) -> NumpyArray:
+        assert isinstance(array, NumpyArray)
         nplike = array.backend.nplike
         data = array.data
 
@@ -826,4 +828,4 @@ class AxisNoneMax(Max):
 
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return ak.contents.NumpyArray(result_array, backend=array.backend)
+        return NumpyArray(result_array, backend=array.backend)

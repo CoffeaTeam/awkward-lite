@@ -8,8 +8,16 @@ from awkward._extension_types cimport allow_patching
 from awkward._backends.backend cimport Backend
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_NUMPY, Meta
+from awkward._slicing cimport NO_HEAD
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content
-from awkward.index cimport Index
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.recordarray cimport RecordArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport Index, Index64, Index8
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -32,7 +40,6 @@ from awkward._parameters import (
     parameters_intersect,
 )
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -43,12 +50,6 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.numpyform import NumpyForm
@@ -82,7 +83,7 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
         nplike.arange(nplike.shape_item_as_index(outlength), dtype=np.int64),
         nplike.astype(counts, np.intp),
     )
-    parents = ak.index.Index64(parents_data, nplike=nplike)
+    parents = Index64(parents_data, nplike=nplike)
     assert (
         nextcarry.nplike is nplike
         and shifts.nplike is nplike
@@ -425,7 +426,7 @@ cdef class NumpyArray(Content):
             backend=self._backend,
         )
         for i in range(len(shape) - 1, 0, -1):
-            out = ak.contents.RegularArray(out, shape[i], zeroslen[i], parameters=None)
+            out = RegularArray(out, shape[i], zeroslen[i], parameters=None)
         out._parameters = self._parameters
         return out
 
@@ -494,7 +495,7 @@ cdef class NumpyArray(Content):
         raise ak._errors.index_error(self, where, "not an array of records")
 
     def _carry(self, carry: Index, allow_lazy: bool) -> Content:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
         try:
             nextdata = self._data[carry.data]
         except IndexError as err:
@@ -507,7 +508,7 @@ cdef class NumpyArray(Content):
         if self._data.ndim == 1:
             raise ak._errors.index_error(
                 self,
-                ak.contents.ListArray(
+                ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
                 "too many jagged slice dimensions for array",
@@ -559,7 +560,7 @@ cdef class NumpyArray(Content):
         elif isinstance(head, list):
             return self._getitem_next_fields(head, tail, advanced)
 
-        elif isinstance(head, ak.index.Index64):
+        elif isinstance(head, Index64):
             if advanced is None:
                 where = (slice(None), head.data, *rawtail)
             else:
@@ -576,7 +577,7 @@ cdef class NumpyArray(Content):
 
             return NumpyArray(out, parameters=self._parameters, backend=self._backend)
 
-        elif isinstance(head, ak.contents.ListOffsetArray):
+        elif isinstance(head, ListOffsetArray):
             where = (slice(None), head, *rawtail)
             try:
                 out = self._data[where]
@@ -585,7 +586,7 @@ cdef class NumpyArray(Content):
 
             return NumpyArray(out, parameters=self._parameters, backend=self._backend)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             next = self.to_RegularArray()
             return next._getitem_next_missing(head, tail, advanced)
 
@@ -616,11 +617,11 @@ cdef class NumpyArray(Content):
 
         parameters = self._parameters
         for array in head:
-            if isinstance(array, ak.contents.EmptyArray):
+            if isinstance(array, EmptyArray):
                 continue
 
             parameters = parameters_intersect(parameters, array._parameters)
-            if isinstance(array, ak.contents.NumpyArray):
+            if isinstance(array, NumpyArray):
                 contiguous_arrays.append(array.data)
             else:
                 raise AssertionError(
@@ -661,7 +662,7 @@ cdef class NumpyArray(Content):
         if self.is_contiguous:
             return self
         else:
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 self._backend.nplike.ascontiguousarray(self._data),
                 parameters=self._parameters,
                 backend=self._backend,
@@ -726,8 +727,8 @@ cdef class NumpyArray(Content):
         return True if is_equal[0] == 1 else False
 
     def _as_unique_strings(self, offsets):
-        offsets = ak.index.Index64(offsets.data, nplike=offsets.nplike)
-        outoffsets = ak.index.Index64.empty(offsets.length, nplike=self._backend.nplike)
+        offsets = Index64(offsets.data, nplike=offsets.nplike)
+        outoffsets = Index64.empty(offsets.length, nplike=self._backend.nplike)
         out = self._backend.nplike.empty(self.shape[0], dtype=self.dtype)
 
         assert (
@@ -747,8 +748,8 @@ cdef class NumpyArray(Content):
             )
         )
 
-        outlength = ak.index.Index64.empty(1, self._backend.nplike)
-        nextoffsets = ak.index.Index64.empty(offsets.length, self._backend.nplike)
+        outlength = Index64.empty(1, self._backend.nplike)
+        nextoffsets = Index64.empty(offsets.length, self._backend.nplike)
         assert (
             outoffsets.nplike is self._backend.nplike
             and nextoffsets.nplike is self._backend.nplike
@@ -801,7 +802,7 @@ cdef class NumpyArray(Content):
             )
         else:
             out = self._unique(negaxis, starts, offsets, outlength)
-            if isinstance(out, ak.contents.ListOffsetArray):
+            if isinstance(out, ListOffsetArray):
                 # Without known data (typetracer), uniqueness cannot be determined.
                 if not self._backend.known_data:
                     return False
@@ -826,7 +827,7 @@ cdef class NumpyArray(Content):
 
         elif self.dtype.kind == "c" and negaxis is None:
             # unique_values sorts them, so they need no sorting kernel first
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 self._backend.nplike.unique_values(self.to_contiguous()._data),
                 parameters=None,
                 backend=self._backend,
@@ -835,7 +836,7 @@ cdef class NumpyArray(Content):
         elif negaxis is None:
             contiguous_self = self.to_contiguous()
 
-            offsets_local = ak.index.Index64.zeros(2, self._backend.nplike)
+            offsets_local = Index64.zeros(2, self._backend.nplike)
             offsets_local[1] = self._data.size
             dtype = self._sorting_kernel_dtype()
             out = self._backend.nplike.empty(self._data.size, dtype=dtype)
@@ -852,12 +853,12 @@ cdef class NumpyArray(Content):
                     False,
                 )
             )
-            nextlength = ak.index.Index64.empty(1, self._backend.nplike)
+            nextlength = Index64.empty(1, self._backend.nplike)
             assert nextlength.nplike is self._backend.nplike
             out = self._backend.nplike.unique_values(out)
             nextlength[0] = out.size
 
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 self._backend.nplike.asarray(out[: nextlength[0]], dtype=self.dtype),
                 parameters=None,
                 backend=self._backend,
@@ -893,7 +894,7 @@ cdef class NumpyArray(Content):
             keep[0] = True
             keep[1:] = offsets.data[1:] != offsets.data[:-1]
             compact_data = offsets.data[keep]
-            compact_offsets = ak.index.Index64(compact_data, nplike=nplike)
+            compact_offsets = Index64(compact_data, nplike=nplike)
             compact_offsets_length = compact_offsets.length
 
             out = nplike.empty(self.length_(), dtype=self.dtype)
@@ -914,7 +915,7 @@ cdef class NumpyArray(Content):
                 )
             )
 
-            nextoffsets = ak.index.Index64.empty(
+            nextoffsets = Index64.empty(
                 compact_offsets_length, self._backend.nplike
             )
             assert (
@@ -948,7 +949,7 @@ cdef class NumpyArray(Content):
                 )
             self._backend.maybe_kernel_error(error)
 
-            outoffsets = ak.index.Index64.empty(starts.length + 1, self._backend.nplike)
+            outoffsets = Index64.empty(starts.length + 1, self._backend.nplike)
             assert (
                 outoffsets.nplike is self._backend.nplike
                 and nextoffsets.nplike is self._backend.nplike
@@ -965,8 +966,8 @@ cdef class NumpyArray(Content):
                 )
             )
 
-            return ak.contents.ListOffsetArray(
-                outoffsets, ak.contents.NumpyArray(out), parameters=self._parameters
+            return ListOffsetArray(
+                outoffsets, NumpyArray(out), parameters=self._parameters
             )
 
     def _argsort_next(
@@ -988,7 +989,7 @@ cdef class NumpyArray(Content):
             offsets_length = offsets.length
 
             dtype = self._sorting_kernel_dtype()
-            nextcarry = ak.index.Index64.empty(self.length_(), self._backend.nplike)
+            nextcarry = Index64.empty(self.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
@@ -1048,7 +1049,7 @@ cdef class NumpyArray(Content):
                     stable,
                 )
             )
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 out,
                 parameters=None,
                 backend=self._backend,
@@ -1120,7 +1121,7 @@ cdef class NumpyArray(Content):
             out = reducer.apply(self, offsets, starts, shifts, outlength)
 
         if mask:
-            outmask = ak.index.Index8.empty(outlength, self._backend.nplike)
+            outmask = Index8.empty(outlength, self._backend.nplike)
             assert (
                 outmask.nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
@@ -1133,9 +1134,9 @@ cdef class NumpyArray(Content):
                     outlength,
                 )
             )
-            out = ak.contents.ByteMaskedArray(outmask, out, False, parameters=None)
+            out = ByteMaskedArray(outmask, out, False, parameters=None)
         if keepdims:
-            out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
+            out = RegularArray(out, 1, self.length_(), parameters=None)
 
         return out
 
@@ -1258,7 +1259,7 @@ cdef class NumpyArray(Content):
         else:
             shape = (-1,)
         return [
-            ak.contents.NumpyArray(
+            NumpyArray(
                 backend.nplike.reshape(self._raw(backend.nplike), shape),
                 backend=backend,
             )
@@ -1337,12 +1338,12 @@ cdef class NumpyArray(Content):
             complex_imag_string = json_conversions["complex_imag_string"]
             if complex_real_string is not None:
                 if issubclass(self.dtype.type, np.complexfloating):
-                    return ak.contents.RecordArray(
+                    return RecordArray(
                         [
-                            ak.contents.NumpyArray(
+                            NumpyArray(
                                 self._data.real, backend=self._backend
                             ),
-                            ak.contents.NumpyArray(
+                            NumpyArray(
                                 self._data.imag, backend=self._backend
                             ),
                         ],

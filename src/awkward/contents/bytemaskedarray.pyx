@@ -5,11 +5,14 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
 from awkward.contents.content cimport Content
-from awkward.index cimport (
-    INDEX8,
-    Index,
-)
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport INDEX8, Index, Index64, Index8, IndexU8
 
 import copy
 import json
@@ -30,7 +33,6 @@ from awkward._parameters import (
     parameters_intersect,
 )
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -41,19 +43,12 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.bytemaskedform import ByteMaskedForm
 from awkward.forms.form import Form, FormKeyPathT
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
-    from awkward.contents import IndexedOptionArray
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
@@ -214,7 +209,7 @@ cdef class ByteMaskedArray(Content):
     ):
         if content.is_union or content.is_indexed or content.is_option:
             backend = content.backend
-            index = ak.index.Index64.empty(mask.length, nplike=backend.nplike)
+            index = Index64.empty(mask.length, nplike=backend.nplike)
             backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
                     backend,
@@ -227,7 +222,7 @@ cdef class ByteMaskedArray(Content):
             if content.is_union:
                 return content._union_of_optionarrays(index, parameters)
             else:
-                return ak.contents.IndexedOptionArray.simplified(
+                return IndexedOptionArray.simplified(
                     index, content, parameters=parameters
                 )
         else:
@@ -313,7 +308,7 @@ cdef class ByteMaskedArray(Content):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        index = ak.index.Index64.empty(self._mask.length_(), nplike=self._backend.nplike)
+        index = Index64.empty(self._mask.length_(), nplike=self._backend.nplike)
         assert (
             index.nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
@@ -327,7 +322,7 @@ cdef class ByteMaskedArray(Content):
                 self._valid_when,
             ),
         )
-        return ak.contents.IndexedOptionArray(
+        return IndexedOptionArray(
             index, self._content, parameters=self._parameters
         )
 
@@ -336,7 +331,7 @@ cdef class ByteMaskedArray(Content):
             return self
         else:
             return ByteMaskedArray(
-                ak.index.Index8(
+                Index8(
                     self._backend.nplike.astype(
                         self._backend.nplike.logical_not(
                             self._backend.nplike.astype(self._mask._data, dtype=np.bool_)
@@ -356,8 +351,8 @@ cdef class ByteMaskedArray(Content):
                 excess_length = math.ceil(self.length_() / 8.0)
             else:
                 excess_length = unknown_length
-            return ak.contents.BitMaskedArray(
-                ak.index.IndexU8(
+            return BitMaskedArray(
+                IndexU8(
                     self._backend.nplike.empty(excess_length, dtype=np.uint8)
                 ),
                 self._content,
@@ -372,8 +367,8 @@ cdef class ByteMaskedArray(Content):
             bytemask = self.mask_as_bool(valid_when).view(np.uint8)
             bitmask = self.backend.nplike.packbits(bytemask, bitorder=bit_order)
 
-            return ak.contents.BitMaskedArray(
-                ak.index.IndexU8(bitmask),
+            return BitMaskedArray(
+                IndexU8(bitmask),
                 self._content,
                 valid_when,
                 self.length_(),
@@ -459,7 +454,7 @@ cdef class ByteMaskedArray(Content):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> Content:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         try:
             nextmask = self._mask[carry.data]
@@ -473,8 +468,8 @@ cdef class ByteMaskedArray(Content):
             parameters=self._parameters,
         )
 
-    def _nextcarry_outindex(self) -> tuple[int, ak.index.Index64, ak.index.Index64]:
-        _numnull = ak.index.Index64.empty(1, nplike=self._backend.nplike)
+    def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
+        _numnull = Index64.empty(1, nplike=self._backend.nplike)
 
         assert (
             _numnull.nplike is self._backend.nplike
@@ -490,11 +485,11 @@ cdef class ByteMaskedArray(Content):
             )
         )
         numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
-        nextcarry = ak.index.Index64.empty(
+        nextcarry = Index64.empty(
             self.length_() - numnull,
             nplike=self._backend.nplike,
         )
-        outindex = ak.index.Index64.empty(self.length_(), nplike=self._backend.nplike)
+        outindex = Index64.empty(self.length_(), nplike=self._backend.nplike)
         assert (
             nextcarry.nplike is self._backend.nplike
             and outindex.nplike is self._backend.nplike
@@ -520,7 +515,7 @@ cdef class ByteMaskedArray(Content):
         ):
             raise ak._errors.index_error(
                 self,
-                ak.contents.ListArray(
+                ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
                 f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
@@ -528,11 +523,11 @@ cdef class ByteMaskedArray(Content):
 
         numnull, nextcarry, outindex = self._nextcarry_outindex()
 
-        reducedstarts = ak.index.Index64.empty(
+        reducedstarts = Index64.empty(
             self.length_() - numnull,
             nplike=self._backend.nplike,
         )
-        reducedstops = ak.index.Index64.empty(
+        reducedstops = Index64.empty(
             self.length_() - numnull,
             nplike=self._backend.nplike,
         )
@@ -544,23 +539,22 @@ cdef class ByteMaskedArray(Content):
             and reducedstarts.nplike is self._backend.nplike
             and reducedstops.nplike is self._backend.nplike
         )
-        self._maybe_index_error(
-            kernels.awkward_MaskedArray_getitem_next_jagged_project(
-                self._backend,
-                outindex.data,
-                slicestarts.data,
-                slicestops.data,
-                reducedstarts.data,
-                reducedstops.data,
-                self.length_(),
-            ),
-            slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
+        error = kernels.awkward_MaskedArray_getitem_next_jagged_project(
+            self._backend,
+            outindex.data,
+            slicestarts.data,
+            slicestops.data,
+            reducedstarts.data,
+            reducedstops.data,
+            self.length_(),
         )
+        if error is not None:
+            self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
 
         next = self._content._carry(nextcarry, True)
         out = next._getitem_next_jagged(reducedstarts, reducedstops, slicecontent, tail)
 
-        return ak.contents.IndexedOptionArray.simplified(
+        return IndexedOptionArray.simplified(
             outindex, out, parameters=self._parameters
         )
 
@@ -581,12 +575,12 @@ cdef class ByteMaskedArray(Content):
             return self
 
         elif is_integer_like(head) or isinstance(
-            head, (slice, ak.index.Index64, ak.contents.ListOffsetArray)
+            head, (slice, Index64, ListOffsetArray)
         ):
             _, nextcarry, outindex = self._nextcarry_outindex()
             next = self._content._carry(nextcarry, True)
             out = next._getitem_next(head, tail, advanced)
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 outindex, out, parameters=self._parameters
             )
 
@@ -602,7 +596,7 @@ cdef class ByteMaskedArray(Content):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -610,7 +604,7 @@ cdef class ByteMaskedArray(Content):
 
     def project(self, mask=None):
         mask_length = self._mask.length_()
-        _numnull = ak.index.Index64.zeros(1, nplike=self._backend.nplike)
+        _numnull = Index64.zeros(1, nplike=self._backend.nplike)
 
         if mask is not None:
             if self._backend.known_data and mask_length != mask.length:
@@ -618,7 +612,7 @@ cdef class ByteMaskedArray(Content):
                     f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({mask_length})"
                 )
 
-            nextmask = ak.index.Index8.empty(mask_length, nplike=self._backend.nplike)
+            nextmask = Index8.empty(mask_length, nplike=self._backend.nplike)
             assert (
                 nextmask.nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
@@ -655,7 +649,7 @@ cdef class ByteMaskedArray(Content):
                 )
             )
             numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
-            nextcarry = ak.index.Index64.empty(
+            nextcarry = Index64.empty(
                 mask_length - numnull, nplike=self._backend.nplike
             )
             assert (
@@ -688,13 +682,13 @@ cdef class ByteMaskedArray(Content):
             if offsets.length is not unknown_length and offsets.length == 0:
                 return (
                     offsets,
-                    ak.contents.IndexedOptionArray(
+                    IndexedOptionArray(
                         outindex, flattened, parameters=self._parameters
                     ),
                 )
 
             else:
-                outoffsets = ak.index.Index64.empty(
+                outoffsets = Index64.empty(
                     offsets.length + numnull,
                     nplike=self._backend.nplike,
                     dtype=np.int64,
@@ -741,7 +735,7 @@ cdef class ByteMaskedArray(Content):
                 length += x.length
 
             return ByteMaskedArray(
-                ak.index.Index8(self._backend.nplike.concat(masks)),
+                Index8(self._backend.nplike.concat(masks)),
                 self._content[:self_length_scalar]._mergemany(tail_contents),
                 self._valid_when,
                 parameters=parameters,
@@ -762,12 +756,12 @@ cdef class ByteMaskedArray(Content):
 
             next = self._content._carry(nextcarry, False)
             out = next._local_index(axis, depth)
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 outindex, out, parameters=self._parameters
             )
 
     def _numbers_to_type(self, name, including_unknown):
-        return ak.contents.ByteMaskedArray(
+        return ByteMaskedArray(
             self._mask,
             self._content._numbers_to_type(name, including_unknown),
             self._valid_when,
@@ -813,7 +807,7 @@ cdef class ByteMaskedArray(Content):
             out = next._combinations(
                 n, replacement, recordlookup, parameters, axis, depth
             )
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 outindex, out, parameters=parameters
             )
 
@@ -831,7 +825,7 @@ cdef class ByteMaskedArray(Content):
     ):
         mask_length = self._mask.length_()
 
-        _numnull = ak.index.Index64.empty(1, nplike=self._backend.nplike)
+        _numnull = Index64.empty(1, nplike=self._backend.nplike)
         assert (
             _numnull.nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
@@ -848,11 +842,11 @@ cdef class ByteMaskedArray(Content):
         numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
 
         next_length = mask_length - numnull
-        nextcarry = ak.index.Index64.empty(next_length, nplike=self._backend.nplike)
+        nextcarry = Index64.empty(next_length, nplike=self._backend.nplike)
         # nextoffsets describes the same `outlength` bins, but counting only the
         # valid (unmasked) elements that survived this layer.
-        nextoffsets = ak.index.Index64.empty(outlength + 1, nplike=self._backend.nplike)
-        outindex = ak.index.Index64.empty(mask_length, nplike=self._backend.nplike)
+        nextoffsets = Index64.empty(outlength + 1, nplike=self._backend.nplike)
+        outindex = Index64.empty(mask_length, nplike=self._backend.nplike)
 
         assert (
             nextcarry.nplike is self._backend.nplike
@@ -877,7 +871,7 @@ cdef class ByteMaskedArray(Content):
         branch, depth = self.branch_depth
 
         if reducer.needs_position and (not branch and negaxis == depth):
-            nextshifts = ak.index.Index64.empty(
+            nextshifts = Index64.empty(
                 next_length, nplike=self._backend.nplike
             )
             if shifts is None:
@@ -929,9 +923,9 @@ cdef class ByteMaskedArray(Content):
         if not branch and negaxis == depth:
             return out
         else:
-            if isinstance(out, ak.contents.RegularArray):
+            if isinstance(out, RegularArray):
                 out_content = out.content
-            elif isinstance(out, ak.contents.ListOffsetArray):
+            elif isinstance(out, ListOffsetArray):
                 # The `outindex` that will index into `out_content` is 0-based,
                 # so we should ensure that we normalise the list content to start
                 # at the first offset.
@@ -943,7 +937,7 @@ cdef class ByteMaskedArray(Content):
                     f"instead, it returned {type(out).__name__}"
                 )
 
-            outoffsets = ak.index.Index64.empty(
+            outoffsets = Index64.empty(
                 starts.length + 1, nplike=self._backend.nplike
             )
             assert outoffsets.nplike is self._backend.nplike
@@ -957,10 +951,10 @@ cdef class ByteMaskedArray(Content):
                 )
             )
 
-            tmp = ak.contents.IndexedOptionArray.simplified(
+            tmp = IndexedOptionArray.simplified(
                 outindex, out_content, parameters=None
             )
-            return ak.contents.ListOffsetArray(outoffsets, tmp, parameters=None)
+            return ListOffsetArray(outoffsets, tmp, parameters=None)
 
     def _validity_error(self, path):
         if self._backend.known_data and self._content.length_() < self.mask.length:
@@ -976,8 +970,8 @@ cdef class ByteMaskedArray(Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         elif posaxis is not None and posaxis + 1 == depth + 1:
-            mask = ak.index.Index8(self.mask_as_bool(valid_when=False))
-            index = ak.index.Index64.empty(mask.length, nplike=self._backend.nplike)
+            mask = Index8(self.mask_as_bool(valid_when=False))
+            index = Index64.empty(mask.length, nplike=self._backend.nplike)
             assert (
                 index.nplike is self._backend.nplike
                 and self._mask._nplike is self._backend.nplike
@@ -991,11 +985,11 @@ cdef class ByteMaskedArray(Content):
                 )
             )
             next = self.project()._pad_none(target, axis, depth, clip)
-            return ak.contents.IndexedOptionArray.simplified(
+            return IndexedOptionArray.simplified(
                 index, next, parameters=self._parameters
             )
         else:
-            return ak.contents.ByteMaskedArray(
+            return ByteMaskedArray(
                 self._mask,
                 self._content._pad_none(target, axis, depth, clip),
                 self._valid_when,
@@ -1106,7 +1100,7 @@ cdef class ByteMaskedArray(Content):
                 else next._content[: self._mask.length_()]
             )
 
-            return ak.contents.IndexedOptionArray(
+            return IndexedOptionArray(
                 next._index, content, parameters=next._parameters
             )
 

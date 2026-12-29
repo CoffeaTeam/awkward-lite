@@ -5,12 +5,20 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, Meta
+from awkward._slicing cimport NO_HEAD, head_tail
 from awkward.contents.content cimport Content, check_string_content
 from awkward._backends.backend cimport Backend
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.recordarray cimport RecordArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.unionarray cimport UnionArray
 from awkward.index cimport (
     INDEX_32_OR_64,
     Index,
     Index64,
+    Index8,
     empty_index64,
     first_of,
 )
@@ -29,7 +37,6 @@ from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._nplikes.typetracer import TypeTracer, is_unknown_scalar
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -40,12 +47,6 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.listoffsetform import ListOffsetForm
@@ -58,7 +59,15 @@ numpy = Numpy.instance()
 
 
 # These two are for any kind of list, so `self` is not a ListOffsetArray.
-def list_combinations(self, n, replacement, recordlookup, parameters, axis, depth):
+cdef object list_combinations(
+    Content self,
+    object n,
+    object replacement,
+    object recordlookup,
+    object parameters,
+    object axis,
+    object depth,
+):
     nplike = self._backend.nplike
 
     posaxis = maybe_posaxis(self, axis, depth)
@@ -101,7 +110,7 @@ def list_combinations(self, n, replacement, recordlookup, parameters, axis, dept
         )
         totallen = self._backend.nplike.index_as_shape_item(_totallen[0])
 
-        tocarryraw = ak.index.Index.empty(n, dtype=np.intp, nplike=nplike)
+        tocarryraw = Index.empty(n, dtype=np.intp, nplike=nplike)
         tocarry = []
 
         for i in range(n):
@@ -140,13 +149,13 @@ def list_combinations(self, n, replacement, recordlookup, parameters, axis, dept
         for ptr in tocarry:
             contents.append(self._content._carry(ptr, True))
 
-        recordarray = ak.contents.RecordArray(
+        recordarray = RecordArray(
             contents,
             recordlookup,
             parameters=parameters,
             backend=self._backend,
         )
-        return ak.contents.ListOffsetArray(
+        return ListOffsetArray(
             offsets, recordarray, parameters=self._parameters
         )
     else:
@@ -154,12 +163,12 @@ def list_combinations(self, n, replacement, recordlookup, parameters, axis, dept
         next = compact._content._combinations(
             n, replacement, recordlookup, parameters, axis, depth + 1
         )
-        return ak.contents.ListOffsetArray(
+        return ListOffsetArray(
             compact.offsets, next, parameters=self._parameters
         )
 
 
-def list_to_list(self, behavior, json_conversions):
+cdef object list_to_list(Content self, object behavior, object json_conversions):
     if not self._backend.nplike.known_data:
         raise TypeError("cannot convert typetracer arrays to Python lists")
 
@@ -484,7 +493,7 @@ cdef class ListOffsetArray(Content):
         )
         size = self._backend.nplike.index_as_shape_item(_size[0])
         length = self._offsets.length_() - 1
-        return ak.contents.RegularArray(
+        return RegularArray(
             content, size, length, parameters=self._parameters
         )
 
@@ -556,7 +565,7 @@ cdef class ListOffsetArray(Content):
         )
 
     def _carry(self, carry: Index, allow_lazy: bool) -> Content:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         try:
             nextstarts = self.starts[carry.data]
@@ -564,7 +573,7 @@ cdef class ListOffsetArray(Content):
         except IndexError as err:
             raise ak._errors.index_error(self, carry.data, str(err)) from err
 
-        return ak.contents.ListArray(
+        return ListArray(
             nextstarts, nextstops, self._content, parameters=self._parameters
         )
 
@@ -626,7 +635,7 @@ cdef class ListOffsetArray(Content):
     def _getitem_next_jagged(
         self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
     ) -> Content:
-        out = ak.contents.ListArray(
+        out = ListArray(
             self.starts, self.stops, self._content, parameters=self._parameters
         )
         return out._getitem_next_jagged(slicestarts, slicestops, slicecontent, tail)
@@ -644,7 +653,7 @@ cdef class ListOffsetArray(Content):
             assert advanced is None
             lenstarts = self._offsets.length_() - 1
             starts, stops = self.starts, self.stops
-            nexthead, nexttail = ak._slicing.head_tail(tail)
+            nexthead, nexttail = head_tail(tail)
             nextcarry = empty_index64(lenstarts, self._backend.nplike)
 
             assert (
@@ -652,7 +661,7 @@ cdef class ListOffsetArray(Content):
                 and starts.nplike is self._backend.nplike
                 and stops.nplike is self._backend.nplike
             )
-            self._maybe_index_error(
+            self.maybe_index_error(
                 kernels.awkward_ListArray_getitem_next_at(
                     self._backend,
                     nextcarry.data,
@@ -661,7 +670,7 @@ cdef class ListOffsetArray(Content):
                     lenstarts,
                     head,
                 ),
-                slicer=head,
+                head,
             )
             nextcontent = self._content._carry(nextcarry, True)
             return nextcontent._getitem_next(nexthead, nexttail, advanced)
@@ -670,7 +679,7 @@ cdef class ListOffsetArray(Content):
             # This branch is equivalent to ListArray's; delegate to avoid
             # duplicating the kernel logic (which referenced ``self._starts``,
             # an attribute that only ListArray has).
-            listarray = ak.contents.ListArray(
+            listarray = ListArray(
                 self.starts, self.stops, self._content, parameters=self._parameters
             )
             return listarray._getitem_next(head, tail, advanced)
@@ -691,18 +700,18 @@ cdef class ListOffsetArray(Content):
             # This branch is equivalent to ListArray's; delegate to avoid
             # duplicating the kernel logic (which referenced ``self._starts``,
             # an attribute that only ListArray has).
-            listarray = ak.contents.ListArray(
+            listarray = ListArray(
                 self.starts, self.stops, self._content, parameters=self._parameters
             )
             return listarray._getitem_next(head, tail, advanced)
 
-        elif isinstance(head, ak.contents.ListOffsetArray):
-            listarray = ak.contents.ListArray(
+        elif isinstance(head, ListOffsetArray):
+            listarray = ListArray(
                 self.starts, self.stops, self._content, parameters=self._parameters
             )
             return listarray._getitem_next(head, tail, advanced)
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             return self._getitem_next_missing(head, tail, advanced)
 
         else:
@@ -783,7 +792,7 @@ cdef class ListOffsetArray(Content):
     def _mergemany(self, others: Sequence[Content]) -> Content:
         if len(others) == 0:
             return self
-        listarray = ak.contents.ListArray(
+        listarray = ListArray(
             self.starts, self.stops, self._content, parameters=self._parameters
         )
         out = listarray._mergemany(others)
@@ -825,16 +834,16 @@ cdef class ListOffsetArray(Content):
                     offsets.length - 1,
                 )
             )
-            return ak.contents.ListOffsetArray(
-                offsets, ak.contents.NumpyArray(localindex.data)
+            return ListOffsetArray(
+                offsets, NumpyArray(localindex.data)
             )
         else:
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 self._offsets, self._content._local_index(axis, depth + 1)
             )
 
     def _numbers_to_type(self, name, including_unknown):
-        return ak.contents.ListOffsetArray(
+        return ListOffsetArray(
             self._offsets,
             self._content._numbers_to_type(name, including_unknown),
             parameters=self._parameters,
@@ -855,9 +864,9 @@ cdef class ListOffsetArray(Content):
                     "array with strings can only be checked on uniqueness with axis=-1"
                 )
 
-            if isinstance(self._content, ak.contents.NumpyArray):
+            if isinstance(self._content, NumpyArray):
                 out, outoffsets = self._content._as_unique_strings(self._offsets)
-                out2 = ak.contents.ListOffsetArray(
+                out2 = ListOffsetArray(
                     outoffsets, out, parameters=self._parameters
                 )
                 return out2.length == self.length_()
@@ -888,9 +897,9 @@ cdef class ListOffsetArray(Content):
             if branch or (negaxis != depth):
                 raise AxisError("array with strings can only be sorted with axis=-1")
 
-            if isinstance(self._content, ak.contents.NumpyArray):
+            if isinstance(self._content, NumpyArray):
                 out, nextoffsets = self._content._as_unique_strings(self._offsets)
-                return ak.contents.ListOffsetArray(
+                return ListOffsetArray(
                     nextoffsets, out, parameters=self._parameters
                 )
 
@@ -939,7 +948,7 @@ cdef class ListOffsetArray(Content):
                 )
             )
 
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 outcontent._compact_offsets64(True),
                 outcontent._content._carry(outcarry, False),
                 parameters=self._parameters,
@@ -967,7 +976,7 @@ cdef class ListOffsetArray(Content):
                 return outcontent
 
             outoffsets = self._compact_offsets64(True)
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 outoffsets, outcontent, parameters=self._parameters
             )
 
@@ -991,7 +1000,7 @@ cdef class ListOffsetArray(Content):
             if branch or (negaxis != depth):
                 raise AxisError("array with strings can only be sorted with axis=-1")
 
-            if isinstance(self._content, ak.contents.NumpyArray):
+            if isinstance(self._content, NumpyArray):
                 nextcarry = Index64.empty(
                     self._offsets.length_() - 1, self._backend.nplike
                 )
@@ -1023,7 +1032,7 @@ cdef class ListOffsetArray(Content):
                     ak.contents.numpyarray._argsort_rearrange_shifted(
                         self._backend, nextcarry, shifts, offsets, outlength, starts
                     )
-                return ak.contents.NumpyArray(
+                return NumpyArray(
                     nextcarry.data, parameters=None, backend=self._backend
                 )
 
@@ -1102,7 +1111,7 @@ cdef class ListOffsetArray(Content):
 
             out_offsets = self._compact_offsets64(True)
             out = outcontent._carry(outcarry, False)
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 out_offsets, out, parameters=self._parameters
             )
         else:
@@ -1125,7 +1134,7 @@ cdef class ListOffsetArray(Content):
                 stable,
             )
             outoffsets = self._compact_offsets64(True)
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 outoffsets, outcontent, parameters=self._parameters
             )
 
@@ -1141,7 +1150,7 @@ cdef class ListOffsetArray(Content):
             if branch or (negaxis != depth):
                 raise AxisError("array with strings can only be sorted with axis=-1")
 
-            if isinstance(self._content, ak.contents.NumpyArray):
+            if isinstance(self._content, NumpyArray):
                 nextcarry = Index64.empty(self._offsets.length_() - 1, nplike)
 
                 self_starts, self_stops = self._offsets[:-1], self._offsets[1:]
@@ -1206,7 +1215,7 @@ cdef class ListOffsetArray(Content):
                 )
             )
 
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 self._compact_offsets64(True),
                 outcontent._carry(outcarry, False),
                 parameters=self._parameters,
@@ -1230,7 +1239,7 @@ cdef class ListOffsetArray(Content):
                 stable,
             )
             outoffsets = self._compact_offsets64(True)
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 outoffsets, outcontent, parameters=self._parameters
             )
 
@@ -1373,12 +1382,12 @@ cdef class ListOffsetArray(Content):
                 behavior,
             )
 
-            out = ak.contents.ListArray(
+            out = ListArray(
                 outstarts, outstops, outcontent, parameters=None
             )
 
             if keepdims:
-                out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
+                out = RegularArray(out, 1, self.length_(), parameters=None)
 
             return out
 
@@ -1418,7 +1427,7 @@ cdef class ListOffsetArray(Content):
                 assert outcontent.is_list or outcontent.is_regular
                 outcontent = outcontent.to_ListOffsetArray64(False)
 
-            return ak.contents.ListOffsetArray(outoffsets, outcontent, parameters=None)
+            return ListOffsetArray(outoffsets, outcontent, parameters=None)
 
     def _rearrange_prepare_next(self, outlength, offsets):
         nplike = self._backend.nplike
@@ -1576,10 +1585,10 @@ cdef class ListOffsetArray(Content):
                         target,
                     )
                 )
-                next = ak.contents.IndexedOptionArray.simplified(
+                next = IndexedOptionArray.simplified(
                     outindex, self._content, parameters=self._parameters
                 )
-                return ak.contents.ListOffsetArray(
+                return ListOffsetArray(
                     offsets_, next, parameters=self._parameters
                 )
             else:
@@ -1616,17 +1625,17 @@ cdef class ListOffsetArray(Content):
                         target,
                     )
                 )
-                next = ak.contents.IndexedOptionArray.simplified(
+                next = IndexedOptionArray.simplified(
                     outindex, self._content, parameters=self._parameters
                 )
-                return ak.contents.RegularArray(
+                return RegularArray(
                     next,
                     target,
                     self.length_(),
                     parameters=self._parameters,
                 )
         else:
-            return ak.contents.ListOffsetArray(
+            return ListOffsetArray(
                 self._offsets,
                 self._content._pad_none(target, axis, depth + 1, clip),
                 parameters=self._parameters,
@@ -1665,9 +1674,9 @@ cdef class ListOffsetArray(Content):
                 new_stops = numpy.asarray(npoffsets[1:], copy=True)
                 new_starts[maskedbytes] = 0
                 new_stops[maskedbytes] = 0
-                next = ak.contents.ListArray(
-                    ak.index.Index(new_starts),
-                    ak.index.Index(new_stops),
+                next = ListArray(
+                    Index(new_starts),
+                    Index(new_stops),
                     akcontent,
                     parameters=self._parameters,
                 )
@@ -1684,7 +1693,7 @@ cdef class ListOffsetArray(Content):
                 npoffsets = numpy.astype(npoffsets, np.int64)
 
         if is_string or is_bytestring:
-            assert isinstance(akcontent, ak.contents.NumpyArray)
+            assert isinstance(akcontent, NumpyArray)
 
             if issubclass(npoffsets.dtype.type, np.int32):
                 if is_string:
@@ -1818,7 +1827,7 @@ cdef class ListOffsetArray(Content):
             if options["keepdims"]:
                 if options["list_to_regular"]:
                     return [
-                        ak.contents.RegularArray(
+                        RegularArray(
                             c,
                             size=c.length,
                             zeros_length=1,
@@ -1874,7 +1883,7 @@ cdef class ListOffsetArray(Content):
                 none_indexes.length,
             )
         )
-        return ak.contents.ListOffsetArray(new_offsets, new_content)
+        return ListOffsetArray(new_offsets, new_content)
 
     def _recursively_apply(
         self,
@@ -1886,7 +1895,7 @@ cdef class ListOffsetArray(Content):
     ) -> Content | None:
         if self._backend.known_data:
             offsetsmin = self._offsets[0]
-            offsets = ak.index.Index(
+            offsets = Index(
                 self._offsets._data - offsetsmin, nplike=self._backend.nplike
             )
             content = self._content[offsetsmin : self._offsets[-1]]
@@ -1982,10 +1991,10 @@ cdef class ListOffsetArray(Content):
                         numbers[i] = None
                         has_another_string = True
 
-                content = ak.contents.NumpyArray(numbers)
+                content = NumpyArray(numbers)
 
                 if has_another_string:
-                    union_tags = ak.index.Index8.zeros(
+                    union_tags = Index8.zeros(
                         content.length, nplike=self._backend.nplike
                     )
                     content.backend.nplike.isnan(content._data, union_tags._data)
@@ -1994,7 +2003,7 @@ cdef class ListOffsetArray(Content):
                         nplike=self._backend.nplike,
                     )
 
-                    return ak.contents.UnionArray(
+                    return UnionArray(
                         tags=union_tags,
                         index=union_index,
                         contents=[content, self.to_ListOffsetArray64(True)],

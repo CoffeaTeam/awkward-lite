@@ -14,11 +14,22 @@ from awkward._meta.meta cimport (
     IS_RECORD,
     Meta,
 )
-from awkward.index cimport (
-    Index,
-    Index64,
-    empty_index64,
+from awkward._slicing cimport (
+    getitem_next_array_wrap,
+    head_tail,
+    normalise_items,
+    normalize_integer_like,
+    normalize_slice,
+    prepare_advanced_indexing,
 )
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.recordarray cimport RecordArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport Index, Index64, empty_index64
 
 import copy
 import math
@@ -57,7 +68,6 @@ from awkward._regularize import (
     is_integer_like,
     is_sized_iterable,
 )
-from awkward._slicing import normalize_slice
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -77,9 +87,6 @@ from awkward.forms.form import Form, FormKeyPathT
 if TYPE_CHECKING:
     from awkward._nplikes.numpy import NumpyLike
     from awkward._slicing import SliceItem
-    from awkward.contents.indexedoptionarray import IndexedOptionArray
-    from awkward.contents.numpyarray import NumpyArray
-    from awkward.contents.regulararray import RegularArray
 
 
 np = NumpyMetadata.instance()
@@ -320,12 +327,18 @@ cdef class Content(Meta):
     def maybe_to_NumpyArray(self):
         return None
 
+    cdef int maybe_index_error(self, object error, object slicer) except -1:
+        if error is not None:
+            self.raise_index_error(error, slicer)
+        return 0
+
+    cdef int raise_index_error(self, object error, object slicer) except -1:
+        message = self._backend.format_kernel_error(error)
+        raise ak._errors.index_error(self, slicer, message)
+
     def _maybe_index_error(self, error: KernelError | None, slicer):
-        if error is None or error.str is None:
-            return
-        else:
-            message = self._backend.format_kernel_error(error)
-            raise ak._errors.index_error(self, slicer, message)
+        if error is not None and error.str is not None:
+            self.raise_index_error(error, slicer)
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise TypeError(
@@ -355,7 +368,7 @@ cdef class Content(Meta):
         tail: tuple[SliceItem, ...],
         advanced: Index | None,
     ):
-        nexthead, nexttail = ak._slicing.head_tail(tail)
+        nexthead, nexttail = head_tail(tail)
         return self._getitem_field(head)._getitem_next(nexthead, nexttail, advanced)
 
     def _getitem_next_fields(
@@ -367,7 +380,7 @@ cdef class Content(Meta):
                 only_fields.append(x)
             else:
                 not_fields.append(x)
-        nexthead, nexttail = ak._slicing.head_tail(tuple(not_fields))
+        nexthead, nexttail = head_tail(tuple(not_fields))
         return self._getitem_fields(head, tuple(only_fields))._getitem_next(
             nexthead, nexttail, advanced
         )
@@ -375,8 +388,8 @@ cdef class Content(Meta):
     def _getitem_next_newaxis(
         self, tail: tuple[SliceItem, ...], advanced: Index | None
     ) -> RegularArray:
-        nexthead, nexttail = ak._slicing.head_tail(tail)
-        return ak.contents.RegularArray(
+        nexthead, nexttail = head_tail(tail)
+        return RegularArray(
             self._getitem_next(nexthead, nexttail, advanced), 1, 0, parameters=None
         )
 
@@ -391,7 +404,7 @@ cdef class Content(Meta):
         )
 
         if len(tail) == 0 or mindepth - 1 == maxdepth - 1 == dimlength:
-            nexthead, nexttail = ak._slicing.head_tail(tail)
+            nexthead, nexttail = head_tail(tail)
             return self._getitem_next(nexthead, nexttail, advanced)
 
         elif dimlength in {mindepth - 1, maxdepth - 1}:
@@ -426,7 +439,7 @@ cdef class Content(Meta):
             outindex.nplike is self._backend.nplike
             and index.nplike is self._backend.nplike
         )
-        self._maybe_index_error(
+        self.maybe_index_error(
             kernels.awkward_missing_repeat(
                 self._backend,
                 outindex.data,
@@ -435,13 +448,13 @@ cdef class Content(Meta):
                 length,
                 raw.size,
             ),
-            slicer=head,
+            head,
         )
 
-        out = ak.contents.IndexedOptionArray.simplified(
+        out = IndexedOptionArray.simplified(
             outindex, raw.content, parameters=self._parameters
         )
-        return ak.contents.RegularArray(
+        return RegularArray(
             out, indexlength, 1, parameters=self._parameters
         )
 
@@ -470,7 +483,7 @@ cdef class Content(Meta):
             and starts.nplike is self._backend.nplike
             and stops.nplike is self._backend.nplike
         )
-        self._maybe_index_error(
+        self.maybe_index_error(
             kernels.awkward_Content_getitem_next_missing_jagged_getmaskstartstop(
                 self._backend,
                 index.data,
@@ -480,14 +493,14 @@ cdef class Content(Meta):
                 stops.data,
                 index.length,
             ),
-            slicer=head,
+            head,
         )
 
         tmp = content._getitem_next_jagged(starts, stops, jagged.content, tail)
-        out = ak.contents.IndexedOptionArray.simplified(
+        out = IndexedOptionArray.simplified(
             outputmask, tmp, parameters=self._parameters
         )
-        return ak.contents.RegularArray(
+        return RegularArray(
             out, index.length, 1, parameters=self._parameters
         )
 
@@ -497,7 +510,7 @@ cdef class Content(Meta):
         tail: tuple[SliceItem, ...],
         advanced: Index | None,
     ) -> Content:
-        assert isinstance(head, ak.contents.IndexedOptionArray)
+        assert isinstance(head, IndexedOptionArray)
 
         if advanced is not None:
             raise ak._errors.index_error(
@@ -506,30 +519,30 @@ cdef class Content(Meta):
                 "cannot mix missing values in slice with NumPy-style advanced indexing",
             )
 
-        if isinstance(head.content, ak.contents.ListOffsetArray):
+        if isinstance(head.content, ListOffsetArray):
             if self._backend.known_data and self.length_() != 1:
                 raise NotImplementedError("reached a not-well-considered code path")
             return self._getitem_next_missing_jagged(head, tail, advanced, self)
 
-        if isinstance(head.content, ak.contents.NumpyArray):
+        if isinstance(head.content, NumpyArray):
             headcontent = Index64(head.content.data)
             nextcontent = self._getitem_next(headcontent, tail, advanced)
         else:
             nextcontent = self._getitem_next(head.content, tail, advanced)
 
-        if isinstance(nextcontent, ak.contents.RegularArray):
+        if isinstance(nextcontent, RegularArray):
             return self._getitem_next_regular_missing(
                 head, tail, advanced, nextcontent, nextcontent.length
             )
 
-        elif isinstance(nextcontent, ak.contents.RecordArray):
+        elif isinstance(nextcontent, RecordArray):
             if len(nextcontent._fields) == 0:
                 return nextcontent
 
             contents = []
 
             for content in nextcontent.contents:
-                if isinstance(content, ak.contents.RegularArray):
+                if isinstance(content, RegularArray):
                     contents.append(
                         self._getitem_next_regular_missing(
                             head, tail, advanced, content, content.length
@@ -540,7 +553,7 @@ cdef class Content(Meta):
                         f"FIXME: unhandled case of SliceMissing with RecordArray containing {content}"
                     )
 
-            return ak.contents.RecordArray(
+            return RecordArray(
                 contents,
                 nextcontent._fields,
                 parameters=self._parameters,
@@ -566,12 +579,12 @@ cdef class Content(Meta):
             named_axis.mapping = _remove_named_axis(
                 named_axis.mapping, 0, self.purelist_depth
             )
-            return self._getitem_at(ak._slicing.normalize_integer_like(where))
+            return self._getitem_at(normalize_integer_like(where))
 
         elif isinstance(where, slice) and where.step is None:
             # Ensure that start, stop are non-negative!
             start, stop, _, _ = self._backend.nplike.derive_slice_for_length(
-                normalize_slice(where, nplike=self._backend.nplike), self.length_()
+                normalize_slice(where, self._backend.nplike), self.length_()
             )
             return self._getitem_range(start, stop)
 
@@ -607,9 +620,9 @@ cdef class Content(Meta):
             this = self.to_backend(backend)
 
             # Normalise valid indices onto well-defined basis
-            items = ak._slicing.normalise_items(where, backend)
+            items = normalise_items(where, backend)
             # Prepare items for advanced indexing (e.g. via broadcasting)
-            nextwhere = ak._slicing.prepare_advanced_indexing(items, backend)
+            nextwhere = prepare_advanced_indexing(items, backend)
 
             # Handle named axis
             # first expand the ellipsis to colons in nextwhere,
@@ -667,7 +680,7 @@ cdef class Content(Meta):
             # set propagated named axis
             named_axis.mapping = _named_axis
 
-            next = ak.contents.RegularArray(
+            next = RegularArray(
                 this,
                 this.length,
                 1,
@@ -686,7 +699,7 @@ cdef class Content(Meta):
 
         # Convert between nplikes of different backends
         elif (
-            isinstance(where, ak.contents.Content)
+            isinstance(where, Content)
             and where.backend is not self._backend
         ):
             backend = backend_of(self, where, coerce_to_common=True)
@@ -694,7 +707,7 @@ cdef class Content(Meta):
                 where.to_backend(backend), named_axis
             )
 
-        elif isinstance(where, ak.contents.NumpyArray):
+        elif isinstance(where, NumpyArray):
             data_as_index = to_nplike(
                 where.data,
                 self._backend.nplike,
@@ -732,7 +745,7 @@ cdef class Content(Meta):
                     )
                 )
 
-            out = ak._slicing.getitem_next_array_wrap(
+            out = getitem_next_array_wrap(
                 self._carry(carry, allow_lazy), where.shape
             )
             if out.length is not unknown_length and out.length == 0:
@@ -740,7 +753,7 @@ cdef class Content(Meta):
             else:
                 return out._getitem_at(0)
 
-        elif isinstance(where, ak.contents.RegularArray):
+        elif isinstance(where, RegularArray):
             maybe_numpy = where.maybe_to_NumpyArray()
             if maybe_numpy is None:
                 return self._getitem((where,), named_axis)
@@ -755,7 +768,7 @@ cdef class Content(Meta):
         ):
             return self._getitem_fields(ak.operations.to_list(where))
 
-        elif isinstance(where, ak.contents.EmptyArray):
+        elif isinstance(where, EmptyArray):
             return self._carry(
                 empty_index64(0, self._backend.nplike),
                 allow_lazy=True,
@@ -872,7 +885,7 @@ cdef class Content(Meta):
                 localindex.length,
             )
         )
-        return ak.contents.NumpyArray(
+        return NumpyArray(
             localindex.data, parameters=None, backend=self._backend
         )
 
@@ -972,7 +985,7 @@ cdef class Content(Meta):
                     combinationslen = combinationslen * (size - j + 1)
                     combinationslen = combinationslen // j
 
-        tocarryraw = ak.index.Index.empty(n, dtype=np.intp, nplike=self._backend.nplike)
+        tocarryraw = Index.empty(n, dtype=np.intp, nplike=self._backend.nplike)
         tocarry = []
         for i in range(n):
             ptr = Index64.empty(
@@ -1007,11 +1020,11 @@ cdef class Content(Meta):
         length = ak._util.UNSET
         for ptr in tocarry:
             contents.append(
-                ak.contents.IndexedArray.simplified(ptr, self, parameters=None)
+                IndexedArray.simplified(ptr, self, parameters=None)
             )
             length = contents[-1].length
         assert not (length is ak._util.UNSET and self._backend.known_data)
-        return ak.contents.RecordArray(
+        return RecordArray(
             contents, recordlookup, length, parameters=parameters, backend=self._backend
         )
 
@@ -1066,7 +1079,7 @@ cdef class Content(Meta):
                 kernels.awkward_index_rpad_and_clip_axis0(self._backend, index.data, target, self.length_())
             )
 
-        return ak.contents.IndexedOptionArray.simplified(index, self)
+        return IndexedOptionArray.simplified(index, self)
 
     def _pad_none(self, target: int, axis: int, depth: int, clip: bool) -> Content:
         raise NotImplementedError

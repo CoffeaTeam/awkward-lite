@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_UNKNOWN, Meta
+from awkward._slicing cimport NO_HEAD
 from awkward.contents.content cimport Content
-from awkward.index cimport Index
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.index cimport Index, Index64
 
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -19,7 +24,6 @@ from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
 from awkward._nplikes.shape import ShapeItem
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -30,12 +34,6 @@ from awkward._typing import (
     final,
 )
 from awkward._util import UNSET
-from awkward.contents.content import (
-    ApplyActionOptions,
-    ImplementsApplyAction,
-    RemoveStructureOptions,
-    ToArrowOptions,
-)
 from awkward.errors import AxisError
 from awkward.forms.emptyform import EmptyForm
 from awkward.forms.form import Form, FormKeyPathT
@@ -174,7 +172,7 @@ cdef class EmptyArray(Content):
 
     def to_NumpyArray(self, dtype, backend=None):
         backend = backend or self._backend
-        return ak.contents.NumpyArray(
+        return NumpyArray(
             backend.nplike.empty(0, dtype=dtype),
             parameters=self._parameters,
             backend=backend,
@@ -211,7 +209,7 @@ cdef class EmptyArray(Content):
         raise ak._errors.index_error(self, where, "not an array of records")
 
     def _carry(self, carry: Index, allow_lazy: bool) -> EmptyArray:
-        assert isinstance(carry, ak.index.Index)
+        assert isinstance(carry, Index)
 
         if not carry.nplike.known_data or carry.length == 0:
             return self
@@ -223,7 +221,7 @@ cdef class EmptyArray(Content):
     ) -> Content:
         raise ak._errors.index_error(
             self,
-            ak.contents.ListArray(
+            ListArray(
                 slicestarts, slicestops, slicecontent, parameters=None
             ),
             "too many jagged slice dimensions for array",
@@ -256,16 +254,16 @@ cdef class EmptyArray(Content):
         elif head is Ellipsis:
             return self._getitem_next_ellipsis(tail, advanced)
 
-        elif isinstance(head, ak.index.Index64):
+        elif isinstance(head, Index64):
             if not head.nplike.known_data or head.length == 0:
                 return self
             else:
                 raise ak._errors.index_error(self, head.data, "array is empty")
 
-        elif isinstance(head, ak.contents.ListOffsetArray):
+        elif isinstance(head, ListOffsetArray):
             raise ak._errors.index_error(self, head, "array is empty")
 
-        elif isinstance(head, ak.contents.IndexedOptionArray):
+        elif isinstance(head, IndexedOptionArray):
             raise ak._errors.index_error(self, head, "array is empty")
 
         else:
@@ -276,7 +274,7 @@ cdef class EmptyArray(Content):
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError(self, "axis=0 not allowed for flatten")
         else:
-            offsets = ak.index.Index64.zeros(1, nplike=self._backend.nplike)
+            offsets = Index64.zeros(1, nplike=self._backend.nplike)
             return (
                 offsets,
                 EmptyArray(backend=self._backend),
@@ -297,7 +295,7 @@ cdef class EmptyArray(Content):
     def _local_index(self, axis, depth):
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
-            return ak.contents.NumpyArray(
+            return NumpyArray(
                 self._backend.nplike.empty(0, dtype=np.int64),
                 parameters=None,
                 backend=self._backend,
@@ -329,7 +327,7 @@ cdef class EmptyArray(Content):
         return self
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
-        return ak.contents.EmptyArray(backend=self._backend)
+        return EmptyArray(backend=self._backend)
 
     def _reduce_next(
         self,
@@ -396,7 +394,7 @@ cdef class EmptyArray(Content):
 
         else:
             dtype = np.dtype(options["emptyarray_to"])
-            next = ak.contents.NumpyArray(
+            next = NumpyArray(
                 numpy.empty(length, dtype=dtype),
                 parameters=self._parameters,
                 backend=self._backend,

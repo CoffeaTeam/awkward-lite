@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 from abc import abstractmethod
 
 import awkward as ak
@@ -95,12 +97,8 @@ def apply_positional_corrections(
             and starts.nplike is reduced.backend.nplike
         )
         reduced.backend.maybe_kernel_error(
-            reduced.backend[
-                "awkward_NumpyArray_reduce_adjust_starts_64",
-                reduced.dtype.type,
-                offsets.dtype.type,
-                starts.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_reduce_adjust_starts_64(
+                reduced.backend,
                 reduced.data,
                 reduced.length,
                 offsets.data,
@@ -114,13 +112,8 @@ def apply_positional_corrections(
             and shifts.nplike is reduced.backend.nplike
         )
         reduced.backend.maybe_kernel_error(
-            reduced._backend[
-                "awkward_NumpyArray_reduce_adjust_starts_shifts_64",
-                reduced.dtype.type,
-                offsets.dtype.type,
-                starts.dtype.type,
-                shifts.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_reduce_adjust_starts_shifts_64(
+                reduced._backend,
                 reduced.data,
                 reduced.length,
                 offsets.data,
@@ -157,12 +150,8 @@ class ArgMin(KernelReducer):
         if array.dtype.kind == "c":
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_argmin_complex",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_argmin_complex(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -172,13 +161,8 @@ class ArgMin(KernelReducer):
         else:
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_argmin",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                    starts.dtype.type,
-                ](
+                kernels.awkward_reduce_argmin(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -218,12 +202,8 @@ class ArgMax(KernelReducer):
         if array.dtype.kind == "c":
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_argmax_complex",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_argmax_complex(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -233,13 +213,8 @@ class ArgMax(KernelReducer):
         else:
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_argmax",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                    starts.dtype.type,
-                ](
+                kernels.awkward_reduce_argmax(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -269,9 +244,8 @@ class Count(KernelReducer):
         result = array.backend.nplike.empty(outlength, dtype=np.int64)
         assert offsets.nplike is array.backend.nplike
         array.backend.maybe_kernel_error(
-            array.backend[
-                "awkward_reduce_count_64", result.dtype.type, offsets.dtype.type
-            ](
+            kernels.awkward_reduce_count_64(
+                array.backend,
                 result,
                 offsets.data,
                 outlength,
@@ -300,12 +274,8 @@ class CountNonzero(KernelReducer):
         if np.issubdtype(array.dtype, np.complexfloating):
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_countnonzero_complex",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_countnonzero_complex(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -315,12 +285,8 @@ class CountNonzero(KernelReducer):
         else:
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_countnonzero",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_countnonzero(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -358,12 +324,8 @@ class Sum(KernelReducer):
             if result.dtype in (np.int64, np.uint64):
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_sum_int64_bool_64",
-                        np.int64,
-                        array.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_sum_int64_bool_64(
+                        array.backend,
                         result,
                         array.data,
                         offsets.data,
@@ -373,12 +335,8 @@ class Sum(KernelReducer):
             elif result.dtype in (np.int32, np.uint32):
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_sum_int32_bool_64",
-                        np.int32,
-                        array.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_sum_int32_bool_64(
+                        array.backend,
                         result,
                         array.data,
                         offsets.data,
@@ -397,12 +355,8 @@ class Sum(KernelReducer):
             if array.dtype.kind == "c":
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_sum_complex",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_sum_complex(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -412,12 +366,8 @@ class Sum(KernelReducer):
             else:
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_sum",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_sum(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -476,12 +426,8 @@ class Prod(KernelReducer):
             )
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_prod_bool",
-                    result.dtype.type,
-                    array.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_prod_bool(
+                    array.backend,
                     result,
                     array.data,
                     offsets.data,
@@ -503,12 +449,8 @@ class Prod(KernelReducer):
             if array.dtype.kind == "c":
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_prod_complex",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_prod_complex(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -518,12 +460,8 @@ class Prod(KernelReducer):
             else:
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_prod",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_prod(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -557,12 +495,8 @@ class Any(KernelReducer):
         if array.dtype.kind == "c":
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_sum_bool_complex",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_sum_bool_complex(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -572,12 +506,8 @@ class Any(KernelReducer):
         else:
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_sum_bool",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_sum_bool(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -607,12 +537,8 @@ class All(KernelReducer):
         if array.dtype.kind == "c":
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_prod_bool_complex",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_prod_bool_complex(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -622,12 +548,8 @@ class All(KernelReducer):
         else:
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_prod_bool",
-                    result.dtype.type,
-                    kernel_array_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_prod_bool(
+                    array.backend,
                     result,
                     kernel_array_data,
                     offsets.data,
@@ -690,12 +612,8 @@ class Min(KernelReducer):
             result = array.backend.nplike.empty(outlength, dtype=np.bool_)
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_prod_bool",
-                    result.dtype.type,
-                    array.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_prod_bool(
+                    array.backend,
                     result,
                     array.data,
                     offsets.data,
@@ -712,12 +630,8 @@ class Min(KernelReducer):
             if array.dtype.kind == "c":
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_min_complex",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_min_complex(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -728,12 +642,8 @@ class Min(KernelReducer):
             else:
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_min",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_min(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -837,12 +747,8 @@ class Max(KernelReducer):
             result = array.backend.nplike.empty(outlength, dtype=np.bool_)
             assert offsets.nplike is array.backend.nplike
             array.backend.maybe_kernel_error(
-                array.backend[
-                    "awkward_reduce_sum_bool",
-                    result.dtype.type,
-                    array.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_reduce_sum_bool(
+                    array.backend,
                     result,
                     array.data,
                     offsets.data,
@@ -859,12 +765,8 @@ class Max(KernelReducer):
             if array.dtype.kind == "c":
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_max_complex",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_max_complex(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,
@@ -875,12 +777,8 @@ class Max(KernelReducer):
             else:
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
-                    array.backend[
-                        "awkward_reduce_max",
-                        result.dtype.type,
-                        kernel_array_data.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_reduce_max(
+                        array.backend,
                         result,
                         kernel_array_data,
                         offsets.data,

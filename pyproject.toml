@@ -72,7 +72,12 @@ wheel.exclude = ["**/*.pyx", "**/*.pxd"]
 wheel.force-include = { "juliapkg.json" = "awkward/juliapkg.json" }
 sdist.reproducible = true
 # Generated at build time and gitignored; listing them here puts them in the wheel
-sdist.include = ["src/awkward/_connect/header-only", "src/awkward/_cpp/_kernel_signatures.py"]
+sdist.include = [
+    "src/awkward/_connect/header-only",
+    "src/awkward/_cpp/_kernel_signatures.py",
+    "src/awkward/_cpp/kernels.pxd",
+    "src/awkward/_cpp/kernels.pyx",
+]
 sdist.exclude = [
     ".github",
     "docs",

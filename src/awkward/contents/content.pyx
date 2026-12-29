@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 import math
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence, Sized
@@ -396,9 +398,8 @@ class Content(Meta):
             and index.nplike is self._backend.nplike
         )
         self._maybe_index_error(
-            self._backend[
-                "awkward_missing_repeat", outindex.dtype.type, index.dtype.type
-            ](
+            kernels.awkward_missing_repeat(
+                self._backend,
                 outindex.data,
                 index.data,
                 index.length,
@@ -441,14 +442,8 @@ class Content(Meta):
             and stops.nplike is self._backend.nplike
         )
         self._maybe_index_error(
-            self._backend[
-                "awkward_Content_getitem_next_missing_jagged_getmaskstartstop",
-                index.dtype.type,
-                jagged._offsets.dtype.type,
-                outputmask.dtype.type,
-                starts.dtype.type,
-                stops.dtype.type,
-            ](
+            kernels.awkward_Content_getitem_next_missing_jagged_getmaskstartstop(
+                self._backend,
                 index.data,
                 jagged._offsets.data,
                 outputmask.data,
@@ -839,7 +834,8 @@ class Content(Meta):
     def _local_index_axis0(self) -> NumpyArray:
         localindex = Index64.empty(self.length, self._backend.nplike)
         self._backend.maybe_kernel_error(
-            self._backend["awkward_localindex", np.int64](
+            kernels.awkward_localindex(
+                self._backend,
                 localindex.data,
                 localindex.length,
             )
@@ -964,12 +960,8 @@ class Content(Meta):
             and fromindex.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_RegularArray_combinations_64",
-                np.int64,
-                toindex.data.dtype.type,
-                fromindex.data.dtype.type,
-            ](
+            kernels.awkward_RegularArray_combinations_64(
+                self._backend,
                 tocarryraw.data,
                 toindex.data,
                 fromindex.data,
@@ -1059,10 +1051,7 @@ class Content(Meta):
 
             assert index.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_index_rpad_and_clip_axis0",
-                    index.dtype.type,
-                ](index.data, target, self.length)
+                kernels.awkward_index_rpad_and_clip_axis0(self._backend, index.data, target, self.length)
             )
 
         return ak.contents.IndexedOptionArray.simplified(index, self)

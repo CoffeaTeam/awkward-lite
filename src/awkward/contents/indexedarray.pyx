@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -177,12 +179,8 @@ class IndexedArray(IndexedMeta[Content], Content):
             result = ak.index.Index64.empty(index.length, nplike=backend.nplike)
 
             backend.maybe_kernel_error(
-                backend[
-                    "awkward_IndexedArray_simplify",
-                    result.dtype.type,
-                    index.dtype.type,
-                    inner.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_simplify(
+                    backend,
                     result.data,
                     index.data,
                     index.length,
@@ -375,11 +373,8 @@ class IndexedArray(IndexedMeta[Content], Content):
             and self._index.nplike is self._backend.nplike
         )
         self._maybe_index_error(
-            self._backend[
-                "awkward_IndexedArray_getitem_nextcarry",
-                nextcarry.dtype.type,
-                self._index.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_getitem_nextcarry(
+                self._backend,
                 nextcarry.data,
                 self._index.data,
                 self._index.length,
@@ -418,11 +413,8 @@ class IndexedArray(IndexedMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_IndexedArray_getitem_nextcarry",
-                    nextcarry.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_getitem_nextcarry(
+                    self._backend,
                     nextcarry.data,
                     self._index.data,
                     self._index.length,
@@ -465,12 +457,8 @@ class IndexedArray(IndexedMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_overlay_mask",
-                    nextindex.dtype.type,
-                    mask.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_overlay_mask(
+                    self._backend,
                     nextindex.data,
                     mask.data,
                     self._index.data,
@@ -489,11 +477,8 @@ class IndexedArray(IndexedMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_getitem_nextcarry",
-                    nextcarry.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_getitem_nextcarry(
+                    self._backend,
                     nextcarry.data,
                     self._index.data,
                     self._index.length,
@@ -567,7 +552,8 @@ class IndexedArray(IndexedMeta[Content], Content):
         # Fill `index` with a range starting at zero, up to `theirlength`
         assert index.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
-            self._backend["awkward_IndexedArray_fill_count", index.dtype.type](
+            kernels.awkward_IndexedArray_fill_count(
+                self._backend,
                 index.data,
                 0,
                 theirlength,
@@ -578,11 +564,8 @@ class IndexedArray(IndexedMeta[Content], Content):
         # Fill remaining indices
         assert index.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_fill",
-                index.dtype.type,
-                self.index.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_fill(
+                self._backend,
                 index.data,
                 theirlength,
                 self.index.data,
@@ -644,11 +627,8 @@ class IndexedArray(IndexedMeta[Content], Content):
                     and array_index.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_IndexedArray_fill",
-                        nextindex.dtype.type,
-                        array_index.dtype.type,
-                    ](
+                    kernels.awkward_IndexedArray_fill(
+                        self._backend,
                         nextindex.data,
                         length_so_far,
                         array_index.data,
@@ -662,10 +642,8 @@ class IndexedArray(IndexedMeta[Content], Content):
                 contents.append(array)
                 assert nextindex.nplike is self._backend.nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_IndexedArray_fill_count",
-                        nextindex.dtype.type,
-                    ](
+                    kernels.awkward_IndexedArray_fill_count(
+                        self._backend,
                         nextindex.data,
                         length_so_far,
                         array.length,
@@ -813,7 +791,8 @@ class IndexedArray(IndexedMeta[Content], Content):
         if self.parameter("__array__") == "categorical":
             if not ak._do.is_unique(self._content):
                 return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
-        error = self._backend["awkward_IndexedArray_validity", self.index.dtype.type](
+        error = kernels.awkward_IndexedArray_validity(
+            self._backend,
             self.index.data, self.index.length, self._content.length, False
         )
         if error is not None and error.str is not None:

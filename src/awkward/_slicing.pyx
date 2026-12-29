@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import operator
 
 import awkward as ak
@@ -506,13 +508,8 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
             carrylength = nplike.index_as_shape_item(nplike.count_nonzero(mask_data))
             nextcarry = ak.index.Index64.empty(carrylength, nplike)
             item_backend.maybe_kernel_error(
-                item_backend[
-                    "awkward_ListOffsetArray_getitem_boolmask",
-                    nextoffsets.dtype.type,
-                    nextcarry.dtype.type,
-                    mask_data.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_ListOffsetArray_getitem_boolmask(
+                    item_backend,
                     nextoffsets.data,
                     nextcarry.data,
                     mask_data,

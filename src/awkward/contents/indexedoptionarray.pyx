@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -170,12 +172,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             result = ak.index.Index64.empty(index.length, nplike=backend.nplike)
 
             backend.maybe_kernel_error(
-                backend[
-                    "awkward_IndexedArray_simplify",
-                    result.dtype.type,
-                    index.dtype.type,
-                    inner.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_simplify(
+                    backend,
                     result.data,
                     index.data,
                     index.length,
@@ -400,11 +398,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         _numnull = ak.index.Index64.empty(1, nplike=backend.nplike)
         assert _numnull.nplike is nplike and self._index.nplike is nplike
         self._backend.maybe_kernel_error(
-            backend[
-                "awkward_IndexedArray_numnull",
-                _numnull.dtype.type,
-                self._index.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_numnull(
+                backend,
                 _numnull.data,
                 self._index.data,
                 self._index.length,
@@ -427,12 +422,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and self._index.nplike is nplike
         )
         self._backend.maybe_kernel_error(
-            backend[
-                "awkward_IndexedArray_getitem_nextcarry_outindex",
-                nextcarry.dtype.type,
-                outindex.dtype.type,
-                self._index.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_getitem_nextcarry_outindex(
+                backend,
                 nextcarry.data,
                 outindex.data,
                 self._index.data,
@@ -474,14 +465,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and reducedstops.nplike is self._backend.nplike
         )
         self._maybe_index_error(
-            self._backend[
-                "awkward_MaskedArray_getitem_next_jagged_project",
-                outindex.dtype.type,
-                slicestarts.dtype.type,
-                slicestops.dtype.type,
-                reducedstarts.dtype.type,
-                reducedstops.dtype.type,
-            ](
+            kernels.awkward_MaskedArray_getitem_next_jagged_project(
+                self._backend,
                 outindex.data,
                 slicestarts.data,
                 slicestops.data,
@@ -558,12 +543,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_overlay_mask",
-                    nextindex.dtype.type,
-                    mask.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_overlay_mask(
+                    self._backend,
                     nextindex.data,
                     mask.data,
                     self._index.data,
@@ -581,11 +562,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_numnull",
-                    _numnull.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_numnull(
+                    self._backend,
                     _numnull.data,
                     self._index.data,
                     self._index.length,
@@ -602,11 +580,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_flatten_nextcarry",
-                    nextcarry.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_flatten_nextcarry(
+                    self._backend,
                     nextcarry.data,
                     self._index.data,
                     self._index.length,
@@ -647,12 +622,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                     and offsets.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_IndexedArray_flatten_none2empty",
-                        outoffsets.dtype.type,
-                        outindex.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_IndexedArray_flatten_none2empty(
+                        self._backend,
                         outoffsets.data,
                         outindex.data,
                         outindex.length,
@@ -715,7 +686,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         # Fill index::0→theirlength with arange(theirlength)
         assert index.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
-            self._backend["awkward_IndexedArray_fill_count", index.dtype.type](
+            kernels.awkward_IndexedArray_fill_count(
+                self._backend,
                 index.data,
                 0,
                 theirlength,
@@ -729,11 +701,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and self.index.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_fill",
-                index.dtype.type,
-                self.index.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_fill(
+                self._backend,
                 index.data,
                 theirlength,
                 self.index.data,
@@ -795,11 +764,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                     and array_index.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_IndexedArray_fill",
-                        nextindex.dtype.type,
-                        array_index.dtype.type,
-                    ](
+                    kernels.awkward_IndexedArray_fill(
+                        self._backend,
                         nextindex.data,
                         length_so_far,
                         array_index.data,
@@ -815,10 +781,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 contents.append(array)
                 assert nextindex.nplike is self._backend.nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_IndexedArray_fill_count",
-                        nextindex.dtype.type,
-                    ](
+                    kernels.awkward_IndexedArray_fill_count(
+                        self._backend,
                         nextindex.data,
                         length_so_far,
                         array.length,
@@ -910,9 +874,7 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and self._index.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_UnionArray_fillna", index.dtype.type, self._index.dtype.type
-            ](index.data, self._index.data, tags.length)
+            kernels.awkward_UnionArray_fillna(self._backend, index.data, self._index.data, tags.length)
         )
         return ak.contents.UnionArray.simplified(
             tags,
@@ -950,15 +912,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and subranges_length.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_ranges_next_64",
-                self._index.dtype.type,
-                starts.dtype.type,
-                stops.dtype.type,
-                nextstarts.dtype.type,
-                nextstops.dtype.type,
-                subranges_length.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_ranges_next_64(
+                self._backend,
                 self._index.data,
                 starts.data,
                 stops.data,
@@ -977,13 +932,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and nextcarry.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_ranges_carry_next_64",
-                self._index.dtype.type,
-                starts.dtype.type,
-                stops.dtype.type,
-                nextcarry.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_ranges_carry_next_64(
+                self._backend,
                 self._index.data,
                 starts.data,
                 stops.data,
@@ -1058,13 +1008,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             )
 
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_local_preparenext_64",
-                    nextoutindex.dtype.type,
-                    starts.dtype.type,
-                    offsets.dtype.type,
-                    nextoffsets.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_local_preparenext_64(
+                    self._backend,
                     nextoutindex.data,
                     starts.data,
                     offsets.data,
@@ -1086,12 +1031,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_numnull_parents",
-                    newnulls.dtype.type,
-                    _len_newnulls.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_numnull_parents(
+                    self._backend,
                     newnulls.data,
                     _len_newnulls.data,
                     self._index.data,
@@ -1115,13 +1056,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and newnulls.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_unique_next_index_and_offsets_64",
-                    newindex.dtype.type,
-                    newoffsets.dtype.type,
-                    out._offsets.dtype.type,
-                    newnulls.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_unique_next_index_and_offsets_64(
+                    self._backend,
                     newindex.data,
                     newoffsets.data,
                     out._offsets.data,
@@ -1144,10 +1080,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             )
             assert nextoutindex.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_numnull_unique_64",
-                    nextoutindex.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_numnull_unique_64(
+                    self._backend,
                     nextoutindex.data,
                     out.length,
                 )
@@ -1174,11 +1108,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and self._index.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_reduce_next_nonlocal_nextshifts_64",
-                    nextshifts.dtype.type,
-                    self._index.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_reduce_next_nonlocal_nextshifts_64(
+                    self._backend,
                     nextshifts.data,
                     self._index.data,
                     self._index.length,
@@ -1191,12 +1122,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and shifts.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_reduce_next_nonlocal_nextshifts_fromshifts_64",
-                    nextshifts.dtype.type,
-                    self._index.dtype.type,
-                    shifts.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_reduce_next_nonlocal_nextshifts_fromshifts_64(
+                    self._backend,
                     nextshifts.data,
                     self._index.data,
                     self._index.length,
@@ -1216,11 +1143,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         assert _numnull.nplike is self._backend.nplike
 
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_numnull",
-                _numnull.dtype.type,
-                self._index.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_numnull(
+                self._backend,
                 _numnull.data,
                 self._index.data,
                 index_length,
@@ -1238,14 +1162,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
             and outindex.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_reduce_next_64",
-                nextcarry.dtype.type,
-                nextoffsets.dtype.type,
-                outindex.dtype.type,
-                self._index.dtype.type,
-                offsets.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_reduce_next_64(
+                self._backend,
                 nextcarry.data,
                 nextoffsets.data,
                 outindex.data,
@@ -1319,13 +1237,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         nulls_index = ak.index.Index64.empty(numnull, self._backend.nplike)
         assert nulls_index.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_index_of_nulls",
-                nulls_index.dtype.type,
-                self._index.dtype.type,
-                offsets.dtype.type,
-                starts.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_index_of_nulls(
+                self._backend,
                 nulls_index.data,
                 self._index.data,
                 offsets.data,
@@ -1349,13 +1262,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         )
 
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_local_preparenext_64",
-                nextoutindex.dtype.type,
-                starts.dtype.type,
-                offsets.dtype.type,
-                nextoffsets.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_local_preparenext_64(
+                self._backend,
                 nextoutindex.data,
                 starts.data,
                 offsets.data,
@@ -1367,7 +1275,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         if nulls_merged:
             assert nextoutindex.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend["awkward_Index_nones_as_index", nextoutindex.dtype.type](
+                kernels.awkward_Index_nones_as_index(
+                    self._backend,
                     nextoutindex.data,
                     nextoutindex.length,
                 )
@@ -1412,13 +1321,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         assert nextoutindex.nplike is self._backend.nplike
 
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_IndexedArray_local_preparenext_64",
-                nextoutindex.dtype.type,
-                starts.dtype.type,
-                offsets.dtype.type,
-                nextoffsets.dtype.type,
-            ](
+            kernels.awkward_IndexedArray_local_preparenext_64(
+                self._backend,
                 nextoutindex.data,
                 starts.data,
                 offsets.data,
@@ -1504,11 +1408,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and starts.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_reduce_next_fix_offsets_64",
-                    outoffsets.dtype.type,
-                    starts.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_reduce_next_fix_offsets_64(
+                    self._backend,
                     outoffsets.data,
                     starts.data,
                     starts.length,
@@ -1542,7 +1443,8 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
 
         assert self.index.nplike is self._backend.nplike
-        error = self._backend["awkward_IndexedArray_validity", self.index.dtype.type](
+        error = kernels.awkward_IndexedArray_validity(
+            self._backend,
             self.index.data, self.index.length, self._content.length, True
         )
         if error is not None and error.str is not None:
@@ -1573,11 +1475,7 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 and mask.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedOptionArray_rpad_and_clip_mask_axis1",
-                    index.dtype.type,
-                    mask.dtype.type,
-                ](index.data, mask.data, mask.length)
+                kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(self._backend, index.data, mask.data, mask.length)
             )
             next = self.project()._pad_none(target, axis, depth, clip)
             return ak.contents.IndexedOptionArray.simplified(

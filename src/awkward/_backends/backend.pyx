@@ -2,33 +2,43 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-
 import awkward as ak
 from awkward._kernels import KernelError, KernelKeyType
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import NumpyLike, NumpyMetadata
-from awkward._singleton import PublicSingleton
-from awkward._typing import Callable, NominalMeta, TypeAlias, TypeVar
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._typing import Callable, TypeAlias
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-T_co = TypeVar("T_co", covariant=True)
 KernelType: TypeAlias = "Callable[..., KernelError | None]"
 
+# the instance of each backend class
+_instances: dict[type[Backend], Backend] = {}
 
-class Backend(PublicSingleton, ABC, metaclass=NominalMeta):
-    name: str
 
-    def __init__(self):
-        self._kernels: dict[KernelKeyType, KernelType] = {}
+cdef class Backend:
+    """
+    The array library of a layout and its kernels. There is one instance of each
+    subclass, `instance()`.
+    """
 
-    @property
-    @abstractmethod
-    def nplike(self) -> NumpyLike:
-        raise NotImplementedError
+    def __cinit__(self):
+        self._kernels = {}
+
+    @classmethod
+    def instance(cls) -> Backend:
+        try:
+            return _instances[cls]
+        except KeyError:
+            return _instances.setdefault(cls, cls.__new__(cls))
+
+    # this name is in pickled layouts
+    _ensure_instance = instance
+
+    def __reduce__(self):
+        return type(self)._ensure_instance, ()
 
     def __getitem__(self, key: KernelKeyType) -> KernelType:
         # a kernel is immutable, and this lookup is on every operation's hot path
@@ -39,7 +49,6 @@ class Backend(PublicSingleton, ABC, metaclass=NominalMeta):
             kernel = kernels[key] = self._new_kernel(key)
             return kernel
 
-    @abstractmethod
     def _new_kernel(self, index: KernelKeyType) -> KernelType:
         raise NotImplementedError
 
@@ -66,7 +75,7 @@ class Backend(PublicSingleton, ABC, metaclass=NominalMeta):
         message += filename
         return message
 
-    def maybe_kernel_error(self, error: KernelError | None):
+    cpdef object maybe_kernel_error(self, object error):
         if error is None or error.str is None:
             return
         else:

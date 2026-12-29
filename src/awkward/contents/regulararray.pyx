@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -437,11 +439,8 @@ class RegularArray(RegularMeta[Content], Content):
             )
         assert nextcarry.nplike is self._backend.nplike
         self._maybe_index_error(
-            self._backend[
-                "awkward_RegularArray_getitem_carry",
-                nextcarry.dtype.type,
-                where.dtype.type,
-            ](
+            kernels.awkward_RegularArray_getitem_carry(
+                self._backend,
                 nextcarry.data,
                 where,
                 where.shape[0],
@@ -550,9 +549,8 @@ class RegularArray(RegularMeta[Content], Content):
             assert nextcarry.nplike is nplike
             head = ak._slicing.normalize_integer_like(head)
             self._maybe_index_error(
-                self._backend[
-                    "awkward_RegularArray_getitem_next_at", nextcarry.dtype.type
-                ](
+                kernels.awkward_RegularArray_getitem_next_at(
+                    self._backend,
                     nextcarry.data,
                     head,
                     self.length,
@@ -572,10 +570,8 @@ class RegularArray(RegularMeta[Content], Content):
             nextcarry = ak.index.Index64.empty(self.length * nextsize, nplike)
             assert nextcarry.nplike is nplike
             self._maybe_index_error(
-                self._backend[
-                    "awkward_RegularArray_getitem_next_range",
-                    nextcarry.dtype.type,
-                ](
+                kernels.awkward_RegularArray_getitem_next_range(
+                    self._backend,
                     nextcarry.data,
                     start,
                     step,
@@ -602,11 +598,8 @@ class RegularArray(RegularMeta[Content], Content):
                 advanced = advanced.to_nplike(nplike)
                 assert nextadvanced.nplike is nplike and advanced.nplike is nplike
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_RegularArray_getitem_next_range_spreadadvanced",
-                        nextadvanced.dtype.type,
-                        advanced.dtype.type,
-                    ](
+                    kernels.awkward_RegularArray_getitem_next_range_spreadadvanced(
+                        self._backend,
                         nextadvanced.data,
                         advanced.data,
                         self.length,
@@ -639,11 +632,8 @@ class RegularArray(RegularMeta[Content], Content):
             regular_flathead = ak.index.Index64.empty(flathead.shape[0], nplike)
             assert regular_flathead.nplike is nplike
             self._maybe_index_error(
-                self._backend[
-                    "awkward_RegularArray_getitem_next_array_regularize",
-                    regular_flathead.dtype.type,
-                    flathead.dtype.type,
-                ](
+                kernels.awkward_RegularArray_getitem_next_array_regularize(
+                    self._backend,
                     regular_flathead.data,
                     flathead,
                     flathead.shape[0],
@@ -667,12 +657,8 @@ class RegularArray(RegularMeta[Content], Content):
                     and regular_flathead.nplike is nplike
                 )
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_RegularArray_getitem_next_array",
-                        nextcarry.dtype.type,
-                        nextadvanced.dtype.type,
-                        regular_flathead.dtype.type,
-                    ](
+                    kernels.awkward_RegularArray_getitem_next_array(
+                        self._backend,
                         nextcarry.data,
                         nextadvanced.data,
                         regular_flathead.data,
@@ -709,13 +695,8 @@ class RegularArray(RegularMeta[Content], Content):
                     and regular_flathead.nplike is nplike
                 )
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_RegularArray_getitem_next_array_advanced",
-                        nextcarry.dtype.type,
-                        nextadvanced.dtype.type,
-                        advanced.dtype.type,
-                        regular_flathead.dtype.type,
-                    ](
+                    kernels.awkward_RegularArray_getitem_next_array_advanced(
+                        self._backend,
                         nextcarry.data,
                         nextadvanced.data,
                         advanced.data,
@@ -751,12 +732,8 @@ class RegularArray(RegularMeta[Content], Content):
 
             assert head.offsets.nplike is nplike
             self._maybe_index_error(
-                self._backend[
-                    "awkward_RegularArray_getitem_jagged_expand",
-                    multistarts.dtype.type,
-                    multistops.dtype.type,
-                    head.offsets.dtype.type,
-                ](
+                kernels.awkward_RegularArray_getitem_jagged_expand(
+                    self._backend,
                     multistarts.data,
                     multistops.data,
                     head.offsets.data,
@@ -831,7 +808,8 @@ class RegularArray(RegularMeta[Content], Content):
                 self.length * self._size, nplike=self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend["awkward_RegularArray_localindex", np.int64](
+                kernels.awkward_RegularArray_localindex(
+                    self._backend,
                     localindex.data,
                     self._size,
                     self.length,
@@ -960,12 +938,8 @@ class RegularArray(RegularMeta[Content], Content):
             if self._size != 0:
                 assert toindex.nplike is nplike and fromindex.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_RegularArray_combinations_64",
-                        np.int64,
-                        toindex.data.dtype.type,
-                        fromindex.data.dtype.type,
-                    ](
+                    kernels.awkward_RegularArray_combinations_64(
+                        self._backend,
                         tocarryraw.data,
                         toindex.data,
                         fromindex.data,
@@ -1034,12 +1008,8 @@ class RegularArray(RegularMeta[Content], Content):
                 and nextoffsets.nplike is nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_RegularArray_reduce_nonlocal_preparenext_64",
-                    nextcarry.dtype.type,
-                    nextoffsets.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_RegularArray_reduce_nonlocal_preparenext_64(
+                    self._backend,
                     nextcarry.data,
                     nextoffsets.data,
                     offsets.data,
@@ -1176,9 +1146,7 @@ class RegularArray(RegularMeta[Content], Content):
                 )
                 assert index.nplike is self._backend.nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_RegularArray_rpad_and_clip_axis1", index.dtype.type
-                    ](index.data, target, self._size, self.length)
+                    kernels.awkward_RegularArray_rpad_and_clip_axis1(self._backend, index.data, target, self._size, self.length)
                 )
                 next = ak.contents.IndexedOptionArray.simplified(
                     index, self._content, parameters=self._parameters
@@ -1204,12 +1172,8 @@ class RegularArray(RegularMeta[Content], Content):
             offsets = self._compact_offsets64(True)
             # Determine the widest string (in code points)
             _max_code_points = backend.nplike.empty(1, dtype=np.int64)
-            backend[
-                "awkward_NumpyArray_prepare_utf8_to_utf32_padded",
-                self._content.dtype.type,
-                offsets.dtype.type,
-                _max_code_points.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_prepare_utf8_to_utf32_padded(
+                backend,
                 self._content.data,
                 offsets.data,
                 offsets.length,
@@ -1225,12 +1189,8 @@ class RegularArray(RegularMeta[Content], Content):
             buffer = backend.nplike.empty(total_code_points, dtype=np.uint32)
 
             # Fill buffer with new uint32_t
-            self.backend[
-                "awkward_NumpyArray_utf8_to_utf32_padded",
-                self._content.dtype.type,
-                offsets.dtype.type,
-                buffer.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_utf8_to_utf32_padded(
+                self.backend,
                 self._content.data,
                 offsets.data,
                 offsets.length,

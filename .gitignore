@@ -9,6 +9,8 @@ src/awkward/_connect/header-only
 src/awkward/_version.py
 include/awkward/kernels.h
 src/awkward/_cpp/_kernel_signatures.py
+src/awkward/_cpp/kernels.pxd
+src/awkward/_cpp/kernels.pyx
 
 # Kernel tests
 /tests-cpu-kernels

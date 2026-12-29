@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -289,11 +291,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             and self._offsets.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ListOffsetArray_toRegularArray",
-                _size.dtype.type,
-                self._offsets.dtype.type,
-            ](
+            kernels.awkward_ListOffsetArray_toRegularArray(
+                self._backend,
                 _size.data,
                 self._offsets.data,
                 self._offsets.length,
@@ -467,12 +466,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 and stops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_next_at",
-                    nextcarry.dtype.type,
-                    starts.dtype.type,
-                    stops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_next_at(
+                    self._backend,
                     nextcarry.data,
                     starts.data,
                     stops.data,
@@ -585,12 +580,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                     and inneroffsets.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_flatten_offsets",
-                        tooffsets.dtype.type,
-                        self._offsets.dtype.type,
-                        inneroffsets.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_flatten_offsets(
+                        self._backend,
                         tooffsets.data,
                         self._offsets.data,
                         self._offsets.length,
@@ -640,11 +631,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             localindex = Index64.empty(innerlength, nplike)
             assert localindex.nplike is nplike and offsets.nplike is nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListArray_localindex",
-                    localindex.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_ListArray_localindex(
+                    self._backend,
                     localindex.data,
                     offsets.data,
                     offsets.length - 1,
@@ -756,11 +744,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 and nextcarry.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListOffsetArray_local_preparenext_64",
-                    outcarry.dtype.type,
-                    nextcarry.dtype.type,
-                ](
+                kernels.awkward_ListOffsetArray_local_preparenext_64(
+                    self._backend,
                     outcarry.data,
                     nextcarry.data,
                     nextcarry.length,
@@ -834,14 +819,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                     and self_stops.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_argsort_strings",
-                        nextcarry.dtype.type,
-                        offsets.dtype.type,
-                        self._content.dtype.type,
-                        self_starts.dtype.type,
-                        self_stops.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_argsort_strings(
+                        self._backend,
                         nextcarry.data,
                         offsets.data,
                         outlength,
@@ -893,16 +872,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             )
 
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListOffsetArray_reduce_nonlocal_nextshifts_64",
-                    nummissing.dtype.type,
-                    missing.dtype.type,
-                    nextshifts.dtype.type,
-                    self._offsets.dtype.type,
-                    starts.dtype.type,
-                    offsets.dtype.type,
-                    nextcarry.dtype.type,
-                ](
+                kernels.awkward_ListOffsetArray_reduce_nonlocal_nextshifts_64(
+                    self._backend,
                     nummissing.data,
                     missing.data,
                     nextshifts.data,
@@ -934,11 +905,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 and nextcarry.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListOffsetArray_local_preparenext_64",
-                    outcarry.dtype.type,
-                    nextcarry.dtype.type,
-                ](
+                kernels.awkward_ListOffsetArray_local_preparenext_64(
+                    self._backend,
                     outcarry.data,
                     nextcarry.data,
                     nextcarry.length,
@@ -999,14 +967,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                     and self_stops.nplike is nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_argsort_strings",
-                        nextcarry.dtype.type,
-                        offsets.dtype.type,
-                        self._content.dtype.type,
-                        self_starts.dtype.type,
-                        self_stops.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_argsort_strings(
+                        self._backend,
                         nextcarry.data,
                         offsets.data,
                         outlength,
@@ -1049,11 +1011,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             outcarry = Index64.empty(nextcarry.length, nplike)
             assert outcarry.nplike is nplike and nextcarry.nplike is nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListOffsetArray_local_preparenext_64",
-                    outcarry.dtype.type,
-                    nextcarry.dtype.type,
-                ](
+                kernels.awkward_ListOffsetArray_local_preparenext_64(
+                    self._backend,
                     outcarry.data,
                     nextcarry.data,
                     nextcarry.length,
@@ -1118,13 +1077,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 and stops.nplike is nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListArray_combinations_length",
-                    _totallen.data.dtype.type,
-                    offsets.data.dtype.type,
-                    starts.data.dtype.type,
-                    stops.data.dtype.type,
-                ](
+                kernels.awkward_ListArray_combinations_length(
+                    self._backend,
                     _totallen.data,
                     offsets.data,
                     n,
@@ -1158,14 +1112,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 and stops.nplike is nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListArray_combinations",
-                    np.int64,
-                    toindex.data.dtype.type,
-                    fromindex.data.dtype.type,
-                    starts.data.dtype.type,
-                    stops.data.dtype.type,
-                ](
+                kernels.awkward_ListArray_combinations(
+                    self._backend,
                     tocarryraw.data,
                     toindex.data,
                     fromindex.data,
@@ -1256,12 +1204,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 and distincts.nplike is nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64",
-                    outstarts.dtype.type,
-                    outstops.dtype.type,
-                    distincts.dtype.type,
-                ](
+                kernels.awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64(
+                    self._backend,
                     outstarts.data,
                     outstops.data,
                     distincts.data,
@@ -1288,16 +1232,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 )
 
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_reduce_nonlocal_nextshifts_64",
-                        nummissing.dtype.type,
-                        missing.dtype.type,
-                        nextshifts.dtype.type,
-                        self._offsets.dtype.type,
-                        starts.dtype.type,
-                        offsets.dtype.type,
-                        nextcarry.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_reduce_nonlocal_nextshifts_64(
+                        self._backend,
                         nummissing.data,
                         missing.data,
                         nextshifts.data,
@@ -1408,12 +1344,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             and self._offsets.nplike is nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ListOffsetArray_reduce_nonlocal_maxcount_offsetscopy_64",
-                _maxcount.dtype.type,
-                offsetscopy.dtype.type,
-                self._offsets.dtype.type,
-            ](
+            kernels.awkward_ListOffsetArray_reduce_nonlocal_maxcount_offsetscopy_64(
+                self._backend,
                 _maxcount.data,
                 offsetscopy.data,
                 self._offsets.data,
@@ -1442,16 +1374,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             and offsets.nplike is nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ListOffsetArray_reduce_nonlocal_preparenext_64",
-                nextcarry.dtype.type,
-                nextoffsets.dtype.type,
-                _maxnextparents.dtype.type,
-                distincts.dtype.type,
-                self._offsets.dtype.type,
-                offsetscopy.dtype.type,
-                offsets.dtype.type,
-            ](
+            kernels.awkward_ListOffsetArray_reduce_nonlocal_preparenext_64(
+                self._backend,
                 nextcarry.data,
                 nextoffsets.data,
                 nextlen,
@@ -1495,9 +1419,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             self.starts.nplike is self._backend.nplike
             and self.stops.nplike is self._backend.nplike
         )
-        error = self._backend[
-            "awkward_ListArray_validity", self.starts.dtype.type, self.stops.dtype.type
-        ](
+        error = kernels.awkward_ListArray_validity(
+            self._backend,
             self.starts.data,
             self.stops.data,
             self.starts.length,
@@ -1540,12 +1463,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                     and _tolength.nplike is nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_rpad_length_axis1",
-                        offsets_.dtype.type,
-                        fromoffsets.dtype.type,
-                        _tolength.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_rpad_length_axis1(
+                        self._backend,
                         offsets_.data,
                         fromoffsets.data,
                         self._offsets.length - 1,
@@ -1557,11 +1476,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 outindex = Index64.empty(tolength, nplike)
                 assert outindex.nplike is nplike and self._offsets.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_rpad_axis1",
-                        outindex.dtype.type,
-                        self._offsets.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_rpad_axis1(
+                        self._backend,
                         outindex.data,
                         self._offsets.data,
                         self._offsets.length - 1,
@@ -1585,11 +1501,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 )
                 assert starts_.nplike is nplike and stops_.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_index_rpad_and_clip_axis1",
-                        starts_.dtype.type,
-                        stops_.dtype.type,
-                    ](
+                    kernels.awkward_index_rpad_and_clip_axis1(
+                        self._backend,
                         starts_.data,
                         stops_.data,
                         target,
@@ -1603,11 +1516,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 )
                 assert outindex.nplike is nplike and self._offsets.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListOffsetArray_rpad_and_clip_axis1",
-                        outindex.dtype.type,
-                        self._offsets.dtype.type,
-                    ](
+                    kernels.awkward_ListOffsetArray_rpad_and_clip_axis1(
+                        self._backend,
                         outindex.data,
                         self._offsets.data,
                         self._offsets.length - 1,
@@ -1749,12 +1659,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
         if array_param == "string":
             # Determine the widest string (in code points)
             _max_code_points = backend.nplike.empty(1, dtype=np.int64)
-            backend[
-                "awkward_NumpyArray_prepare_utf8_to_utf32_padded",
-                self._content.dtype.type,
-                self._offsets.dtype.type,
-                _max_code_points.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_prepare_utf8_to_utf32_padded(
+                backend,
                 self._content.data,
                 self._offsets.data,
                 self._offsets.length,
@@ -1770,12 +1676,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             buffer = backend.nplike.empty(total_code_points, dtype=np.uint32)
 
             # Fill buffer with new uint32_t
-            self.backend[
-                "awkward_NumpyArray_utf8_to_utf32_padded",
-                self._content.dtype.type,
-                self._offsets.dtype.type,
-                buffer.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_utf8_to_utf32_padded(
+                self.backend,
                 self._content.data,
                 self._offsets.data,
                 self._offsets.length,
@@ -1798,12 +1700,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
 
             buffer = backend.nplike.empty(max_count * self.length, dtype=np.uint8)
 
-            self.backend[
-                "awkward_NumpyArray_pad_zero_to_length",
-                self._content.dtype.type,
-                self._offsets.dtype.type,
-                buffer.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_pad_zero_to_length(
+                self.backend,
                 self._content.data,
                 self._offsets.data,
                 self._offsets.length,
@@ -1875,12 +1773,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
         offsets = self._offsets.to64()
 
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ListOffsetArray_drop_none_indexes",
-                new_offsets.dtype.type,
-                none_indexes.dtype.type,
-                offsets.dtype.type,
-            ](
+            kernels.awkward_ListOffsetArray_drop_none_indexes(
+                self._backend,
                 new_offsets.data,
                 none_indexes.data,
                 offsets.data,

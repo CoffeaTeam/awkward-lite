@@ -6,12 +6,12 @@ import ctypes
 
 import numpy as np
 import pytest
-
-import awkward as ak
-import awkward._cpp
 from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
 from awkward._kernels import CTypesKernel, NumpyKernel
+
+import awkward as ak
+import awkward._cpp
 
 KEY = ("awkward_ByteMaskedArray_numnull", np.int64, np.int8)
 MISSING_KEY = ("awkward_not_a_kernel", np.int64)
@@ -19,9 +19,7 @@ MISSING_KEY = ("awkward_not_a_kernel", np.int64)
 
 def fresh_backend(cls):
     # the backends are singletons, so reach past `instance()` for a cold cache
-    backend = object.__new__(cls)
-    backend.__init__()
-    return backend
+    return cls.__new__(cls)
 
 
 @pytest.mark.parametrize("cls", [NumpyBackend, TypeTracerBackend])

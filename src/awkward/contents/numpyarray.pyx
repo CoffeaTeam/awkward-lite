@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -84,14 +86,8 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
         and starts.nplike is nplike
     )
     backend.maybe_kernel_error(
-        backend[
-            "awkward_NumpyArray_rearrange_shifted",
-            nextcarry.dtype.type,
-            shifts.dtype.type,
-            offsets.dtype.type,
-            parents.dtype.type,
-            starts.dtype.type,
-        ](
+        kernels.awkward_NumpyArray_rearrange_shifted(
+            backend,
             nextcarry.data,
             shifts.data,
             shifts.length,
@@ -101,6 +97,32 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
             starts.data,
         )
     )
+
+
+cdef object _sort(
+    backend, bint is_complex, out, data, length, offsets, offsets_length, ascending, stable
+):
+    if is_complex:
+        return kernels.awkward_sort_complex(
+            backend, out, data, length, offsets, offsets_length, ascending, stable
+        )
+    else:
+        return kernels.awkward_sort(
+            backend, out, data, length, offsets, offsets_length, ascending, stable
+        )
+
+
+cdef object _argsort(
+    backend, bint is_complex, carry, data, length, offsets, offsets_length, ascending, stable
+):
+    if is_complex:
+        return kernels.awkward_argsort_complex(
+            backend, carry, data, length, offsets, offsets_length, ascending, stable
+        )
+    else:
+        return kernels.awkward_argsort(
+            backend, carry, data, length, offsets, offsets_length, ascending, stable
+        )
 
 
 @final
@@ -627,13 +649,8 @@ class NumpyArray(NumpyMeta, Content):
         )
         if self.dtype == np.bool_:
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_NumpyArray_subrange_equal_bool",
-                    self.dtype.type,
-                    starts.dtype.type,
-                    stops.dtype.type,
-                    np.bool_,
-                ](
+                kernels.awkward_NumpyArray_subrange_equal_bool(
+                    self._backend,
                     self._data,
                     starts.data,
                     stops.data,
@@ -643,13 +660,8 @@ class NumpyArray(NumpyMeta, Content):
             )
         else:
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_NumpyArray_subrange_equal",
-                    self.dtype.type,
-                    starts.dtype.type,
-                    stops.dtype.type,
-                    np.bool_,
-                ](
+                kernels.awkward_NumpyArray_subrange_equal(
+                    self._backend,
                     self._data,
                     starts.data,
                     stops.data,
@@ -670,13 +682,8 @@ class NumpyArray(NumpyMeta, Content):
             and outoffsets.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_NumpyArray_sort_asstrings_uint8",
-                self.dtype.type,
-                self._data.dtype.type,
-                offsets._data.dtype.type,
-                outoffsets.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_sort_asstrings_uint8(
+                self._backend,
                 out,
                 self._data,
                 offsets.data,
@@ -695,13 +702,8 @@ class NumpyArray(NumpyMeta, Content):
             and outlength.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_NumpyArray_unique_strings",
-                self.dtype.type,
-                outoffsets.dtype.type,
-                nextoffsets.dtype.type,
-                outlength.dtype.type,
-            ](
+            kernels.awkward_NumpyArray_unique_strings(
+                self._backend,
                 out,
                 outoffsets.data,
                 offsets.length,
@@ -786,12 +788,8 @@ class NumpyArray(NumpyMeta, Content):
             out = self._backend.nplike.empty(self._data.size, dtype=dtype)
             assert offsets_local.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_sort",
-                    dtype.type,
-                    dtype.type,
-                    offsets_local.dtype.type,
-                ](
+                kernels.awkward_sort(
+                    self._backend,
                     out,
                     contiguous_self._data,
                     offsets_local[1],
@@ -850,12 +848,9 @@ class NumpyArray(NumpyMeta, Content):
             is_complex = self.dtype.kind == "c"
             assert compact_offsets.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_sort_complex" if is_complex else "awkward_sort",
-                    dtype.type,
-                    dtype.type,
-                    compact_offsets.dtype.type,
-                ](
+                _sort(
+                    self._backend,
+                    is_complex,
                     out.view(dtype),
                     self._data.view(dtype),
                     self.shape[0],
@@ -873,25 +868,32 @@ class NumpyArray(NumpyMeta, Content):
                 compact_offsets.nplike is self._backend.nplike
                 and nextoffsets.nplike is self._backend.nplike
             )
+            ranges = out.view(dtype)
             if out.dtype == np.bool_:
-                unique_ranges = "awkward_unique_ranges_bool"
-            elif is_complex:
-                unique_ranges = "awkward_unique_ranges_complex"
-            else:
-                unique_ranges = "awkward_unique_ranges"
-            self._backend.maybe_kernel_error(
-                self._backend[
-                    unique_ranges,
-                    dtype.type,
-                    compact_offsets.dtype.type,
-                    nextoffsets.dtype.type,
-                ](
-                    out.view(dtype),
+                error = kernels.awkward_unique_ranges_bool(
+                    self._backend,
+                    ranges,
                     compact_offsets.data,
                     compact_offsets_length,
                     nextoffsets.data,
                 )
-            )
+            elif is_complex:
+                error = kernels.awkward_unique_ranges_complex(
+                    self._backend,
+                    ranges,
+                    compact_offsets.data,
+                    compact_offsets_length,
+                    nextoffsets.data,
+                )
+            else:
+                error = kernels.awkward_unique_ranges(
+                    self._backend,
+                    ranges,
+                    compact_offsets.data,
+                    compact_offsets_length,
+                    nextoffsets.data,
+                )
+            self._backend.maybe_kernel_error(error)
 
             outoffsets = ak.index.Index64.empty(starts.length + 1, self._backend.nplike)
             assert (
@@ -900,12 +902,8 @@ class NumpyArray(NumpyMeta, Content):
                 and starts.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_unique_offsets",
-                    outoffsets.dtype.type,
-                    nextoffsets.dtype.type,
-                    starts.dtype.type,
-                ](
+                kernels.awkward_unique_offsets(
+                    self._backend,
                     outoffsets.data,
                     nextoffsets.length,
                     nextoffsets.data,
@@ -943,14 +941,9 @@ class NumpyArray(NumpyMeta, Content):
                 and offsets.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_argsort_complex"
-                    if self.dtype.kind == "c"
-                    else "awkward_argsort",
-                    nextcarry.dtype.type,
-                    dtype.type,
-                    offsets.dtype.type,
-                ](
+                _argsort(
+                    self._backend,
+                    self.dtype.kind == "c",
                     nextcarry.data,
                     self._data.view(dtype),
                     self.length,
@@ -990,14 +983,9 @@ class NumpyArray(NumpyMeta, Content):
             out = self._backend.nplike.empty(self.length, dtype=self.dtype)
             assert offsets.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_sort_complex"
-                    if self.dtype.kind == "c"
-                    else "awkward_sort",
-                    dtype.type,
-                    dtype.type,
-                    offsets.dtype.type,
-                ](
+                _sort(
+                    self._backend,
+                    self.dtype.kind == "c",
                     out.view(dtype),
                     self._data.view(dtype),
                     self.shape[0],
@@ -1085,11 +1073,8 @@ class NumpyArray(NumpyMeta, Content):
                 and offsets.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_NumpyArray_reduce_mask_ByteMaskedArray_64",
-                    outmask.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_NumpyArray_reduce_mask_ByteMaskedArray_64(
+                    self._backend,
                     outmask.data,
                     offsets.data,
                     outlength,

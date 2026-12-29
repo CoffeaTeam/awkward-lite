@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 import json
 import math
@@ -267,11 +269,8 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
             backend = content.backend
             index = ak.index.Index64.empty(mask.length * 8, backend.nplike)
             backend.maybe_kernel_error(
-                backend[
-                    "awkward_BitMaskedArray_to_IndexedOptionArray",
-                    index.dtype.type,
-                    mask.dtype.type,
-                ](
+                kernels.awkward_BitMaskedArray_to_IndexedOptionArray(
+                    backend,
                     index.raw(backend.nplike),
                     mask.data,
                     mask.length,
@@ -390,11 +389,8 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_BitMaskedArray_to_IndexedOptionArray",
-                index.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_BitMaskedArray_to_IndexedOptionArray(
+                self._backend,
                 index.raw(self._backend.nplike),
                 self._mask.data,
                 self._mask.length,
@@ -413,11 +409,8 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_BitMaskedArray_to_ByteMaskedArray",
-                bytemask.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_BitMaskedArray_to_ByteMaskedArray(
+                self._backend,
                 bytemask.data,
                 self._mask.data,
                 self._mask.length,
@@ -475,11 +468,8 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_BitMaskedArray_to_ByteMaskedArray",
-                bytemask.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_BitMaskedArray_to_ByteMaskedArray(
+                self._backend,
                 bytemask.data,
                 self._mask.data,
                 self._mask.length,

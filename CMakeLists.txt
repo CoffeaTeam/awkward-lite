@@ -229,6 +229,14 @@ foreach(source IN LISTS CYTHON_SOURCES)
                CXX_VISIBILITY_PRESET hidden)
   install(TARGETS ${module} LIBRARY DESTINATION "${package}")
 endforeach()
+# The kernels are called directly
+if(APPLE)
+  set(kernels_rpath "@loader_path/lib")
+else()
+  set(kernels_rpath "\$ORIGIN/lib")
+endif()
+target_link_libraries(awkward._cpp.kernels PRIVATE awkward-cpu-kernels)
+set_target_properties(awkward._cpp.kernels PROPERTIES INSTALL_RPATH "${kernels_rpath}")
 
 # The compiled libraries are installed into the awkward._cpp package, which loads them; the Python
 # package is added to the wheel by scikit-build-core.

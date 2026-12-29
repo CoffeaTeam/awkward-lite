@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 import json
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
@@ -990,12 +992,8 @@ class RecordArray(RecordMeta[Content], Content):
                 # `offsets[k]` on.
                 negated_bin_starts = ak.index.Index64(-offsets.data)
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_NumpyArray_reduce_adjust_starts_64",
-                        out.data.dtype.type,
-                        offsets.dtype.type,
-                        negated_bin_starts.dtype.type,
-                    ](
+                    kernels.awkward_NumpyArray_reduce_adjust_starts_64(
+                        self._backend,
                         out.data,
                         outlength,
                         offsets.data,
@@ -1009,13 +1007,8 @@ class RecordArray(RecordMeta[Content], Content):
                 # the original row starts, so this also restores row-relative
                 # form.
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_NumpyArray_reduce_adjust_starts_shifts_64",
-                        out.data.dtype.type,
-                        offsets.dtype.type,
-                        starts.dtype.type,
-                        shifts.dtype.type,
-                    ](
+                    kernels.awkward_NumpyArray_reduce_adjust_starts_shifts_64(
+                        self._backend,
                         out.data,
                         outlength,
                         offsets.data,
@@ -1029,11 +1022,8 @@ class RecordArray(RecordMeta[Content], Content):
                 assert outmask.nplike is self._backend.nplike
 
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_NumpyArray_reduce_mask_ByteMaskedArray_64",
-                        outmask.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_NumpyArray_reduce_mask_ByteMaskedArray_64(
+                        self._backend,
                         outmask.data,
                         offsets.data,
                         outlength,

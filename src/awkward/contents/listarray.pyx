@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
@@ -409,12 +411,8 @@ class ListArray(ListMeta[Content], Content):
             and self._stops.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ListArray_compact_offsets",
-                out.dtype.type,
-                self._starts.dtype.type,
-                self._stops.dtype.type,
-            ](
+            kernels.awkward_ListArray_compact_offsets(
+                self._backend,
                 out.data,
                 self._starts.data,
                 self._stops.data,
@@ -457,13 +455,8 @@ class ListArray(ListMeta[Content], Content):
             and self._stops.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ListArray_broadcast_tooffsets",
-                nextcarry.dtype.type,
-                offsets.dtype.type,
-                self._starts.dtype.type,
-                self._stops.dtype.type,
-            ](
+            kernels.awkward_ListArray_broadcast_tooffsets(
+                self._backend,
                 nextcarry.data,
                 offsets.data,
                 offsets.length,
@@ -504,14 +497,8 @@ class ListArray(ListMeta[Content], Content):
                 and self._stops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_descend",
-                    outoffsets.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                    self._starts.dtype.type,
-                    self._stops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_jagged_descend(
+                    self._backend,
                     outoffsets.data,
                     slicestarts.data,
                     slicestops.data,
@@ -545,12 +532,8 @@ class ListArray(ListMeta[Content], Content):
                 and slicestops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_carrylen",
-                    _carrylen.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_jagged_carrylen(
+                    self._backend,
                     _carrylen.data,
                     slicestarts.data,
                     slicestops.data,
@@ -577,16 +560,8 @@ class ListArray(ListMeta[Content], Content):
                 and self._stops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_apply",
-                    outoffsets.dtype.type,
-                    nextcarry.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                    sliceindex.dtype.type,
-                    self._starts.dtype.type,
-                    self._stops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_jagged_apply(
+                    self._backend,
                     outoffsets.data,
                     nextcarry.data,
                     slicestarts.data,
@@ -628,13 +603,8 @@ class ListArray(ListMeta[Content], Content):
                 and missing.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_numvalid",
-                    _numvalid.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                    missing.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_jagged_numvalid(
+                    self._backend,
                     _numvalid.data,
                     slicestarts.data,
                     slicestops.data,
@@ -666,15 +636,8 @@ class ListArray(ListMeta[Content], Content):
                 and missing.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_shrink",
-                    nextcarry.dtype.type,
-                    smalloffsets.dtype.type,
-                    largeoffsets.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                    missing.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_jagged_shrink(
+                    self._backend,
                     nextcarry.data,
                     smalloffsets.data,
                     largeoffsets.data,
@@ -753,12 +716,8 @@ class ListArray(ListMeta[Content], Content):
                 and self._stops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_next_at",
-                    nextcarry.dtype.type,
-                    self._starts.dtype.type,
-                    self._stops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_next_at(
+                    self._backend,
                     nextcarry.data,
                     self._starts.data,
                     self._stops.data,
@@ -789,12 +748,8 @@ class ListArray(ListMeta[Content], Content):
                     and self._stops.nplike is self._backend.nplike
                 )
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_ListArray_getitem_next_range_carrylength",
-                        carrylength.dtype.type,
-                        self._starts.dtype.type,
-                        self._stops.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_getitem_next_range_carrylength(
+                        self._backend,
                         carrylength.data,
                         self._starts.data,
                         self._stops.data,
@@ -831,13 +786,8 @@ class ListArray(ListMeta[Content], Content):
                 and self._stops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_next_range",
-                    nextoffsets.dtype.type,
-                    nextcarry.dtype.type,
-                    self._starts.dtype.type,
-                    self._stops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_next_range(
+                    self._backend,
                     nextoffsets.data,
                     nextcarry.data,
                     self._starts.data,
@@ -868,11 +818,8 @@ class ListArray(ListMeta[Content], Content):
                         and nextoffsets.nplike is self._backend.nplike
                     )
                     self._maybe_index_error(
-                        self._backend[
-                            "awkward_ListArray_getitem_next_range_counts",
-                            total.dtype.type,
-                            nextoffsets.dtype.type,
-                        ](
+                        kernels.awkward_ListArray_getitem_next_range_counts(
+                            self._backend,
                             total.data,
                             nextoffsets.data,
                             lenstarts,
@@ -894,12 +841,8 @@ class ListArray(ListMeta[Content], Content):
                     and nextoffsets.nplike is self._backend.nplike
                 )
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_ListArray_getitem_next_range_spreadadvanced",
-                        nextadvanced.dtype.type,
-                        advanced.dtype.type,
-                        nextoffsets.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_getitem_next_range_spreadadvanced(
+                        self._backend,
                         nextadvanced.data,
                         advanced.data,
                         nextoffsets.data,
@@ -952,14 +895,8 @@ class ListArray(ListMeta[Content], Content):
                     and regular_flathead.nplike is self._backend.nplike
                 )
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_ListArray_getitem_next_array",
-                        nextcarry.dtype.type,
-                        nextadvanced.dtype.type,
-                        self._starts.dtype.type,
-                        self._stops.dtype.type,
-                        regular_flathead.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_getitem_next_array(
+                        self._backend,
                         nextcarry.data,
                         nextadvanced.data,
                         self._starts.data,
@@ -994,15 +931,8 @@ class ListArray(ListMeta[Content], Content):
                     and advanced.nplike is self._backend.nplike
                 )
                 self._maybe_index_error(
-                    self._backend[
-                        "awkward_ListArray_getitem_next_array_advanced",
-                        nextcarry.dtype.type,
-                        nextadvanced.dtype.type,
-                        self._starts.dtype.type,
-                        self._stops.dtype.type,
-                        regular_flathead.dtype.type,
-                        advanced.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_getitem_next_array_advanced(
+                        self._backend,
                         nextcarry.data,
                         nextadvanced.data,
                         self._starts.data,
@@ -1048,15 +978,8 @@ class ListArray(ListMeta[Content], Content):
                 and self._stops.nplike is self._backend.nplike
             )
             self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_expand",
-                    multistarts.dtype.type,
-                    multistops.dtype.type,
-                    singleoffsets.dtype.type,
-                    nextcarry.dtype.type,
-                    self._starts.dtype.type,
-                    self._stops.dtype.type,
-                ](
+                kernels.awkward_ListArray_getitem_jagged_expand(
+                    self._backend,
                     multistarts.data,
                     multistops.data,
                     singleoffsets.data,
@@ -1157,13 +1080,8 @@ class ListArray(ListMeta[Content], Content):
                     and array_stops.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListArray_fill",
-                        nextstarts.dtype.type,
-                        nextstops.dtype.type,
-                        array_starts.dtype.type,
-                        array_stops.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_fill(
+                        self._backend,
                         nextstarts.data,
                         length_so_far,
                         nextstops.data,
@@ -1191,13 +1109,8 @@ class ListArray(ListMeta[Content], Content):
                     and array_stops.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListArray_fill",
-                        nextstarts.dtype.type,
-                        nextstops.dtype.type,
-                        array_starts.dtype.type,
-                        array_stops.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_fill(
+                        self._backend,
                         nextstarts.data,
                         length_so_far,
                         nextstops.data,
@@ -1254,11 +1167,8 @@ class ListArray(ListMeta[Content], Content):
                 and offsets.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ListArray_localindex",
-                    localindex.dtype.type,
-                    offsets.dtype.type,
-                ](
+                kernels.awkward_ListArray_localindex(
+                    self._backend,
                     localindex.data,
                     offsets.data,
                     offsets.length - 1,
@@ -1348,9 +1258,8 @@ class ListArray(ListMeta[Content], Content):
             self.starts.nplike is self._backend.nplike
             and self.stops.nplike is self._backend.nplike
         )
-        error = self._backend[
-            "awkward_ListArray_validity", self.starts.dtype.type, self.stops.dtype.type
-        ](
+        error = kernels.awkward_ListArray_validity(
+            self._backend,
             self.starts.data,
             self.stops.data,
             self.starts.length,
@@ -1392,12 +1301,8 @@ class ListArray(ListMeta[Content], Content):
                     and self._stops.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ListArray_min_range",
-                        _min.dtype.type,
-                        self._starts.dtype.type,
-                        self._stops.dtype.type,
-                    ](
+                    kernels.awkward_ListArray_min_range(
+                        self._backend,
                         _min.data,
                         self._starts.data,
                         self._stops.data,
@@ -1417,12 +1322,8 @@ class ListArray(ListMeta[Content], Content):
                         and self._stops.nplike is self._backend.nplike
                     )
                     self._backend.maybe_kernel_error(
-                        self._backend[
-                            "awkward_ListArray_rpad_and_clip_length_axis1",
-                            _tolength.dtype.type,
-                            self._starts.dtype.type,
-                            self._stops.dtype.type,
-                        ](
+                        kernels.awkward_ListArray_rpad_and_clip_length_axis1(
+                            self._backend,
                             _tolength.data,
                             self._starts.data,
                             self._stops.data,
@@ -1451,14 +1352,8 @@ class ListArray(ListMeta[Content], Content):
                         and stops_.nplike is self._backend.nplike
                     )
                     self._backend.maybe_kernel_error(
-                        self._backend[
-                            "awkward_ListArray_rpad_axis1",
-                            index.dtype.type,
-                            self._starts.dtype.type,
-                            self._stops.dtype.type,
-                            starts_.dtype.type,
-                            stops_.dtype.type,
-                        ](
+                        kernels.awkward_ListArray_rpad_axis1(
+                            self._backend,
                             index.data,
                             self._starts.data,
                             self._stops.data,

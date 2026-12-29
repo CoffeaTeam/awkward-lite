@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
 import json
 import math
@@ -188,11 +190,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             backend = content.backend
             index = ak.index.Index64.empty(mask.length, nplike=backend.nplike)
             backend.maybe_kernel_error(
-                backend[
-                    "awkward_ByteMaskedArray_toIndexedOptionArray",
-                    index.dtype.type,
-                    mask.dtype.type,
-                ](
+                kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
+                    backend,
                     index.data,
                     mask.data,
                     mask.length,
@@ -298,11 +297,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ByteMaskedArray_toIndexedOptionArray",
-                index.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
+                self._backend,
                 index.data,
                 self._mask.data,
                 self._mask.length,
@@ -463,11 +459,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ByteMaskedArray_numnull",
-                _numnull.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_ByteMaskedArray_numnull(
+                self._backend,
                 _numnull.data,
                 self._mask.data,
                 self._mask.length,
@@ -486,12 +479,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ByteMaskedArray_getitem_nextcarry_outindex",
-                nextcarry.dtype.type,
-                outindex.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_ByteMaskedArray_getitem_nextcarry_outindex(
+                self._backend,
                 nextcarry.data,
                 outindex.data,
                 self._mask.raw(self._backend.nplike),
@@ -534,14 +523,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             and reducedstops.nplike is self._backend.nplike
         )
         self._maybe_index_error(
-            self._backend[
-                "awkward_MaskedArray_getitem_next_jagged_project",
-                outindex.dtype.type,
-                slicestarts.dtype.type,
-                slicestops.dtype.type,
-                reducedstarts.dtype.type,
-                reducedstops.dtype.type,
-            ](
+            kernels.awkward_MaskedArray_getitem_next_jagged_project(
+                self._backend,
                 outindex.data,
                 slicestarts.data,
                 slicestops.data,
@@ -620,12 +603,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 and self._mask.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ByteMaskedArray_overlay_mask",
-                    nextmask.dtype.type,
-                    mask.dtype.type,
-                    self._mask.dtype.type,
-                ](
+                kernels.awkward_ByteMaskedArray_overlay_mask(
+                    self._backend,
                     nextmask.data,
                     mask.data,
                     self._mask.data,
@@ -645,11 +624,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 and self._mask.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ByteMaskedArray_numnull",
-                    _numnull.dtype.type,
-                    self._mask.dtype.type,
-                ](
+                kernels.awkward_ByteMaskedArray_numnull(
+                    self._backend,
                     _numnull.data,
                     self._mask.data,
                     mask_length,
@@ -665,11 +641,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 and self._mask.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_ByteMaskedArray_getitem_nextcarry",
-                    nextcarry.dtype.type,
-                    self._mask.dtype.type,
-                ](
+                kernels.awkward_ByteMaskedArray_getitem_nextcarry(
+                    self._backend,
                     nextcarry.data,
                     self._mask.data,
                     mask_length,
@@ -711,12 +684,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                     and offsets.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_IndexedArray_flatten_none2empty",
-                        outoffsets.dtype.type,
-                        outindex.dtype.type,
-                        offsets.dtype.type,
-                    ](
+                    kernels.awkward_IndexedArray_flatten_none2empty(
+                        self._backend,
                         outoffsets.data,
                         outindex.data,
                         outindex.length,
@@ -846,11 +815,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             and self._mask.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ByteMaskedArray_numnull",
-                _numnull.dtype.type,
-                self._mask.dtype.type,
-            ](
+            kernels.awkward_ByteMaskedArray_numnull(
+                self._backend,
                 _numnull.data,
                 self._mask.data,
                 mask_length,
@@ -874,14 +840,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             and offsets.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_ByteMaskedArray_reduce_next_64",
-                nextcarry.dtype.type,
-                nextoffsets.dtype.type,
-                outindex.dtype.type,
-                self._mask.dtype.type,
-                offsets.dtype.type,
-            ](
+            kernels.awkward_ByteMaskedArray_reduce_next_64(
+                self._backend,
                 nextcarry.data,
                 nextoffsets.data,
                 outindex.data,
@@ -904,11 +864,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                     and self._mask.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_64",
-                        nextshifts.dtype.type,
-                        self._mask.dtype.type,
-                    ](
+                    kernels.awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_64(
+                        self._backend,
                         nextshifts.data,
                         self._mask.data,
                         mask_length,
@@ -921,12 +878,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                     and self._mask.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_fromshifts_64",
-                        nextshifts.dtype.type,
-                        self._mask.dtype.type,
-                        shifts.dtype.type,
-                    ](
+                    kernels.awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_fromshifts_64(
+                        self._backend,
                         nextshifts.data,
                         self._mask.data,
                         mask_length,
@@ -973,11 +926,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             )
             assert outoffsets.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedArray_reduce_next_fix_offsets_64",
-                    outoffsets.dtype.type,
-                    starts.dtype.type,
-                ](
+                kernels.awkward_IndexedArray_reduce_next_fix_offsets_64(
+                    self._backend,
                     outoffsets.data,
                     starts.data,
                     starts.length,
@@ -1011,11 +961,8 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 and self._mask.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                self._backend[
-                    "awkward_IndexedOptionArray_rpad_and_clip_mask_axis1",
-                    index.dtype.type,
-                    mask.dtype.type,
-                ](
+                kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(
+                    self._backend,
                     index.data,
                     mask.data,
                     mask.length,

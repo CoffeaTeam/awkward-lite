@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+from awkward._cpp cimport kernels
+
 import copy
-import ctypes
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 
 import awkward as ak
@@ -305,15 +306,8 @@ class UnionArray(UnionMeta[Content], Content):
                             inner_cont, mergebool, mergecastable
                         ):
                             backend.maybe_kernel_error(
-                                backend[
-                                    "awkward_UnionArray_simplify",
-                                    tags.dtype.type,
-                                    index.dtype.type,
-                                    self_tags.dtype.type,
-                                    self_index.dtype.type,
-                                    innertags.dtype.type,
-                                    innerindex.dtype.type,
-                                ](
+                                kernels.awkward_UnionArray_simplify(
+                                    backend,
                                     tags.data,
                                     index.data,
                                     self_tags.data,
@@ -338,15 +332,8 @@ class UnionArray(UnionMeta[Content], Content):
                                 "UnionArray does not support more than 128 content types"
                             )
                         backend.maybe_kernel_error(
-                            backend[
-                                "awkward_UnionArray_simplify",
-                                tags.dtype.type,
-                                index.dtype.type,
-                                self_tags.dtype.type,
-                                self_index.dtype.type,
-                                innertags.dtype.type,
-                                innerindex.dtype.type,
-                            ](
+                            kernels.awkward_UnionArray_simplify(
+                                backend,
                                 tags.data,
                                 index.data,
                                 self_tags.data,
@@ -367,13 +354,8 @@ class UnionArray(UnionMeta[Content], Content):
                 for k in range(len(contents)):
                     if contents[k] is self_cont:
                         backend.maybe_kernel_error(
-                            backend[
-                                "awkward_UnionArray_simplify_one",
-                                tags.dtype.type,
-                                index.dtype.type,
-                                self_tags.dtype.type,
-                                self_index.dtype.type,
-                            ](
+                            kernels.awkward_UnionArray_simplify_one(
+                                backend,
                                 tags.data,
                                 index.data,
                                 self_tags.data,
@@ -391,13 +373,8 @@ class UnionArray(UnionMeta[Content], Content):
                         self_cont, mergebool, mergecastable
                     ):
                         backend.maybe_kernel_error(
-                            backend[
-                                "awkward_UnionArray_simplify_one",
-                                tags.dtype.type,
-                                index.dtype.type,
-                                self_tags.dtype.type,
-                                self_index.dtype.type,
-                            ](
+                            kernels.awkward_UnionArray_simplify_one(
+                                backend,
                                 tags.data,
                                 index.data,
                                 self_tags.data,
@@ -418,13 +395,8 @@ class UnionArray(UnionMeta[Content], Content):
                             "UnionArray does not support more than 128 content types"
                         )
                     backend.maybe_kernel_error(
-                        backend[
-                            "awkward_UnionArray_simplify_one",
-                            tags.dtype.type,
-                            index.dtype.type,
-                            self_tags.dtype.type,
-                            self_index.dtype.type,
-                        ](
+                        kernels.awkward_UnionArray_simplify_one(
+                            backend,
                             tags.data,
                             index.data,
                             self_tags.data,
@@ -755,13 +727,8 @@ class UnionArray(UnionMeta[Content], Content):
             and self._index.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_UnionArray_project",
-                lenout.dtype.type,
-                tmpcarry.dtype.type,
-                self._tags.dtype.type,
-                self._index.dtype.type,
-            ](
+            kernels.awkward_UnionArray_project(
+                self._backend,
                 lenout.data,
                 tmpcarry.data,
                 self._tags.data,
@@ -788,11 +755,8 @@ class UnionArray(UnionMeta[Content], Content):
         _size = ak.index.Index64.empty(1, nplike=backend.nplike)
         assert _size.nplike is backend.nplike and tags.nplike is backend.nplike
         backend.maybe_kernel_error(
-            backend[
-                "awkward_UnionArray_regular_index_getsize",
-                _size.dtype.type,
-                tags.dtype.type,
-            ](
+            kernels.awkward_UnionArray_regular_index_getsize(
+                backend,
                 _size.data,
                 tags.data,
                 lentags,
@@ -807,12 +771,8 @@ class UnionArray(UnionMeta[Content], Content):
             and tags.nplike is backend.nplike
         )
         backend.maybe_kernel_error(
-            backend[
-                "awkward_UnionArray_regular_index",
-                outindex.dtype.type,
-                current.dtype.type,
-                tags.dtype.type,
-            ](
+            kernels.awkward_UnionArray_regular_index(
+                backend,
                 outindex.data,
                 current.data,
                 size,
@@ -857,13 +817,8 @@ class UnionArray(UnionMeta[Content], Content):
                 and count.nplike is nplike
             )
             backend.maybe_kernel_error(
-                backend[
-                    "awkward_UnionArray_nestedfill_tags_index",
-                    tags.dtype.type,
-                    index.dtype.type,
-                    f_offsets.dtype.type,
-                    count.dtype.type,
-                ](
+                kernels.awkward_UnionArray_nestedfill_tags_index(
+                    backend,
                     tags.data,
                     index.data,
                     f_offsets.data,
@@ -965,20 +920,13 @@ class UnionArray(UnionMeta[Content], Content):
                 )
                 if self._backend.nplike == Numpy.instance():
                     self._backend.maybe_kernel_error(
-                        self._backend[
-                            "awkward_UnionArray_flatten_length",
-                            total_length.dtype.type,
-                            self._tags.dtype.type,
-                            self._index.dtype.type,
-                            np.int64,
-                        ](
+                        kernels.awkward_UnionArray_flatten_length(
+                            self._backend,
                             total_length.data,
                             self._tags.data,
                             self._index.data,
                             self._tags.length,
-                            offsetsraws.ctypes.data_as(
-                                ctypes.POINTER(ctypes.POINTER(ctypes.c_int64))
-                            ),
+                            offsetsraws,
                         )
                     )
 
@@ -1001,24 +949,15 @@ class UnionArray(UnionMeta[Content], Content):
                 )
                 if self._backend.nplike == Numpy.instance():
                     self._backend.maybe_kernel_error(
-                        self._backend[
-                            "awkward_UnionArray_flatten_combine",
-                            totags.dtype.type,
-                            toindex.dtype.type,
-                            tooffsets.dtype.type,
-                            self._tags.dtype.type,
-                            self._index.dtype.type,
-                            np.int64,
-                        ](
+                        kernels.awkward_UnionArray_flatten_combine(
+                            self._backend,
                             totags.data,
                             toindex.data,
                             tooffsets.data,
                             self._tags.data,
                             self._index.data,
                             self._tags.length,
-                            offsetsraws.ctypes.data_as(
-                                ctypes.POINTER(ctypes.POINTER(ctypes.c_int64))
-                            ),
+                            offsetsraws,
                         )
                     )
                 return (
@@ -1081,7 +1020,8 @@ class UnionArray(UnionMeta[Content], Content):
 
         assert tags.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
-            self._backend["awkward_UnionArray_filltags_const", tags.dtype.type](
+            kernels.awkward_UnionArray_filltags_const(
+                self._backend,
                 tags.data,
                 0,
                 theirlength,
@@ -1091,7 +1031,8 @@ class UnionArray(UnionMeta[Content], Content):
 
         assert index.nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
-            self._backend["awkward_UnionArray_fillindex_count", index.dtype.type](
+            kernels.awkward_UnionArray_fillindex_count(
+                self._backend,
                 index.data,
                 0,
                 theirlength,
@@ -1103,11 +1044,8 @@ class UnionArray(UnionMeta[Content], Content):
             and self.tags.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_UnionArray_filltags",
-                tags.dtype.type,
-                self.tags.dtype.type,
-            ](
+            kernels.awkward_UnionArray_filltags(
+                self._backend,
                 tags.data,
                 theirlength,
                 self.tags.data,
@@ -1121,11 +1059,8 @@ class UnionArray(UnionMeta[Content], Content):
             and self.index.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_UnionArray_fillindex",
-                index.dtype.type,
-                self.index.dtype.type,
-            ](
+            kernels.awkward_UnionArray_fillindex(
+                self._backend,
                 index.data,
                 theirlength,
                 self.index.data,
@@ -1169,11 +1104,8 @@ class UnionArray(UnionMeta[Content], Content):
                 union_contents = array.contents
                 assert nexttags.nplike is nplike and union_tags.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_filltags",
-                        nexttags.dtype.type,
-                        union_tags.dtype.type,
-                    ](
+                    kernels.awkward_UnionArray_filltags(
+                        self._backend,
                         nexttags.data,
                         length_so_far,
                         union_tags.data,
@@ -1183,11 +1115,8 @@ class UnionArray(UnionMeta[Content], Content):
                 )
                 assert nextindex.nplike is nplike and union_index.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_fillindex",
-                        nextindex.dtype.type,
-                        union_index.dtype.type,
-                    ](
+                    kernels.awkward_UnionArray_fillindex(
+                        self._backend,
                         nextindex.data,
                         length_so_far,
                         union_index.data,
@@ -1206,10 +1135,8 @@ class UnionArray(UnionMeta[Content], Content):
             ):
                 assert nexttags.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_filltags_const",
-                        nexttags.dtype.type,
-                    ](
+                    kernels.awkward_UnionArray_filltags_const(
+                        self._backend,
                         nexttags.data,
                         length_so_far,
                         array.length,
@@ -1234,10 +1161,8 @@ class UnionArray(UnionMeta[Content], Content):
             else:
                 assert nexttags.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_filltags_const",
-                        nexttags.dtype.type,
-                    ](
+                    kernels.awkward_UnionArray_filltags_const(
+                        self._backend,
                         nexttags.data,
                         length_so_far,
                         array.length,
@@ -1247,9 +1172,7 @@ class UnionArray(UnionMeta[Content], Content):
 
                 assert nextindex.nplike is nplike
                 self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_fillindex_count", nextindex.dtype.type
-                    ](nextindex.data, length_so_far, array.length)
+                    kernels.awkward_UnionArray_fillindex_count(self._backend, nextindex.data, length_so_far, array.length)
                 )
 
                 length_so_far += array.length
@@ -1422,12 +1345,8 @@ class UnionArray(UnionMeta[Content], Content):
             for j, _content_j in enumerate(self._contents):
                 lencontents[j] = _content_j.length
 
-        error = self._backend[
-            "awkward_UnionArray_validity",
-            self.tags.dtype.type,
-            self.index.dtype.type,
-            np.int64,
-        ](
+        error = kernels.awkward_UnionArray_validity(
+            self._backend,
             self.tags.data,
             self.index.data,
             self.tags.length,

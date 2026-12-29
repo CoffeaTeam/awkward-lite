@@ -257,6 +257,7 @@ cdef class UnionArray(Content):
         mergecastable="same_kind",
         dropunused=False,
     ):
+        cdef Index remapped_tags
         # Note: to help merge more than 128 arrays, tags *can* have type ak.index.Index64.
         # This is only supported when index is also Index64,
         # and all indexed contents are also Index64.
@@ -636,14 +637,14 @@ cdef class UnionArray(Content):
             parameters=None,
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
         assert isinstance(carry, Index)
 
         try:
-            nexttags = self._tags[carry.data]
-            nextindex = self._index[: self._tags.length_()][carry.data]
+            nexttags = self._tags[carry._data]
+            nextindex = self._index[: self._tags.length_()][carry._data]
         except IndexError as err:
-            raise ak._errors.index_error(self, carry.data, str(err)) from err
+            raise ak._errors.index_error(self, carry._data, str(err)) from err
 
         return UnionArray(
             nexttags,
@@ -729,6 +730,9 @@ cdef class UnionArray(Content):
         )
 
     def project(self, index):
+        cdef Index lenout
+        cdef Index tmpcarry
+        cdef Index nextcarry
         lentags = self._tags.length_()
         assert (
             self._index.length_() is unknown_length or lentags is unknown_length
@@ -736,16 +740,16 @@ cdef class UnionArray(Content):
         lenout = Index64.empty(1, self._backend.nplike)
         tmpcarry = Index64.empty(lentags, self._backend.nplike)
         assert (
-            lenout.nplike is self._backend.nplike
-            and tmpcarry.nplike is self._backend.nplike
+            lenout._nplike is self._backend.nplike
+            and tmpcarry._nplike is self._backend.nplike
             and self._tags._nplike is self._backend.nplike
             and self._index._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_project(
                 self._backend,
-                lenout.data,
-                tmpcarry.data,
+                lenout._data,
+                tmpcarry._data,
                 self._tags._data,
                 self._index._data,
                 lentags,
@@ -753,27 +757,28 @@ cdef class UnionArray(Content):
             )
         )
         nextcarry = Index64(
-            tmpcarry.data[: lenout[0]], nplike=self._backend.nplike
+            tmpcarry._data[: lenout[0]], nplike=self._backend.nplike
         )
         return self._contents[index]._carry(nextcarry, True)
 
     @staticmethod
     def regular_index(
-        tags: Index,
+        Index tags,
         *,
         backend: Backend,
         index_cls: type[Index] = Index64,
     ):
+        cdef Index _size
         tags = tags.to_nplike(backend.nplike)
 
-        lentags = tags.length
+        lentags = tags.length_()
         _size = Index64.empty(1, nplike=backend.nplike)
-        assert _size.nplike is backend.nplike and tags.nplike is backend.nplike
+        assert _size._nplike is backend.nplike and tags._nplike is backend.nplike
         backend.maybe_kernel_error(
             kernels.awkward_UnionArray_regular_index_getsize(
                 backend,
-                _size.data,
-                tags.data,
+                _size._data,
+                tags._data,
                 lentags,
             )
         )
@@ -783,7 +788,7 @@ cdef class UnionArray(Content):
         assert (
             outindex.nplike is backend.nplike
             and current.nplike is backend.nplike
-            and tags.nplike is backend.nplike
+            and tags._nplike is backend.nplike
         )
         backend.maybe_kernel_error(
             kernels.awkward_UnionArray_regular_index(
@@ -791,34 +796,35 @@ cdef class UnionArray(Content):
                 outindex.data,
                 current.data,
                 size,
-                tags.data,
+                tags._data,
                 lentags,
             )
         )
         return outindex
 
-    def _regular_index(self, tags: Index) -> Index:
+    def _regular_index(self, Index tags) -> Index:
         return self.regular_index(
             tags, index_cls=type(self._index), backend=self._backend
         )
 
     @staticmethod
     def nested_tags_index(
-        offsets: Index,
+        Index offsets,
         counts: Sequence[Index],
         *,
         backend: Backend,
         tags_cls: type[Index] = Index8,
         index_cls: type[Index] = Index64,
     ) -> tuple[Index, Index]:
+        cdef Index f_offsets
         nplike = backend.nplike
 
         offsets = offsets.to_nplike(nplike)
         counts = [c.to_nplike(nplike) for c in counts]
 
-        f_offsets = Index64(nplike.asarray(offsets.data, copy=True))
+        f_offsets = Index64(nplike.asarray(offsets._data, copy=True))
         contentlen = nplike.index_as_shape_item(
-            f_offsets[nplike.shape_item_as_index(f_offsets.length - 1)]
+            f_offsets[nplike.shape_item_as_index(f_offsets.length_() - 1)]
         )
 
         tags = tags_cls.empty(contentlen, nplike=nplike)
@@ -828,7 +834,7 @@ cdef class UnionArray(Content):
             assert (
                 tags.nplike is nplike
                 and index.nplike is nplike
-                and f_offsets.nplike is nplike
+                and f_offsets._nplike is nplike
                 and count.nplike is nplike
             )
             backend.maybe_kernel_error(
@@ -836,10 +842,10 @@ cdef class UnionArray(Content):
                     backend,
                     tags.data,
                     index.data,
-                    f_offsets.data,
+                    f_offsets._data,
                     tag,
                     count.data,
-                    f_offsets.length - 1,
+                    f_offsets.length_() - 1,
                 )
             )
         return (tags, index)
@@ -856,7 +862,7 @@ cdef class UnionArray(Content):
         return self._getitem_next_jagged(slicestarts, slicestops, slicecontent, tail)
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         return self._getitem_next_jagged_generic(
             slicestarts, slicestops, slicecontent, tail
@@ -866,7 +872,7 @@ cdef class UnionArray(Content):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self
@@ -906,6 +912,10 @@ cdef class UnionArray(Content):
             raise AssertionError(repr(head))
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
+        cdef Index total_length
+        cdef Index totags
+        cdef Index toindex
+        cdef Index tooffsets
         posaxis = maybe_posaxis(self, axis, depth)
 
         if posaxis is not None and posaxis + 1 == depth:
@@ -929,7 +939,7 @@ cdef class UnionArray(Content):
             if has_offsets:
                 total_length = Index64.empty(1, nplike=self._backend.nplike)
                 assert (
-                    total_length.nplike is self._backend.nplike
+                    total_length._nplike is self._backend.nplike
                     and self._tags._nplike is self._backend.nplike
                     and self._index._nplike is self._backend.nplike
                 )
@@ -937,7 +947,7 @@ cdef class UnionArray(Content):
                     self._backend.maybe_kernel_error(
                         kernels.awkward_UnionArray_flatten_length(
                             self._backend,
-                            total_length.data,
+                            total_length._data,
                             self._tags._data,
                             self._index._data,
                             self._tags.length_(),
@@ -956,9 +966,9 @@ cdef class UnionArray(Content):
                 )
 
                 assert (
-                    totags.nplike is self._backend.nplike
-                    and toindex.nplike is self._backend.nplike
-                    and tooffsets.nplike is self._backend.nplike
+                    totags._nplike is self._backend.nplike
+                    and toindex._nplike is self._backend.nplike
+                    and tooffsets._nplike is self._backend.nplike
                     and self._tags._nplike is self._backend.nplike
                     and self._index._nplike is self._backend.nplike
                 )
@@ -966,9 +976,9 @@ cdef class UnionArray(Content):
                     self._backend.maybe_kernel_error(
                         kernels.awkward_UnionArray_flatten_combine(
                             self._backend,
-                            totags.data,
-                            toindex.data,
-                            tooffsets.data,
+                            totags._data,
+                            toindex._data,
+                            tooffsets._data,
                             self._tags._data,
                             self._index._data,
                             self._tags.length_(),
@@ -1018,6 +1028,8 @@ cdef class UnionArray(Content):
         return head, tail
 
     def _reverse_merge(self, other):
+        cdef Index tags
+        cdef Index index
         theirlength = other.length
         mylength = self.length_()
 
@@ -1033,35 +1045,35 @@ cdef class UnionArray(Content):
         contents = [other]
         contents.extend(self.contents)
 
-        assert tags.nplike is self._backend.nplike
+        assert tags._nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_filltags_const(
                 self._backend,
-                tags.data,
+                tags._data,
                 0,
                 theirlength,
                 0,
             )
         )
 
-        assert index.nplike is self._backend.nplike
+        assert index._nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_fillindex_count(
                 self._backend,
-                index.data,
+                index._data,
                 0,
                 theirlength,
             )
         )
 
         assert (
-            tags.nplike is self._backend.nplike
+            tags._nplike is self._backend.nplike
             and self.tags.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_filltags(
                 self._backend,
-                tags.data,
+                tags._data,
                 theirlength,
                 self.tags.data,
                 mylength,
@@ -1070,13 +1082,13 @@ cdef class UnionArray(Content):
         )
 
         assert (
-            index.nplike is self._backend.nplike
+            index._nplike is self._backend.nplike
             and self.index.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_fillindex(
                 self._backend,
-                index.data,
+                index._data,
                 theirlength,
                 self.index.data,
                 mylength,
@@ -1091,6 +1103,8 @@ cdef class UnionArray(Content):
         )
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
+        cdef Index nexttags
+        cdef Index nextindex
         if len(others) == 0:
             return self
 
@@ -1117,22 +1131,22 @@ cdef class UnionArray(Content):
                 union_tags = array.tags
                 union_index = array.index
                 union_contents = array.contents
-                assert nexttags.nplike is nplike and union_tags.nplike is nplike
+                assert nexttags._nplike is nplike and union_tags.nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_UnionArray_filltags(
                         self._backend,
-                        nexttags.data,
+                        nexttags._data,
                         length_so_far,
                         union_tags.data,
                         array.length,
                         len(nextcontents),
                     )
                 )
-                assert nextindex.nplike is nplike and union_index.nplike is nplike
+                assert nextindex._nplike is nplike and union_index.nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_UnionArray_fillindex(
                         self._backend,
-                        nextindex.data,
+                        nextindex._data,
                         length_so_far,
                         union_index.data,
                         array.length,
@@ -1148,17 +1162,17 @@ cdef class UnionArray(Content):
                 isinstance(array, IndexedArray)
                 and array.parameter("__array__") != "categorical"
             ):
-                assert nexttags.nplike is nplike
+                assert nexttags._nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_UnionArray_filltags_const(
                         self._backend,
-                        nexttags.data,
+                        nexttags._data,
                         length_so_far,
                         array.length,
                         len(nextcontents),
                     )
                 )
-                nextindex.data[
+                nextindex._data[
                     nplike.shape_item_as_index(
                         length_so_far
                     ) : nplike.shape_item_as_index(length_so_far + array.length)
@@ -1174,20 +1188,20 @@ cdef class UnionArray(Content):
                     )
                 )
             else:
-                assert nexttags.nplike is nplike
+                assert nexttags._nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_UnionArray_filltags_const(
                         self._backend,
-                        nexttags.data,
+                        nexttags._data,
                         length_so_far,
                         array.length,
                         len(nextcontents),
                     )
                 )
 
-                assert nextindex.nplike is nplike
+                assert nextindex._nplike is nplike
                 self._backend.maybe_kernel_error(
-                    kernels.awkward_UnionArray_fillindex_count(self._backend, nextindex.data, length_so_far, array.length)
+                    kernels.awkward_UnionArray_fillindex_count(self._backend, nextindex._data, length_so_far, array.length)
                 )
 
                 length_so_far += array.length

@@ -427,10 +427,11 @@ cdef class RegularArray(LazyLengthContent):
             parameters=None,
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
+        cdef Index nextcarry
         assert isinstance(carry, Index)
 
-        where = carry.data
+        where = carry._data
 
         copied = allow_lazy == "copied"
         if not issubclass(where.dtype.type, np.int64):
@@ -454,11 +455,11 @@ cdef class RegularArray(LazyLengthContent):
             nextcarry = Index64.empty(
                 where.shape[0] * self._size, self._backend.nplike
             )
-        assert nextcarry.nplike is self._backend.nplike
+        assert nextcarry._nplike is self._backend.nplike
         self.maybe_index_error(
             kernels.awkward_RegularArray_getitem_carry(
                 self._backend,
-                nextcarry.data,
+                nextcarry._data,
                 where,
                 where.shape[0],
                 self._size,
@@ -488,13 +489,14 @@ cdef class RegularArray(LazyLengthContent):
                 nplike=nplike,
             )
 
-    def _broadcast_tooffsets64(self, offsets: Index) -> ListOffsetArray:
+    def _broadcast_tooffsets64(self, Index offsets) -> ListOffsetArray:
+        cdef Index carry
         self._touch_data(recursive=False)
         offsets._touch_data()
 
         nplike = self._backend.nplike
-        assert offsets.nplike is nplike
-        if offsets.length is not unknown_length and offsets.length == 0:
+        assert offsets._nplike is nplike
+        if offsets.length_() is not unknown_length and offsets.length_() == 0:
             raise AssertionError(
                 "broadcast_tooffsets64 can only be used with non-empty offsets"
             )
@@ -503,16 +505,16 @@ cdef class RegularArray(LazyLengthContent):
                 f"broadcast_tooffsets64 can only be used with offsets that start at 0, not {offsets[0]}"
             )
         elif (
-            offsets.length is not unknown_length
+            offsets.length_() is not unknown_length
             and self.length_() is not unknown_length
-            and offsets.length - 1 != self.length_()
+            and offsets.length_() - 1 != self.length_()
         ):
             raise AssertionError(
-                f"cannot broadcast RegularArray of length {self.length_()} to length {offsets.length - 1}"
+                f"cannot broadcast RegularArray of length {self.length_()} to length {offsets.length_() - 1}"
             )
 
         if self._size is not unknown_length and self._size == 1:
-            count = offsets.data[1:] - offsets.data[:-1]
+            count = offsets._data[1:] - offsets._data[:-1]
             # Sanity check that our kernel isn't losing values here
             assert (
                 not self._backend.known_data
@@ -534,7 +536,7 @@ cdef class RegularArray(LazyLengthContent):
         else:
             this_offsets = self._compact_offsets64(True)
             if nplike.known_data and not nplike.array_equal(
-                offsets.data, this_offsets.data
+                offsets._data, this_offsets.data
             ):
                 raise ValueError("cannot broadcast nested list")
 
@@ -544,7 +546,7 @@ cdef class RegularArray(LazyLengthContent):
         )
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         out = self.to_ListOffsetArray64(True)
         return out._getitem_next_jagged(slicestarts, slicestops, slicecontent, tail)
@@ -553,8 +555,13 @@ cdef class RegularArray(LazyLengthContent):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
+        cdef Index nextcarry
+        cdef Index nextadvanced
+        cdef Index regular_flathead
+        cdef Index multistarts
+        cdef Index multistops
         nplike = self._backend.nplike
 
         if head is NO_HEAD:
@@ -563,12 +570,12 @@ cdef class RegularArray(LazyLengthContent):
         elif is_integer_like(head):
             nexthead, nexttail = head_tail(tail)
             nextcarry = empty_index64(self.length_(), nplike)
-            assert nextcarry.nplike is nplike
+            assert nextcarry._nplike is nplike
             head = normalize_integer_like(head)
             self.maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_at(
                     self._backend,
-                    nextcarry.data,
+                    nextcarry._data,
                     head,
                     self.length_(),
                     self._size,
@@ -585,11 +592,11 @@ cdef class RegularArray(LazyLengthContent):
             )
 
             nextcarry = empty_index64(self.length_() * nextsize, nplike)
-            assert nextcarry.nplike is nplike
+            assert nextcarry._nplike is nplike
             self.maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_range(
                     self._backend,
-                    nextcarry.data,
+                    nextcarry._data,
                     start,
                     step,
                     self.length_(),
@@ -602,7 +609,7 @@ cdef class RegularArray(LazyLengthContent):
             nextcontent = self._content._carry(nextcarry, True)
 
             if advanced is None or (
-                advanced.length is not unknown_length and advanced.length == 0
+                advanced.length_() is not unknown_length and advanced.length_() == 0
             ):
                 return RegularArray(
                     nextcontent._getitem_next(nexthead, nexttail, advanced),
@@ -611,14 +618,14 @@ cdef class RegularArray(LazyLengthContent):
                     parameters=self._parameters,
                 )
             else:
-                nextadvanced = empty_index64(nextcarry.length, nplike)
+                nextadvanced = empty_index64(nextcarry.length_(), nplike)
                 advanced = advanced.to_nplike(nplike)
-                assert nextadvanced.nplike is nplike and advanced.nplike is nplike
+                assert nextadvanced._nplike is nplike and advanced._nplike is nplike
                 self.maybe_index_error(
                     kernels.awkward_RegularArray_getitem_next_range_spreadadvanced(
                         self._backend,
-                        nextadvanced.data,
-                        advanced.data,
+                        nextadvanced._data,
+                        advanced._data,
                         self.length_(),
                         nextsize,
                     ),
@@ -647,11 +654,11 @@ cdef class RegularArray(LazyLengthContent):
             head = head.to_nplike(nplike)
             flathead = nplike.reshape(nplike.asarray(head.data), (-1,))
             regular_flathead = empty_index64(flathead.shape[0], nplike)
-            assert regular_flathead.nplike is nplike
+            assert regular_flathead._nplike is nplike
             self.maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_array_regularize(
                     self._backend,
-                    regular_flathead.data,
+                    regular_flathead._data,
                     flathead,
                     flathead.shape[0],
                     self._size,
@@ -661,26 +668,26 @@ cdef class RegularArray(LazyLengthContent):
 
             nexthead, nexttail = head_tail(tail)
             if advanced is None or (
-                advanced.length is not unknown_length and advanced.length == 0
+                advanced.length_() is not unknown_length and advanced.length_() == 0
             ):
                 nextcarry = Index64.empty(
                     self.length_() * flathead.shape[0],
                     nplike,
                 )
-                nextadvanced = empty_index64(nextcarry.length, nplike)
+                nextadvanced = empty_index64(nextcarry.length_(), nplike)
                 assert (
-                    nextcarry.nplike is nplike
-                    and nextadvanced.nplike is nplike
-                    and regular_flathead.nplike is nplike
+                    nextcarry._nplike is nplike
+                    and nextadvanced._nplike is nplike
+                    and regular_flathead._nplike is nplike
                 )
                 self.maybe_index_error(
                     kernels.awkward_RegularArray_getitem_next_array(
                         self._backend,
-                        nextcarry.data,
-                        nextadvanced.data,
-                        regular_flathead.data,
+                        nextcarry._data,
+                        nextadvanced._data,
+                        regular_flathead._data,
                         self.length_(),
-                        regular_flathead.length,
+                        regular_flathead.length_(),
                         self._size,
                     ),
                     head,
@@ -706,18 +713,18 @@ cdef class RegularArray(LazyLengthContent):
                 nextadvanced = empty_index64(self.length_(), nplike)
                 advanced = advanced.to_nplike(nplike)
                 assert (
-                    nextcarry.nplike is nplike
-                    and nextadvanced.nplike is nplike
-                    and advanced.nplike is nplike
-                    and regular_flathead.nplike is nplike
+                    nextcarry._nplike is nplike
+                    and nextadvanced._nplike is nplike
+                    and advanced._nplike is nplike
+                    and regular_flathead._nplike is nplike
                 )
                 self.maybe_index_error(
                     kernels.awkward_RegularArray_getitem_next_array_advanced(
                         self._backend,
-                        nextcarry.data,
-                        nextadvanced.data,
-                        advanced.data,
-                        regular_flathead.data,
+                        nextcarry._data,
+                        nextadvanced._data,
+                        advanced._data,
+                        regular_flathead._data,
                         self.length_(),
                         self._size,
                     ),
@@ -751,8 +758,8 @@ cdef class RegularArray(LazyLengthContent):
             self.maybe_index_error(
                 kernels.awkward_RegularArray_getitem_jagged_expand(
                     self._backend,
-                    multistarts.data,
-                    multistops.data,
+                    multistarts._data,
+                    multistops._data,
                     head.offsets.data,
                     head.length,
                     self.length_(),
@@ -817,6 +824,7 @@ cdef class RegularArray(LazyLengthContent):
         )
 
     def _local_index(self, axis, depth):
+        cdef Index localindex
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._local_index_axis0()
@@ -827,13 +835,13 @@ cdef class RegularArray(LazyLengthContent):
             self._backend.maybe_kernel_error(
                 kernels.awkward_RegularArray_localindex(
                     self._backend,
-                    localindex.data,
+                    localindex._data,
                     self._size,
                     self.length_(),
                 )
             )
             return RegularArray(
-                NumpyArray(localindex.data), self._size, self.length_()
+                NumpyArray(localindex._data), self._size, self.length_()
             )
         else:
             return RegularArray(
@@ -906,6 +914,9 @@ cdef class RegularArray(LazyLengthContent):
         return out
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
+        cdef Index tocarryraw
+        cdef Index toindex
+        cdef Index fromindex
         nplike = self._backend.nplike
 
         posaxis = maybe_posaxis(self, axis, depth)
@@ -953,13 +964,13 @@ cdef class RegularArray(LazyLengthContent):
             fromindex = Index64.empty(n, nplike, dtype=np.int64)
 
             if self._size != 0:
-                assert toindex.nplike is nplike and fromindex.nplike is nplike
+                assert toindex._nplike is nplike and fromindex._nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_RegularArray_combinations_64(
                         self._backend,
-                        tocarryraw.data,
-                        toindex.data,
-                        fromindex.data,
+                        tocarryraw._data,
+                        toindex._data,
+                        fromindex._data,
                         n,
                         replacement,
                         self._size,
@@ -1004,6 +1015,7 @@ cdef class RegularArray(LazyLengthContent):
         keepdims,
         behavior,
     ):
+        cdef Index nextcarry
         if self.parameter("__array__") in ("string", "bytestring"):
             raise TypeError(
                 "cannot reduce strings or bytestrings: the reduction would act on "
@@ -1021,13 +1033,13 @@ cdef class RegularArray(LazyLengthContent):
 
             assert (
                 offsets.nplike is nplike
-                and nextcarry.nplike is nplike
+                and nextcarry._nplike is nplike
                 and nextoffsets.nplike is nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_RegularArray_reduce_nonlocal_preparenext_64(
                     self._backend,
-                    nextcarry.data,
+                    nextcarry._data,
                     nextoffsets.data,
                     offsets.data,
                     self._size,
@@ -1042,9 +1054,9 @@ cdef class RegularArray(LazyLengthContent):
 
             if reducer.needs_position:
                 # Regular rows introduce no shifts, but option parents may do so.
-                nextshifts = Index64.zeros(nextcarry.length, nplike=nplike)
+                nextshifts = Index64.zeros(nextcarry.length_(), nplike=nplike)
                 if shifts is not None and self._size != 0:
-                    nextrows = nextcarry.data // self._size
+                    nextrows = nextcarry._data // self._size
                     nextparents = (
                         nplike.searchsorted(offsets.data, nextrows, side="right") - 1
                     )
@@ -1142,6 +1154,7 @@ cdef class RegularArray(LazyLengthContent):
         return self.content._nbytes_part()
 
     def _pad_none(self, target, axis, depth, clip):
+        cdef Index index
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
@@ -1161,9 +1174,9 @@ cdef class RegularArray(LazyLengthContent):
                     self.length_() * target,
                     self._backend.nplike,
                 )
-                assert index.nplike is self._backend.nplike
+                assert index._nplike is self._backend.nplike
                 self._backend.maybe_kernel_error(
-                    kernels.awkward_RegularArray_rpad_and_clip_axis1(self._backend, index.data, target, self._size, self.length_())
+                    kernels.awkward_RegularArray_rpad_and_clip_axis1(self._backend, index._data, target, self._size, self.length_())
                 )
                 next = IndexedOptionArray.simplified(
                     index, self._content, parameters=self._parameters

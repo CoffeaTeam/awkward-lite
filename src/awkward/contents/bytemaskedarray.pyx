@@ -207,13 +207,14 @@ cdef class ByteMaskedArray(Content):
         *,
         parameters=None,
     ):
+        cdef Index index
         if content.is_union or content.is_indexed or content.is_option:
             backend = content.backend
             index = Index64.empty(mask.length, nplike=backend.nplike)
             backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
                     backend,
-                    index.data,
+                    index._data,
                     mask.data,
                     mask.length,
                     valid_when,
@@ -308,15 +309,16 @@ cdef class ByteMaskedArray(Content):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
+        cdef Index index
         index = Index64.empty(self._mask.length_(), nplike=self._backend.nplike)
         assert (
-            index.nplike is self._backend.nplike
+            index._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
                 self._backend,
-                index.data,
+                index._data,
                 self._mask._data,
                 self._mask.length_(),
                 self._valid_when,
@@ -453,13 +455,13 @@ cdef class ByteMaskedArray(Content):
             parameters=None,
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
         assert isinstance(carry, Index)
 
         try:
-            nextmask = self._mask[carry.data]
+            nextmask = self._mask[carry._data]
         except IndexError as err:
-            raise ak._errors.index_error(self, carry.data, str(err)) from err
+            raise ak._errors.index_error(self, carry._data, str(err)) from err
 
         return ByteMaskedArray.simplified(
             nextmask,
@@ -469,16 +471,19 @@ cdef class ByteMaskedArray(Content):
         )
 
     def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
+        cdef Index _numnull
+        cdef Index nextcarry
+        cdef Index outindex
         _numnull = Index64.empty(1, nplike=self._backend.nplike)
 
         assert (
-            _numnull.nplike is self._backend.nplike
+            _numnull._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_numnull(
                 self._backend,
-                _numnull.data,
+                _numnull._data,
                 self._mask._data,
                 self._mask.length_(),
                 self._valid_when,
@@ -491,15 +496,15 @@ cdef class ByteMaskedArray(Content):
         )
         outindex = Index64.empty(self.length_(), nplike=self._backend.nplike)
         assert (
-            nextcarry.nplike is self._backend.nplike
-            and outindex.nplike is self._backend.nplike
+            nextcarry._nplike is self._backend.nplike
+            and outindex._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_getitem_nextcarry_outindex(
                 self._backend,
-                nextcarry.data,
-                outindex.data,
+                nextcarry._data,
+                outindex._data,
                 self._mask.raw(self._backend.nplike),
                 self._mask.length_(),
                 self._valid_when,
@@ -508,6 +513,8 @@ cdef class ByteMaskedArray(Content):
         return numnull, nextcarry, outindex
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
+        cdef Index reducedstarts
+        cdef Index reducedstops
         if (
             slicestarts.nplike.known_data
             and self._backend.known_data
@@ -536,16 +543,16 @@ cdef class ByteMaskedArray(Content):
             outindex.nplike is self._backend.nplike
             and slicestarts.nplike is self._backend.nplike
             and slicestops.nplike is self._backend.nplike
-            and reducedstarts.nplike is self._backend.nplike
-            and reducedstops.nplike is self._backend.nplike
+            and reducedstarts._nplike is self._backend.nplike
+            and reducedstops._nplike is self._backend.nplike
         )
         error = kernels.awkward_MaskedArray_getitem_next_jagged_project(
             self._backend,
             outindex.data,
             slicestarts.data,
             slicestops.data,
-            reducedstarts.data,
-            reducedstops.data,
+            reducedstarts._data,
+            reducedstops._data,
             self.length_(),
         )
         if error is not None:
@@ -559,7 +566,7 @@ cdef class ByteMaskedArray(Content):
         )
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         return self._getitem_next_jagged_generic(
             slicestarts, slicestops, slicecontent, tail
@@ -569,7 +576,7 @@ cdef class ByteMaskedArray(Content):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self
@@ -603,6 +610,9 @@ cdef class ByteMaskedArray(Content):
             raise AssertionError(repr(head))
 
     def project(self, mask=None):
+        cdef Index _numnull
+        cdef Index nextmask
+        cdef Index nextcarry
         mask_length = self._mask.length_()
         _numnull = Index64.zeros(1, nplike=self._backend.nplike)
 
@@ -614,14 +624,14 @@ cdef class ByteMaskedArray(Content):
 
             nextmask = Index8.empty(mask_length, nplike=self._backend.nplike)
             assert (
-                nextmask.nplike is self._backend.nplike
+                nextmask._nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
                 and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_overlay_mask(
                     self._backend,
-                    nextmask.data,
+                    nextmask._data,
                     mask.data,
                     self._mask._data,
                     mask_length,
@@ -636,13 +646,13 @@ cdef class ByteMaskedArray(Content):
 
         else:
             assert (
-                _numnull.nplike is self._backend.nplike
+                _numnull._nplike is self._backend.nplike
                 and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_numnull(
                     self._backend,
-                    _numnull.data,
+                    _numnull._data,
                     self._mask._data,
                     mask_length,
                     self._valid_when,
@@ -653,13 +663,13 @@ cdef class ByteMaskedArray(Content):
                 mask_length - numnull, nplike=self._backend.nplike
             )
             assert (
-                nextcarry.nplike is self._backend.nplike
+                nextcarry._nplike is self._backend.nplike
                 and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_getitem_nextcarry(
                     self._backend,
-                    nextcarry.data,
+                    nextcarry._data,
                     self._mask._data,
                     mask_length,
                     self._valid_when,
@@ -669,6 +679,7 @@ cdef class ByteMaskedArray(Content):
             return self._content._carry(nextcarry, False)
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
+        cdef Index outoffsets
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError("axis=0 not allowed for flatten")
@@ -695,14 +706,14 @@ cdef class ByteMaskedArray(Content):
                 )
 
                 assert (
-                    outoffsets.nplike is self._backend.nplike
+                    outoffsets._nplike is self._backend.nplike
                     and outindex.nplike is self._backend.nplike
                     and offsets.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
                     kernels.awkward_IndexedArray_flatten_none2empty(
                         self._backend,
-                        outoffsets.data,
+                        outoffsets._data,
                         outindex.data,
                         outindex.length,
                         offsets.data,
@@ -823,17 +834,22 @@ cdef class ByteMaskedArray(Content):
         keepdims,
         behavior,
     ):
+        cdef Index _numnull
+        cdef Index nextcarry
+        cdef Index nextoffsets
+        cdef Index outindex
+        cdef Index outoffsets
         mask_length = self._mask.length_()
 
         _numnull = Index64.empty(1, nplike=self._backend.nplike)
         assert (
-            _numnull.nplike is self._backend.nplike
+            _numnull._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_numnull(
                 self._backend,
-                _numnull.data,
+                _numnull._data,
                 self._mask._data,
                 mask_length,
                 self._valid_when,
@@ -849,18 +865,18 @@ cdef class ByteMaskedArray(Content):
         outindex = Index64.empty(mask_length, nplike=self._backend.nplike)
 
         assert (
-            nextcarry.nplike is self._backend.nplike
-            and nextoffsets.nplike is self._backend.nplike
-            and outindex.nplike is self._backend.nplike
+            nextcarry._nplike is self._backend.nplike
+            and nextoffsets._nplike is self._backend.nplike
+            and outindex._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
             and offsets.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_reduce_next_64(
                 self._backend,
-                nextcarry.data,
-                nextoffsets.data,
-                outindex.data,
+                nextcarry._data,
+                nextoffsets._data,
+                outindex._data,
                 self._mask._data,
                 offsets.data,
                 outlength,
@@ -940,14 +956,14 @@ cdef class ByteMaskedArray(Content):
             outoffsets = Index64.empty(
                 starts.length + 1, nplike=self._backend.nplike
             )
-            assert outoffsets.nplike is self._backend.nplike
+            assert outoffsets._nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_reduce_next_fix_offsets_64(
                     self._backend,
-                    outoffsets.data,
+                    outoffsets._data,
                     starts.data,
                     starts.length,
-                    outindex.length,
+                    outindex.length_(),
                 )
             )
 
@@ -966,22 +982,24 @@ cdef class ByteMaskedArray(Content):
         return self.mask._nbytes_part() + self.content._nbytes_part()
 
     def _pad_none(self, target, axis, depth, clip):
+        cdef Index mask
+        cdef Index index
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         elif posaxis is not None and posaxis + 1 == depth + 1:
             mask = Index8(self.mask_as_bool(valid_when=False))
-            index = Index64.empty(mask.length, nplike=self._backend.nplike)
+            index = Index64.empty(mask.length_(), nplike=self._backend.nplike)
             assert (
-                index.nplike is self._backend.nplike
+                index._nplike is self._backend.nplike
                 and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(
                     self._backend,
-                    index.data,
-                    mask.data,
-                    mask.length,
+                    index._data,
+                    mask._data,
+                    mask.length_(),
                 )
             )
             next = self.project()._pad_none(target, axis, depth, clip)

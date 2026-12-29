@@ -272,6 +272,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         *,
         parameters=None,
     ):
+        cdef Index index
         if content.is_union or content.is_indexed or content.is_option:
             backend = content.backend
             index = Index64.empty(mask.length * 8, backend.nplike)
@@ -386,9 +387,10 @@ cdef class BitMaskedArray(LazyLengthContent):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
+        cdef Index index
         index = Index64.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
-            index.nplike is self._backend.nplike
+            index._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
@@ -406,15 +408,16 @@ cdef class BitMaskedArray(LazyLengthContent):
         )
 
     def to_ByteMaskedArray(self):
+        cdef Index bytemask
         bytemask = Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
-            bytemask.nplike is self._backend.nplike
+            bytemask._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_BitMaskedArray_to_ByteMaskedArray(
                 self._backend,
-                bytemask.data,
+                bytemask._data,
                 self._mask._data,
                 self._mask.length_(),
                 False,  # this differs from the kernel call in 'bytemask'
@@ -462,25 +465,26 @@ cdef class BitMaskedArray(LazyLengthContent):
             )
 
     def mask_as_bool(self, valid_when=None):
+        cdef Index bytemask
         if valid_when is None:
             valid_when = self._valid_when
 
         bytemask = Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
-            bytemask.nplike is self._backend.nplike
+            bytemask._nplike is self._backend.nplike
             and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_BitMaskedArray_to_ByteMaskedArray(
                 self._backend,
-                bytemask.data,
+                bytemask._data,
                 self._mask._data,
                 self._mask.length_(),
                 0 if valid_when == self._valid_when else 1,
                 self._lsb_order,
             )
         )
-        return bytemask.data[
+        return bytemask._data[
             : self._backend.nplike.shape_item_as_index(self.length_())
         ].view(np.bool_)
 
@@ -546,12 +550,12 @@ cdef class BitMaskedArray(LazyLengthContent):
             parameters=None,
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
         assert isinstance(carry, Index)
         return self.to_ByteMaskedArray()._carry(carry, allow_lazy)
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         return self.to_ByteMaskedArray()._getitem_next_jagged(
             slicestarts, slicestops, slicecontent, tail
@@ -561,7 +565,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self

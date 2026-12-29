@@ -426,7 +426,7 @@ cdef class RecordArray(LazyLengthContent):
         form: Form,
         getkey: Callable[[Content, Form, str], str],
         container: MutableMapping[str, ArrayLike],
-        backend: Backend,
+        Backend backend,
         byteorder: str,
     ):
         assert isinstance(form, self.form_cls)
@@ -615,11 +615,12 @@ cdef class RecordArray(LazyLengthContent):
             backend=self._backend,
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
+        cdef Index nextindex
         assert isinstance(carry, Index)
 
         if allow_lazy:
-            where = carry.data
+            where = carry._data
 
             if allow_lazy != "copied":
                 where = where.copy()
@@ -644,7 +645,7 @@ cdef class RecordArray(LazyLengthContent):
             ]
 
             # if issubclass(carry.dtype.type, np.integer):
-            #     length = carry.length
+            #     length = carry.length_()
             # else:
             #     length = self.length_()
             return new_recordarray(
@@ -656,7 +657,7 @@ cdef class RecordArray(LazyLengthContent):
             )
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         contents = []
         for i in range(len(self._contents)):
@@ -673,7 +674,7 @@ cdef class RecordArray(LazyLengthContent):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self
@@ -985,6 +986,8 @@ cdef class RecordArray(LazyLengthContent):
         keepdims,
         behavior,
     ):
+        cdef Index negated_bin_starts
+        cdef Index outmask
         reducer_recordclass = find_record_reducer(reducer, self, behavior)
         if reducer_recordclass is None:
             raise TypeError(
@@ -1062,7 +1065,7 @@ cdef class RecordArray(LazyLengthContent):
                         out.data,
                         outlength,
                         offsets.data,
-                        negated_bin_starts.data,
+                        negated_bin_starts._data,
                     )
                 )
                 # Step 2: the standard correction, identical to the leaf
@@ -1084,12 +1087,12 @@ cdef class RecordArray(LazyLengthContent):
 
             if mask:
                 outmask = Index8.empty(outlength, self._backend.nplike)
-                assert outmask.nplike is self._backend.nplike
+                assert outmask._nplike is self._backend.nplike
 
                 self._backend.maybe_kernel_error(
                     kernels.awkward_NumpyArray_reduce_mask_ByteMaskedArray_64(
                         self._backend,
-                        outmask.data,
+                        outmask._data,
                         offsets.data,
                         outlength,
                     )
@@ -1226,7 +1229,7 @@ cdef class RecordArray(LazyLengthContent):
         return out
 
     def _remove_structure(
-        self, backend: Backend, options: RemoveStructureOptions
+        self, Backend backend, options: RemoveStructureOptions
     ) -> list[Content]:
         if options["flatten_records"]:
             out = []
@@ -1307,7 +1310,7 @@ cdef class RecordArray(LazyLengthContent):
                 out[i] = dict(zip(fields, [x[i] for x in contents], strict=True))
             return out
 
-    def _to_backend(self, backend: Backend) -> Self:
+    def _to_backend(self, Backend backend) -> Self:
         contents = [content.to_backend(backend) for content in self._contents]
         return RecordArray(
             contents,

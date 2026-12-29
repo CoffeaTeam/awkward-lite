@@ -208,16 +208,16 @@ cdef class EmptyArray(Content):
             return self._getitem_range(0, 0)
         raise ak._errors.index_error(self, where, "not an array of records")
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> EmptyArray:
+    def _carry(self, Index carry, allow_lazy: bool) -> EmptyArray:
         assert isinstance(carry, Index)
 
-        if not carry.nplike.known_data or carry.length == 0:
+        if not carry._nplike.known_data or carry.length_() == 0:
             return self
         else:
-            raise ak._errors.index_error(self, carry.data, "array is empty")
+            raise ak._errors.index_error(self, carry._data, "array is empty")
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         raise ak._errors.index_error(
             self,
@@ -231,7 +231,7 @@ cdef class EmptyArray(Content):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self
@@ -270,6 +270,7 @@ cdef class EmptyArray(Content):
             raise AssertionError(repr(head))
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
+        cdef Index offsets
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError(self, "axis=0 not allowed for flatten")

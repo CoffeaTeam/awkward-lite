@@ -181,6 +181,7 @@ cdef class IndexedArray(Content):
 
     @classmethod
     def simplified(cls, index, content, *, parameters=None):
+        cdef Index result
         is_cat = parameters is not None and parameters.get("__array__") == "categorical"
 
         if content.is_union and not is_cat:
@@ -199,7 +200,7 @@ cdef class IndexedArray(Content):
             backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_simplify(
                     backend,
-                    result.data,
+                    result._data,
                     index.data,
                     index.length,
                     inner.data,
@@ -361,17 +362,18 @@ cdef class IndexedArray(Content):
             parameters=None,
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> IndexedArray:
+    def _carry(self, Index carry, allow_lazy: bool) -> IndexedArray:
         assert isinstance(carry, Index)
 
         try:
-            nextindex = self._index[carry.data]
+            nextindex = self._index[carry._data]
         except IndexError as err:
-            raise ak._errors.index_error(self, carry.data, str(err)) from err
+            raise ak._errors.index_error(self, carry._data, str(err)) from err
 
         return IndexedArray(nextindex, self._content, parameters=self._parameters)
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
+        cdef Index nextcarry
         if self._backend.known_data and slicestarts.length != self.length_():
             raise ak._errors.index_error(
                 self,
@@ -383,12 +385,12 @@ cdef class IndexedArray(Content):
 
         nextcarry = empty_index64(self.length_(), self._backend.nplike)
         assert (
-            nextcarry.nplike is self._backend.nplike
+            nextcarry._nplike is self._backend.nplike
             and self._index._nplike is self._backend.nplike
         )
         error = kernels.awkward_IndexedArray_getitem_nextcarry(
             self._backend,
-            nextcarry.data,
+            nextcarry._data,
             self._index._data,
             self._index.length_(),
             self._content.length_(),
@@ -400,7 +402,7 @@ cdef class IndexedArray(Content):
         return next._getitem_next_jagged(slicestarts, slicestops, slicecontent, tail)
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         return self._getitem_next_jagged_generic(
             slicestarts, slicestops, slicecontent, tail
@@ -410,8 +412,9 @@ cdef class IndexedArray(Content):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
+        cdef Index nextcarry
         if head is NO_HEAD:
             return self
 
@@ -422,13 +425,13 @@ cdef class IndexedArray(Content):
 
             nextcarry = empty_index64(self._index.length_(), self._backend.nplike)
             assert (
-                nextcarry.nplike is self._backend.nplike
+                nextcarry._nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
             )
             self.maybe_index_error(
                 kernels.awkward_IndexedArray_getitem_nextcarry(
                     self._backend,
-                    nextcarry.data,
+                    nextcarry._data,
                     self._index._data,
                     self._index.length_(),
                     self._content.length_(),
@@ -458,6 +461,8 @@ cdef class IndexedArray(Content):
             raise AssertionError(repr(head))
 
     def project(self, mask=None):
+        cdef Index nextindex
+        cdef Index nextcarry
         if mask is not None:
             if self._backend.known_data and self._index.length_() != mask.length:
                 raise ValueError(
@@ -465,14 +470,14 @@ cdef class IndexedArray(Content):
                 )
             nextindex = Index64.empty(self._index.length_(), self._backend.nplike)
             assert (
-                nextindex.nplike is self._backend.nplike
+                nextindex._nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_overlay_mask(
                     self._backend,
-                    nextindex.data,
+                    nextindex._data,
                     mask.data,
                     self._index._data,
                     self._index.length_(),
@@ -486,13 +491,13 @@ cdef class IndexedArray(Content):
         else:
             nextcarry = Index64.empty(self.length_(), self._backend.nplike)
             assert (
-                nextcarry.nplike is self._backend.nplike
+                nextcarry._nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_getitem_nextcarry(
                     self._backend,
-                    nextcarry.data,
+                    nextcarry._data,
                     self._index._data,
                     self._index.length_(),
                     self._content.length_(),
@@ -541,6 +546,7 @@ cdef class IndexedArray(Content):
         return head, tail
 
     def _reverse_merge(self, other):
+        cdef Index index
         if isinstance(other, EmptyArray):
             return self
 
@@ -563,11 +569,11 @@ cdef class IndexedArray(Content):
         content = other._mergemany([self._content])
 
         # Fill `index` with a range starting at zero, up to `theirlength`
-        assert index.nplike is self._backend.nplike
+        assert index._nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
             kernels.awkward_IndexedArray_fill_count(
                 self._backend,
-                index.data,
+                index._data,
                 0,
                 theirlength,
                 0,
@@ -575,11 +581,11 @@ cdef class IndexedArray(Content):
         )
 
         # Fill remaining indices
-        assert index.nplike is self._backend.nplike
+        assert index._nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
             kernels.awkward_IndexedArray_fill(
                 self._backend,
-                index.data,
+                index._data,
                 theirlength,
                 self.index.data,
                 mylength,
@@ -598,6 +604,7 @@ cdef class IndexedArray(Content):
         )
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
+        cdef Index nextindex
         if len(others) == 0:
             return self
 
@@ -636,13 +643,13 @@ cdef class IndexedArray(Content):
                 contents.append(array.content)
                 array_index = array.index
                 assert (
-                    nextindex.nplike is self._backend.nplike
+                    nextindex._nplike is self._backend.nplike
                     and array_index.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
                     kernels.awkward_IndexedArray_fill(
                         self._backend,
-                        nextindex.data,
+                        nextindex._data,
                         length_so_far,
                         array_index.data,
                         array.length,
@@ -653,11 +660,11 @@ cdef class IndexedArray(Content):
                 length_so_far += array.length
             else:
                 contents.append(array)
-                assert nextindex.nplike is self._backend.nplike
+                assert nextindex._nplike is self._backend.nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_IndexedArray_fill_count(
                         self._backend,
-                        nextindex.data,
+                        nextindex._data,
                         length_so_far,
                         array.length,
                         contentlength_so_far,
@@ -1006,6 +1013,7 @@ cdef class IndexedArray(Content):
         )
 
     def _trim(self) -> Self:
+        cdef Index index
         nplike = self._backend.nplike
 
         if not nplike.known_data or self._index.length_() == 0:

@@ -303,19 +303,21 @@ cdef class UnmaskedArray(Content):
             self._content._getitem_fields(where, only_fields), parameters=None
         )
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
         return UnmaskedArray.simplified(
             self._content._carry(carry, allow_lazy), parameters=self._parameters
         )
 
     def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
+        cdef Index nextcarry
+        cdef Index outindex
         counting = self._backend.nplike.arange(self._content.length_())
         nextcarry = Index64(counting, nplike=self._backend.nplike)
         outindex = Index64(counting, nplike=self._backend.nplike)
         return 0, nextcarry, outindex
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         return UnmaskedArray(
             self._content._getitem_next_jagged(
@@ -328,7 +330,7 @@ cdef class UnmaskedArray(Content):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self

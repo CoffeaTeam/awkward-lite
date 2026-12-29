@@ -120,7 +120,7 @@ class ImplementsApplyAction(Protocol):
         lateral_context: Mapping[str, Any] | None,
         continuation: Callable[[], Content],
         behavior: Mapping | None,
-        backend: Backend,
+        Backend backend,
         options: ApplyActionOptions,
     ) -> Content | None: ...
 
@@ -385,7 +385,7 @@ cdef class Content(Meta):
         form: Form,
         getkey: Callable[[Content, Form, str], str],
         container: MutableMapping[str, Any] | None,
-        backend: Backend,
+        Backend backend,
         byteorder: Literal["<", ">"],
     ) -> tuple[Form, int, Mapping[str, Any]]:
         raise NotImplementedError
@@ -442,13 +442,13 @@ cdef class Content(Meta):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ):
         nexthead, nexttail = head_tail(tail)
         return self._getitem_field(head)._getitem_next(nexthead, nexttail, advanced)
 
     def _getitem_next_fields(
-        self, head: SliceItem, tail: tuple[SliceItem, ...], advanced: Index | None
+        self, head: SliceItem, tail: tuple[SliceItem, ...], Index advanced
     ) -> Content:
         only_fields, not_fields = [], []
         for x in tail:
@@ -462,7 +462,7 @@ cdef class Content(Meta):
         )
 
     def _getitem_next_newaxis(
-        self, tail: tuple[SliceItem, ...], advanced: Index | None
+        self, tail: tuple[SliceItem, ...], Index advanced
     ) -> RegularArray:
         nexthead, nexttail = head_tail(tail)
         return RegularArray(
@@ -470,7 +470,7 @@ cdef class Content(Meta):
         )
 
     def _getitem_next_ellipsis(
-        self, tail: tuple[SliceItem, ...], advanced: Index | None
+        self, tail: tuple[SliceItem, ...], Index advanced
     ) -> Content:
         mindepth, maxdepth = self.minmax_depth
 
@@ -497,10 +497,11 @@ cdef class Content(Meta):
         self,
         head: IndexedOptionArray,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
         raw: Content,
         length: int,
     ) -> RegularArray:
+        cdef Index outindex
         # if this is in a tuple-slice and really should be 0, it will be trimmed later
         length = 1 if length is not unknown_length and length == 0 else length
         index = head.index
@@ -512,13 +513,13 @@ cdef class Content(Meta):
         )
 
         assert (
-            outindex.nplike is self._backend.nplike
+            outindex._nplike is self._backend.nplike
             and index.nplike is self._backend.nplike
         )
         self.maybe_index_error(
             kernels.awkward_missing_repeat(
                 self._backend,
-                outindex.data,
+                outindex._data,
                 index.data,
                 index.length,
                 length,
@@ -535,8 +536,11 @@ cdef class Content(Meta):
         )
 
     def _getitem_next_missing_jagged(
-        self, head: Content, tail, advanced: Index | None, that: Content
+        self, head: Content, tail, Index advanced, that: Content
     ) -> RegularArray:
+        cdef Index outputmask
+        cdef Index starts
+        cdef Index stops
         head = head.to_backend(self._backend)
         jagged = head.content.to_ListOffsetArray64()
         index = head._index
@@ -555,18 +559,18 @@ cdef class Content(Meta):
         assert (
             index.nplike is self._backend.nplike
             and jagged._offsets.nplike is self._backend.nplike
-            and outputmask.nplike is self._backend.nplike
-            and starts.nplike is self._backend.nplike
-            and stops.nplike is self._backend.nplike
+            and outputmask._nplike is self._backend.nplike
+            and starts._nplike is self._backend.nplike
+            and stops._nplike is self._backend.nplike
         )
         self.maybe_index_error(
             kernels.awkward_Content_getitem_next_missing_jagged_getmaskstartstop(
                 self._backend,
                 index.data,
                 jagged._offsets.data,
-                outputmask.data,
-                starts.data,
-                stops.data,
+                outputmask._data,
+                starts._data,
+                stops._data,
                 index.length,
             ),
             head,
@@ -584,8 +588,9 @@ cdef class Content(Meta):
         self,
         head: IndexedOptionArray,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
+        cdef Index headcontent
         assert isinstance(head, IndexedOptionArray)
 
         if advanced is not None:
@@ -645,6 +650,7 @@ cdef class Content(Meta):
         return self._getitem(where, NamedAxis)
 
     def _getitem(self, where, named_axis: Type[NamedAxis] = NamedAxis):
+        cdef Index carry
         # field access is the most common slice by far, and a `str` matches none
         # of the other cases, so test for it first
         if isinstance(where, str):
@@ -938,33 +944,34 @@ cdef class Content(Meta):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         raise NotImplementedError
 
     def _getitem_next_jagged(
         self,
-        slicestarts: Index,
-        slicestops: Index,
+        Index slicestarts,
+        Index slicestops,
         slicecontent: Content,
         tail: tuple[SliceItem, ...],
     ) -> Content:
         raise NotImplementedError
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
         raise NotImplementedError
 
     def _local_index_axis0(self) -> NumpyArray:
+        cdef Index localindex
         localindex = empty_index64(self.length_(), self._backend.nplike)
         self._backend.maybe_kernel_error(
             kernels.awkward_localindex(
                 self._backend,
-                localindex.data,
-                localindex.length,
+                localindex._data,
+                localindex.length_(),
             )
         )
         return NumpyArray(
-            localindex.data, parameters=None, backend=self._backend
+            localindex._data, parameters=None, backend=self._backend
         )
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
@@ -1004,9 +1011,9 @@ cdef class Content(Meta):
         self,
         reducer: ak._reducers.Reducer,
         negaxis: int,
-        starts: Index,
-        shifts: Index | None,
-        offsets: Index | None,
+        Index starts,
+        Index shifts,
+        Index offsets,
         outlength: int,
         mask: bool,
         keepdims: bool,
@@ -1017,9 +1024,9 @@ cdef class Content(Meta):
     def _argsort_next(
         self,
         negaxis: int,
-        starts: Index,
-        shifts: Index | None,
-        offsets: Index | None,
+        Index starts,
+        Index shifts,
+        Index offsets,
         outlength: int,
         ascending: bool,
         stable: bool,
@@ -1029,8 +1036,8 @@ cdef class Content(Meta):
     def _sort_next(
         self,
         negaxis: int,
-        starts: Index,
-        offsets: Index | None,
+        Index starts,
+        Index offsets,
         outlength: int,
         ascending: bool,
         stable: bool,
@@ -1044,6 +1051,9 @@ cdef class Content(Meta):
         recordlookup: list[str] | None,
         parameters: dict | None,
     ):
+        cdef Index tocarryraw
+        cdef Index toindex
+        cdef Index fromindex
         size = self.length_()
         if replacement:
             size = size + (n - 1)
@@ -1079,15 +1089,15 @@ cdef class Content(Meta):
         fromindex = Index64.empty(n, self._backend.nplike, dtype=np.int64)
 
         assert (
-            toindex.nplike is self._backend.nplike
-            and fromindex.nplike is self._backend.nplike
+            toindex._nplike is self._backend.nplike
+            and fromindex._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_RegularArray_combinations_64(
                 self._backend,
-                tocarryraw.data,
-                toindex.data,
-                fromindex.data,
+                tocarryraw._data,
+                toindex._data,
+                fromindex._data,
                 n,
                 replacement,
                 self.length_(),
@@ -1127,8 +1137,8 @@ cdef class Content(Meta):
     def _is_unique(
         self,
         negaxis: AxisMaybeNone,
-        starts: Index,
-        offsets: Index | None,
+        Index starts,
+        Index offsets,
         outlength: int,
     ) -> bool:
         raise NotImplementedError
@@ -1136,13 +1146,14 @@ cdef class Content(Meta):
     def _unique(
         self,
         negaxis: AxisMaybeNone,
-        starts: Index,
-        offsets: Index | None,
+        Index starts,
+        Index offsets,
         outlength: int,
     ):
         raise NotImplementedError
 
     def _pad_none_axis0(self, target: int, clip: bool) -> Content:
+        cdef Index index
         if not clip and (self.length_() is unknown_length or (target < self.length_())):
             index = Index64(
                 self._backend.nplike.arange(self.length_(), dtype=np.int64),
@@ -1152,9 +1163,9 @@ cdef class Content(Meta):
         else:
             index = Index64.empty(target, self._backend.nplike)
 
-            assert index.nplike is self._backend.nplike
+            assert index._nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                kernels.awkward_index_rpad_and_clip_axis0(self._backend, index.data, target, self.length_())
+                kernels.awkward_index_rpad_and_clip_axis0(self._backend, index._data, target, self.length_())
             )
 
         return IndexedOptionArray.simplified(index, self)
@@ -1212,7 +1223,7 @@ cdef class Content(Meta):
             backend = regularize_backend(backend)
         return self._to_backend_array(allow_missing, backend)
 
-    def _to_backend_array(self, allow_missing: bool, backend: Backend):
+    def _to_backend_array(self, allow_missing: bool, Backend backend):
         raise NotImplementedError
 
     def drop_none(self):
@@ -1222,7 +1233,7 @@ cdef class Content(Meta):
         raise NotImplementedError
 
     def _remove_structure(
-        self, backend: Backend, options: RemoveStructureOptions
+        self, Backend backend, options: RemoveStructureOptions
     ) -> list[Content]:
         raise NotImplementedError
 
@@ -1417,7 +1428,7 @@ cdef class Content(Meta):
         else:
             return self._to_backend(backend)
 
-    def _to_backend(self, backend: Backend) -> Self:
+    def _to_backend(self, Backend backend) -> Self:
         raise NotImplementedError
 
     def materialize(self, type_: type = MaterializableArray) -> Self:

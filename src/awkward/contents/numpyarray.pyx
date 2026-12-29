@@ -67,6 +67,7 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
     """Turn the local positions in ``nextcarry``, which an argsort kernel
     computed without the missing values that an option node above removed,
     into positions that count those missing values, in place."""
+    cdef Index parents
     # awkward_NumpyArray_rearrange_shifted's phase-2 loop walks
     # `shifts.length` (independent of the bin count), and for each
     # shift index it reads parents[i] to find the outer bin. We
@@ -88,7 +89,7 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
         nextcarry.nplike is nplike
         and shifts.nplike is nplike
         and offsets.nplike is nplike
-        and parents.nplike is nplike
+        and parents._nplike is nplike
         and starts.nplike is nplike
     )
     backend.maybe_kernel_error(
@@ -99,7 +100,7 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
             shifts.length,
             offsets.data,
             outlength,
-            parents.data,
+            parents._data,
             starts.data,
         )
     )
@@ -351,7 +352,7 @@ cdef class NumpyArray(Content):
         form: Form,
         getkey: Callable[[Content, Form, str], str],
         container: MutableMapping[str, ArrayLike],
-        backend: Backend,
+        Backend backend,
         byteorder: str,
     ):
         assert isinstance(form, self.form_cls)
@@ -494,16 +495,16 @@ cdef class NumpyArray(Content):
             return self._getitem_range(0, 0)
         raise ak._errors.index_error(self, where, "not an array of records")
 
-    def _carry(self, carry: Index, allow_lazy: bool) -> Content:
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
         assert isinstance(carry, Index)
         try:
-            nextdata = self._data[carry.data]
+            nextdata = self._data[carry._data]
         except IndexError as err:
-            raise ak._errors.index_error(self, carry.data, str(err)) from err
+            raise ak._errors.index_error(self, carry._data, str(err)) from err
         return trusted_numpyarray(nextdata, self._parameters, self._backend)
 
     def _getitem_next_jagged(
-        self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
         if self._data.ndim == 1:
             raise ak._errors.index_error(
@@ -523,7 +524,7 @@ cdef class NumpyArray(Content):
         self,
         head: SliceItem | tuple,
         tail: tuple[SliceItem, ...],
-        advanced: Index | None,
+        Index advanced,
     ) -> Content:
         if head is NO_HEAD:
             return self
@@ -565,7 +566,7 @@ cdef class NumpyArray(Content):
                 where = (slice(None), head.data, *rawtail)
             else:
                 where = (
-                    self._backend.nplike.asarray(advanced.data),
+                    self._backend.nplike.asarray(advanced._data),
                     head.data,
                     *rawtail,
                 )
@@ -727,13 +728,16 @@ cdef class NumpyArray(Content):
         return True if is_equal[0] == 1 else False
 
     def _as_unique_strings(self, offsets):
+        cdef Index outoffsets
+        cdef Index outlength
+        cdef Index nextoffsets
         offsets = Index64(offsets.data, nplike=offsets.nplike)
         outoffsets = Index64.empty(offsets.length, nplike=self._backend.nplike)
         out = self._backend.nplike.empty(self.shape[0], dtype=self.dtype)
 
         assert (
             offsets.nplike is self._backend.nplike
-            and outoffsets.nplike is self._backend.nplike
+            and outoffsets._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_NumpyArray_sort_asstrings_uint8(
@@ -742,7 +746,7 @@ cdef class NumpyArray(Content):
                 self._data,
                 offsets.data,
                 offsets.length,
-                outoffsets.data,
+                outoffsets._data,
                 True,
                 False,
             )
@@ -751,18 +755,18 @@ cdef class NumpyArray(Content):
         outlength = Index64.empty(1, self._backend.nplike)
         nextoffsets = Index64.empty(offsets.length, self._backend.nplike)
         assert (
-            outoffsets.nplike is self._backend.nplike
-            and nextoffsets.nplike is self._backend.nplike
-            and outlength.nplike is self._backend.nplike
+            outoffsets._nplike is self._backend.nplike
+            and nextoffsets._nplike is self._backend.nplike
+            and outlength._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_NumpyArray_unique_strings(
                 self._backend,
                 out,
-                outoffsets.data,
+                outoffsets._data,
                 offsets.length,
-                nextoffsets.data,
-                outlength.data,
+                nextoffsets._data,
+                outlength._data,
             )
         )
         out2 = NumpyArray(out, parameters=self._parameters, backend=self._backend)
@@ -813,6 +817,11 @@ cdef class NumpyArray(Content):
                 return out.length is not unknown_length and out.length == self.length_()
 
     def _unique(self, negaxis, starts, offsets, outlength):
+        cdef Index offsets_local
+        cdef Index nextlength
+        cdef Index compact_offsets
+        cdef Index nextoffsets
+        cdef Index outoffsets
         if self.shape[0] is not unknown_length and self.shape[0] == 0:
             return self
 
@@ -840,21 +849,21 @@ cdef class NumpyArray(Content):
             offsets_local[1] = self._data.size
             dtype = self._sorting_kernel_dtype()
             out = self._backend.nplike.empty(self._data.size, dtype=dtype)
-            assert offsets_local.nplike is self._backend.nplike
+            assert offsets_local._nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
                 kernels.awkward_sort(
                     self._backend,
                     out,
                     contiguous_self._data,
                     offsets_local[1],
-                    offsets_local.data,
+                    offsets_local._data,
                     2,
                     True,
                     False,
                 )
             )
             nextlength = Index64.empty(1, self._backend.nplike)
-            assert nextlength.nplike is self._backend.nplike
+            assert nextlength._nplike is self._backend.nplike
             out = self._backend.nplike.unique_values(out)
             nextlength[0] = out.size
 
@@ -895,12 +904,12 @@ cdef class NumpyArray(Content):
             keep[1:] = offsets.data[1:] != offsets.data[:-1]
             compact_data = offsets.data[keep]
             compact_offsets = Index64(compact_data, nplike=nplike)
-            compact_offsets_length = compact_offsets.length
+            compact_offsets_length = compact_offsets.length_()
 
             out = nplike.empty(self.length_(), dtype=self.dtype)
             dtype = self._sorting_kernel_dtype()
             is_complex = self.dtype.kind == "c"
-            assert compact_offsets.nplike is self._backend.nplike
+            assert compact_offsets._nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
                 _sort(
                     self._backend,
@@ -908,7 +917,7 @@ cdef class NumpyArray(Content):
                     out.view(dtype),
                     self._data.view(dtype),
                     self.shape[0],
-                    compact_offsets.data,
+                    compact_offsets._data,
                     compact_offsets_length,
                     True,
                     False,
@@ -919,48 +928,48 @@ cdef class NumpyArray(Content):
                 compact_offsets_length, self._backend.nplike
             )
             assert (
-                compact_offsets.nplike is self._backend.nplike
-                and nextoffsets.nplike is self._backend.nplike
+                compact_offsets._nplike is self._backend.nplike
+                and nextoffsets._nplike is self._backend.nplike
             )
             ranges = out.view(dtype)
             if out.dtype == np.bool_:
                 error = kernels.awkward_unique_ranges_bool(
                     self._backend,
                     ranges,
-                    compact_offsets.data,
+                    compact_offsets._data,
                     compact_offsets_length,
-                    nextoffsets.data,
+                    nextoffsets._data,
                 )
             elif is_complex:
                 error = kernels.awkward_unique_ranges_complex(
                     self._backend,
                     ranges,
-                    compact_offsets.data,
+                    compact_offsets._data,
                     compact_offsets_length,
-                    nextoffsets.data,
+                    nextoffsets._data,
                 )
             else:
                 error = kernels.awkward_unique_ranges(
                     self._backend,
                     ranges,
-                    compact_offsets.data,
+                    compact_offsets._data,
                     compact_offsets_length,
-                    nextoffsets.data,
+                    nextoffsets._data,
                 )
             self._backend.maybe_kernel_error(error)
 
             outoffsets = Index64.empty(starts.length + 1, self._backend.nplike)
             assert (
-                outoffsets.nplike is self._backend.nplike
-                and nextoffsets.nplike is self._backend.nplike
+                outoffsets._nplike is self._backend.nplike
+                and nextoffsets._nplike is self._backend.nplike
                 and starts.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_unique_offsets(
                     self._backend,
-                    outoffsets.data,
-                    nextoffsets.length,
-                    nextoffsets.data,
+                    outoffsets._data,
+                    nextoffsets.length_(),
+                    nextoffsets._data,
                     starts.data,
                     starts.length,
                 )
@@ -973,6 +982,7 @@ cdef class NumpyArray(Content):
     def _argsort_next(
         self, negaxis, starts, shifts, offsets, outlength, ascending, stable
     ):
+        cdef Index nextcarry
         if len(self.shape) != 1:
             return self.to_RegularArray()._argsort_next(
                 negaxis, starts, shifts, offsets, outlength, ascending, stable
@@ -991,14 +1001,14 @@ cdef class NumpyArray(Content):
             dtype = self._sorting_kernel_dtype()
             nextcarry = Index64.empty(self.length_(), self._backend.nplike)
             assert (
-                nextcarry.nplike is self._backend.nplike
+                nextcarry._nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 _argsort(
                     self._backend,
                     self.dtype.kind == "c",
-                    nextcarry.data,
+                    nextcarry._data,
                     self._data.view(dtype),
                     self.length_(),
                     offsets.data,
@@ -1012,7 +1022,7 @@ cdef class NumpyArray(Content):
                 _argsort_rearrange_shifted(
                     self._backend, nextcarry, shifts, offsets, outlength, starts
                 )
-            out = NumpyArray(nextcarry.data, parameters=None, backend=self._backend)
+            out = NumpyArray(nextcarry._data, parameters=None, backend=self._backend)
             return out
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
@@ -1078,6 +1088,7 @@ cdef class NumpyArray(Content):
         keepdims,
         behavior,
     ):
+        cdef Index outmask
         if self._data.ndim > 1:
             return self.to_RegularArray()._reduce_next(
                 reducer,
@@ -1123,13 +1134,13 @@ cdef class NumpyArray(Content):
         if mask:
             outmask = Index8.empty(outlength, self._backend.nplike)
             assert (
-                outmask.nplike is self._backend.nplike
+                outmask._nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_NumpyArray_reduce_mask_ByteMaskedArray_64(
                     self._backend,
-                    outmask.data,
+                    outmask._data,
                     offsets.data,
                     outlength,
                 )
@@ -1252,7 +1263,7 @@ cdef class NumpyArray(Content):
         )
 
     def _remove_structure(
-        self, backend: Backend, options: RemoveStructureOptions
+        self, Backend backend, options: RemoveStructureOptions
     ) -> list[Content]:
         if options["keepdims"]:
             shape = (1,) * (self._data.ndim - 1) + (-1,)
@@ -1360,7 +1371,7 @@ cdef class NumpyArray(Content):
 
         return out
 
-    def _to_backend(self, backend: Backend) -> Self:
+    def _to_backend(self, Backend backend) -> Self:
         return NumpyArray(
             self._raw(backend.nplike),
             parameters=self._parameters,

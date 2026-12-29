@@ -107,6 +107,7 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     Raises a ValueError if an invalid-style index is used, and a TypeError if an invalid
     index item type is given.
     """
+    cdef Index current
     # First identify which items need to be broadcast
     broadcastable_index = []
     broadcastable = []
@@ -175,7 +176,7 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
             if len(x.shape) == 1:
                 current = Index64(nplike.nonzero(x)[0])
                 prepared.append(current)
-                prepared[-1].metadata["shape"] = current.data.shape
+                prepared[-1].metadata["shape"] = current._data.shape
             else:
                 for w in nplike.nonzero(x):
                     prepared.append(Index64(w))
@@ -502,6 +503,7 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
 
     Normalise boolean mask advanced indices into integer advanced indices.
     """
+    cdef Index nextcarry
 
     cdef Backend item_backend = item._backend
     cdef Index offsets
@@ -523,21 +525,21 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
 
             # bool and int8 have the same width, so this is a view, not a copy
             mask_data = nplike.ascontiguousarray(flat_mask._data).view(np.int8)
-            nextoffsets = Index64.empty(offsets.length, nplike)
+            nextoffsets = Index64.empty(offsets.length_(), nplike)
             carrylength = nplike.index_as_shape_item(nplike.count_nonzero(mask_data))
             nextcarry = Index64.empty(carrylength, nplike)
             item_backend.maybe_kernel_error(
                 kernels.awkward_ListOffsetArray_getitem_boolmask(
                     item_backend,
                     nextoffsets.data,
-                    nextcarry.data,
+                    nextcarry._data,
                     mask_data,
-                    offsets.data,
+                    offsets._data,
                     item.length,
                     carrylength,
                 )
             )
-            nextcontent = nextcarry.data
+            nextcontent = nextcarry._data
 
         else:
             item._touch_data(recursive=False)

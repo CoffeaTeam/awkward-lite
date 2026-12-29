@@ -13,6 +13,7 @@ import weakref
 
 import numpy as np
 import pytest
+from awkward._namedaxis import NamedAxesWithDims
 from awkward._nplikes.numpy import Numpy
 
 import awkward as ak
@@ -219,6 +220,35 @@ def test_methods_can_be_replaced(monkeypatch):
     picked = records[[2, 0]]
     assert (picked.x + picked.x).to_list() == [6.0, 2.0]
     assert set(calls) == {"_carry", "project"}
+
+
+def test_broadcast_scalars_with_multidimensional_layouts():
+    layout = ak.contents.NumpyArray(np.arange(6).reshape(2, 3))
+    out = ak.where(ak.Array(layout) > 1, ak.Array(layout), 0)
+    assert out.to_list() == [[0, 0, 2], [3, 4, 5]]
+
+
+def test_error_message_names_scalars():
+    with pytest.raises(ValueError, match=r"cannot broadcast: .*ListOffsetArray.*int"):
+        inputs = [ak.to_layout(["a", "b"]), 1]
+        ak._broadcasting.broadcast_and_apply(
+            inputs,
+            lambda inputs, **kwargs: None,
+            *NamedAxesWithDims.prepare_contexts(inputs),
+        )
+
+
+def test_only_what_is_needed_is_touched():
+    # without a length of the record, its fields must not be asked for theirs
+    form = ak.forms.from_type(
+        ak.types.from_datashape("{x: var * int64}", highlevel=False)
+    )
+    layout, report = ak.typetracer.typetracer_with_report(
+        ak.forms.form_with_unique_keys(form, ("root",))
+    )
+    ak.Array(layout).x  # noqa: B018
+    assert report.shape_touched == []
+    assert report.data_touched == []
 
 
 def test_no_reference_cycles():

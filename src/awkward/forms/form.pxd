@@ -4,7 +4,8 @@ from awkward._meta.meta cimport Meta
 
 
 cdef class Form(Meta):
-    cdef readonly object _form_key
+    # it can be changed, so it is only used with a lock; see `form_key`
+    cdef object key
 
     cdef int init(self, object parameters, object form_key) except -1
 

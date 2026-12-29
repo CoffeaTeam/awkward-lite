@@ -577,9 +577,10 @@ cdef list numpy_to_regular(list inputs):
         if isinstance(content, Content):
             x = <Content>content
             if x.flags & IS_NUMPY and x.leaf_ndim() != 1:
+                # (`x` is typed, and so it would be in this list comprehension)
                 return [
-                    x.to_RegularArray() if isinstance(x, NumpyArray) else x
-                    for x in inputs
+                    y.to_RegularArray() if isinstance(y, NumpyArray) else y
+                    for y in inputs
                 ]
     return inputs
 
@@ -699,7 +700,7 @@ cdef tuple broadcast_any(Step step):
     else:
         raise ValueError(
             "cannot broadcast: {}{}".format(
-                ", ".join([repr(type(x)) for x in step.inputs]),
+                ", ".join([repr(type(y)) for y in step.inputs]),
                 in_function(step.options),
             )
         )

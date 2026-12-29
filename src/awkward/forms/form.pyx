@@ -415,20 +415,24 @@ cdef class Form(Meta):
             )
 
         self._parameters = parameters
-        self._form_key = form_key
+        self.key = form_key
         return 0
 
     @property
     def form_key(self):
         with cython.critical_section(self):
-            return self._form_key
+            return self.key
+
+    @property
+    def _form_key(self):
+        return self.form_key
 
     @form_key.setter
     def form_key(self, value):
         if value is not None and not isinstance(value, str):
             raise TypeError("form_key must be None or a string")
         with cython.critical_section(self):
-            self._form_key = value
+            self.key = value
 
     def __str__(self):
         return json.dumps(self.to_dict(verbose=False), indent=4)

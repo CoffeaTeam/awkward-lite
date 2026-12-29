@@ -332,7 +332,7 @@ cdef class Content(Meta):
         )
 
     def __iter__(self):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot iterate on an array without concrete data")
 
         for i in range(len(self)):
@@ -441,7 +441,7 @@ cdef class Content(Meta):
         jagged = head.content.to_ListOffsetArray64()
         index = head._index
         content = that._getitem_at(0)
-        if self._backend.nplike.known_data and content.length < index.length:
+        if self._backend.known_data and content.length < index.length:
             raise ak._errors.index_error(
                 self,
                 head,
@@ -496,7 +496,7 @@ cdef class Content(Meta):
             )
 
         if isinstance(head.content, ak.contents.ListOffsetArray):
-            if self._backend.nplike.known_data and self.length != 1:
+            if self._backend.known_data and self.length_() != 1:
                 raise NotImplementedError("reached a not-well-considered code path")
             return self._getitem_next_missing_jagged(head, tail, advanced, self)
 
@@ -560,7 +560,7 @@ cdef class Content(Meta):
         elif isinstance(where, slice) and where.step is None:
             # Ensure that start, stop are non-negative!
             start, stop, _, _ = self._backend.nplike.derive_slice_for_length(
-                normalize_slice(where, nplike=self._backend.nplike), self.length
+                normalize_slice(where, nplike=self._backend.nplike), self.length_()
             )
             return self._getitem_range(start, stop)
 
@@ -853,7 +853,7 @@ cdef class Content(Meta):
         raise NotImplementedError
 
     def _local_index_axis0(self) -> NumpyArray:
-        localindex = Index64.empty(self.length, self._backend.nplike)
+        localindex = Index64.empty(self.length_(), self._backend.nplike)
         self._backend.maybe_kernel_error(
             kernels.awkward_localindex(
                 self._backend,
@@ -942,7 +942,7 @@ cdef class Content(Meta):
         recordlookup: list[str] | None,
         parameters: dict | None,
     ):
-        size = self.length
+        size = self.length_()
         if replacement:
             size = size + (n - 1)
         thisn = n
@@ -970,7 +970,7 @@ cdef class Content(Meta):
                 dtype=np.int64,
             )
             tocarry.append(ptr)
-            if self._backend.nplike.known_data:
+            if self._backend.known_data:
                 tocarryraw[i] = ptr.ptr
 
         toindex = Index64.empty(n, self._backend.nplike, dtype=np.int64)
@@ -988,7 +988,7 @@ cdef class Content(Meta):
                 fromindex.data,
                 n,
                 replacement,
-                self.length,
+                self.length_(),
                 1,
             )
         )
@@ -999,7 +999,7 @@ cdef class Content(Meta):
                 ak.contents.IndexedArray.simplified(ptr, self, parameters=None)
             )
             length = contents[-1].length
-        assert not (length is ak._util.UNSET and self._backend.nplike.known_data)
+        assert not (length is ak._util.UNSET and self._backend.known_data)
         return ak.contents.RecordArray(
             contents, recordlookup, length, parameters=parameters, backend=self._backend
         )
@@ -1041,9 +1041,9 @@ cdef class Content(Meta):
         raise NotImplementedError
 
     def _pad_none_axis0(self, target: int, clip: bool) -> Content:
-        if not clip and (self.length is unknown_length or (target < self.length)):
+        if not clip and (self.length_() is unknown_length or (target < self.length_())):
             index = Index64(
-                self._backend.nplike.arange(self.length, dtype=np.int64),
+                self._backend.nplike.arange(self.length_(), dtype=np.int64),
                 nplike=self._backend.nplike,
             )
 
@@ -1052,7 +1052,7 @@ cdef class Content(Meta):
 
             assert index.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                kernels.awkward_index_rpad_and_clip_axis0(self._backend, index.data, target, self.length)
+                kernels.awkward_index_rpad_and_clip_axis0(self._backend, index.data, target, self.length_())
             )
 
         return ak.contents.IndexedOptionArray.simplified(index, self)
@@ -1078,7 +1078,7 @@ cdef class Content(Meta):
             pyarrow,
             None,
             None,
-            self.length,
+            self.length_(),
             {
                 "list_to32": list_to32,
                 "string_to32": string_to32,
@@ -1201,8 +1201,8 @@ cdef class Content(Meta):
 
         if overloaded:
             array = wrap_layout(self, behavior=behavior)
-            out = [None] * self.length
-            for i in range(self.length):
+            out = [None] * self.length_()
+            for i in range(self.length_()):
                 out[i] = array[i]
                 if isinstance(out[i], (ak.highlevel.Array, ak.highlevel.Record)):
                     out[i] = out[i]._layout._to_list(behavior, json_conversions)
@@ -1358,9 +1358,9 @@ cdef class Content(Meta):
         return (
             self.__class__ is other.__class__
             and (
-                self.length is unknown_length
+                self.length_() is unknown_length
                 or other.length is unknown_length
-                or self.length == other.length
+                or self.length_() == other.length
             )
             and compare_parameters(self._parameters, other._parameters)
         )

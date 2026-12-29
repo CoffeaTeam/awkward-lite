@@ -456,7 +456,7 @@ cdef class EmptyArray(Content):
         return self
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
         return []
 

@@ -248,10 +248,16 @@ cdef class NumpyArray(Content):
         self._data = backend.nplike.asarray(data)
         self.real = type(self._data) is cnp.ndarray
 
-        dtype_to_primitive(self._data.dtype)
+        # booleans and common numbers are allowed
+        if not (
+            self.real
+            and cnp.PyArray_TYPE(<cnp.ndarray>self._data) <= cnp.NPY_DOUBLE
+            and cnp.PyArray_ISNOTSWAPPED(<cnp.ndarray>self._data)
+        ):
+            dtype_to_primitive(self._data.dtype)
 
         # `ndim` rather than the shape: a virtual array's shape may be unknown
-        if self._data.ndim == 0:
+        if self.leaf_ndim() == 0:
             raise TypeError(
                 f"{type(self).__name__} 'data' must be an array, not a scalar: {data!r}"
             )
@@ -362,11 +368,11 @@ cdef class NumpyArray(Content):
         )
 
     def _touch_data(self, recursive: bool):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._data.touch_data()
 
     def _touch_shape(self, recursive: bool):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._data.touch_shape()
 
     def __repr__(self):
@@ -446,7 +452,7 @@ cdef class NumpyArray(Content):
         return is_virtual
 
     cpdef object _getitem_at(self, object where):
-        if not self._backend.nplike.known_data and len(self._data.shape) == 1:
+        if not self._backend.known_data and len(self._data.shape) == 1:
             self._touch_data(recursive=False)
             return TypeTracerArray._new(self._data.dtype, shape=())
 
@@ -774,7 +780,7 @@ cdef class NumpyArray(Content):
             )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self.length is not unknown_length and self.length == 0:
+        if self.length_() is not unknown_length and self.length_() == 0:
             return True
         elif len(self.shape) != 1:
             return self.to_RegularArray()._is_unique(
@@ -794,13 +800,13 @@ cdef class NumpyArray(Content):
             out = self._unique(negaxis, starts, offsets, outlength)
             if isinstance(out, ak.contents.ListOffsetArray):
                 # Without known data (typetracer), uniqueness cannot be determined.
-                if not self._backend.nplike.known_data:
+                if not self._backend.known_data:
                     return False
                 # The content buffer retains its original allocation after
                 # compaction; only the final offset counts the kept values.
                 return bool(out.offsets[-1] == offsets[-1] - offsets[0])
             else:
-                return out.length is not unknown_length and out.length == self.length
+                return out.length is not unknown_length and out.length == self.length_()
 
     def _unique(self, negaxis, starts, offsets, outlength):
         if self.shape[0] is not unknown_length and self.shape[0] == 0:
@@ -887,7 +893,7 @@ cdef class NumpyArray(Content):
             compact_offsets = ak.index.Index64(compact_data, nplike=nplike)
             compact_offsets_length = compact_offsets.length
 
-            out = nplike.empty(self.length, dtype=self.dtype)
+            out = nplike.empty(self.length_(), dtype=self.dtype)
             dtype = self._sorting_kernel_dtype()
             is_complex = self.dtype.kind == "c"
             assert compact_offsets.nplike is self._backend.nplike
@@ -979,7 +985,7 @@ cdef class NumpyArray(Content):
             offsets_length = offsets.length
 
             dtype = self._sorting_kernel_dtype()
-            nextcarry = ak.index.Index64.empty(self.length, self._backend.nplike)
+            nextcarry = ak.index.Index64.empty(self.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
@@ -990,7 +996,7 @@ cdef class NumpyArray(Content):
                     self.dtype.kind == "c",
                     nextcarry.data,
                     self._data.view(dtype),
-                    self.length,
+                    self.length_(),
                     offsets.data,
                     offsets_length,
                     ascending,
@@ -1024,7 +1030,7 @@ cdef class NumpyArray(Content):
             offsets_length = offsets.length
 
             dtype = self._sorting_kernel_dtype()
-            out = self._backend.nplike.empty(self.length, dtype=self.dtype)
+            out = self._backend.nplike.empty(self.length_(), dtype=self.dtype)
             assert offsets.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
                 _sort(
@@ -1126,7 +1132,7 @@ cdef class NumpyArray(Content):
             )
             out = ak.contents.ByteMaskedArray(outmask, out, False, parameters=None)
         if keepdims:
-            out = ak.contents.RegularArray(out, 1, self.length, parameters=None)
+            out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
 
         return out
 
@@ -1152,7 +1158,7 @@ cdef class NumpyArray(Content):
         if posaxis is not None and posaxis + 1 != depth:
             raise AxisError(f"axis={axis} exceeds the depth of this array ({depth})")
         if not clip:
-            if self.length is unknown_length or target < self.length:
+            if self.length_() is unknown_length or target < self.length_():
                 return self
             else:
                 return self._pad_none(target, axis, depth, clip=True)
@@ -1304,7 +1310,7 @@ cdef class NumpyArray(Content):
         return self.to_contiguous().to_RegularArray()
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         if self.parameter("__array__") == "byte":
@@ -1338,7 +1344,7 @@ cdef class NumpyArray(Content):
                             ),
                         ],
                         [complex_real_string, complex_imag_string],
-                        self.length,
+                        self.length_(),
                         parameters=self._parameters,
                         backend=self._backend,
                     )._to_list(behavior, json_conversions)
@@ -1415,7 +1421,7 @@ cdef class NumpyArray(Content):
                 self.dtype == other.dtype
                 # Contents agree
                 and (
-                    not self._backend.nplike.known_data
+                    not self._backend.known_data
                     or self._backend.nplike.array_equal(self.data, other.data)
                 )
                 # Shapes agree

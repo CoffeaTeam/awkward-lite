@@ -6,7 +6,13 @@ from __future__ import annotations
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_UNION, Meta, allow_patching
 from awkward.contents.content cimport Content
-from awkward.index cimport Index, Index8, Index64
+from awkward.index cimport (
+    INDEX8,
+    INDEX_32_OR_64,
+    Index,
+    Index64,
+    Index8,
+)
 
 import copy
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
@@ -128,20 +134,12 @@ cdef class UnionArray(Content):
         return self._tags.maybe_length()
 
     def __init__(self, tags, index, contents, *, parameters=None):
-        if not (isinstance(tags, Index) and tags.dtype == np.dtype(np.int8)):
+        if not (isinstance(tags, Index) and (<Index>tags).tag == INDEX8):
             raise TypeError(
                 f"{type(self).__name__} 'tags' must be an Index with dtype=int8, not {tags!r}"
             )
 
-        if not (
-            isinstance(index, Index)
-            and index.dtype
-            in (
-                np.dtype(np.int32),
-                np.dtype(np.uint32),
-                np.dtype(np.int64),
-            )
-        ):
+        if not (isinstance(index, Index) and (<Index>index).tag & INDEX_32_OR_64):
             raise TypeError(
                 f"{type(self).__name__} 'index' must be an Index with dtype in (int32, uint32, int64), "
                 f"not {index!r}"
@@ -567,8 +565,8 @@ cdef class UnionArray(Content):
         return self._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
-        if isinstance(self._tags.data, PlaceholderArray) or isinstance(
-            self._index.data, PlaceholderArray
+        if isinstance(self._tags._data, PlaceholderArray) or isinstance(
+            self._index._data, PlaceholderArray
         ):
             return True
         for content in self._contents:
@@ -578,12 +576,12 @@ cdef class UnionArray(Content):
 
     def _is_getitem_at_virtual(self) -> bool:
         is_virtual_tags = (
-            isinstance(self._tags.data, VirtualNDArray)
-            and not self._tags.data.is_materialized
+            isinstance(self._tags._data, VirtualNDArray)
+            and not self._tags._data.is_materialized
         )
         is_virtual_index = (
-            isinstance(self._index.data, VirtualNDArray)
-            and not self._index.data.is_materialized
+            isinstance(self._index._data, VirtualNDArray)
+            and not self._index._data.is_materialized
         )
         is_virtual = is_virtual_tags or is_virtual_index
         if is_virtual:
@@ -594,25 +592,25 @@ cdef class UnionArray(Content):
         return False
 
     cpdef object _getitem_at(self, object where):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
             return OneOf([x._getitem_at(where) for x in self._contents])
 
         if where < 0:
-            where += self.length
-        if self._backend.nplike.known_data and not 0 <= where < self.length:
+            where += self.length_()
+        if self._backend.known_data and not 0 <= where < self.length_():
             raise ak._errors.index_error(self, where)
         tag, index = self._tags[where], self._index[where]
         return self._contents[tag]._getitem_at(index)
 
     cpdef Content _getitem_range(self, object start, object stop):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
             return self
 
         # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
         # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (start == 0 and stop == self.length):
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
             return self
 
         return UnionArray(
@@ -647,7 +645,7 @@ cdef class UnionArray(Content):
 
         try:
             nexttags = self._tags[carry.data]
-            nextindex = self._index[: self._tags.length][carry.data]
+            nextindex = self._index[: self._tags.length_()][carry.data]
         except IndexError as err:
             raise ak._errors.index_error(self, carry.data, str(err)) from err
 
@@ -665,10 +663,10 @@ cdef class UnionArray(Content):
                 tag_for_missing = i
                 break
 
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
-            nexttags = self._tags.data
-            nextindex = self._index.data
+            nexttags = self._tags._data
+            nextindex = self._index._data
             contents = []
             for tag, content in enumerate(self._contents):
                 if tag == tag_for_missing:
@@ -688,12 +686,12 @@ cdef class UnionArray(Content):
             carry_data = index.raw(self._backend.nplike).copy()
             is_missing = carry_data < 0
 
-            if self._tags.length != 0:
+            if self._tags.length_() != 0:
                 # but the missing values will temporarily use 0 as a placeholder
                 carry_data[is_missing] = 0
                 try:
-                    nexttags = self._tags.data[carry_data]
-                    nextindex = self._index.data[: self._tags.length][carry_data]
+                    nexttags = self._tags._data[carry_data]
+                    nextindex = self._index._data[: self._tags.length_()][carry_data]
                 except IndexError as err:
                     raise ak._errors.index_error(self, carry_data, str(err)) from err
 
@@ -735,25 +733,25 @@ cdef class UnionArray(Content):
         )
 
     def project(self, index):
-        lentags = self._tags.length
+        lentags = self._tags.length_()
         assert (
-            self._index.length is unknown_length or lentags is unknown_length
-        ) or self._index.length >= lentags
+            self._index.length_() is unknown_length or lentags is unknown_length
+        ) or self._index.length_() >= lentags
         lenout = ak.index.Index64.empty(1, self._backend.nplike)
         tmpcarry = ak.index.Index64.empty(lentags, self._backend.nplike)
         assert (
             lenout.nplike is self._backend.nplike
             and tmpcarry.nplike is self._backend.nplike
-            and self._tags.nplike is self._backend.nplike
-            and self._index.nplike is self._backend.nplike
+            and self._tags._nplike is self._backend.nplike
+            and self._index._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_UnionArray_project(
                 self._backend,
                 lenout.data,
                 tmpcarry.data,
-                self._tags.data,
-                self._index.data,
+                self._tags._data,
+                self._index._data,
                 lentags,
                 index,
             )
@@ -936,17 +934,17 @@ cdef class UnionArray(Content):
                 total_length = ak.index.Index64.empty(1, nplike=self._backend.nplike)
                 assert (
                     total_length.nplike is self._backend.nplike
-                    and self._tags.nplike is self._backend.nplike
-                    and self._index.nplike is self._backend.nplike
+                    and self._tags._nplike is self._backend.nplike
+                    and self._index._nplike is self._backend.nplike
                 )
                 if self._backend.nplike == Numpy.instance():
                     self._backend.maybe_kernel_error(
                         kernels.awkward_UnionArray_flatten_length(
                             self._backend,
                             total_length.data,
-                            self._tags.data,
-                            self._index.data,
-                            self._tags.length,
+                            self._tags._data,
+                            self._index._data,
+                            self._tags.length_(),
                             offsetsraws,
                         )
                     )
@@ -958,15 +956,15 @@ cdef class UnionArray(Content):
                     total_length[0], nplike=self._backend.nplike
                 )
                 tooffsets = ak.index.Index64.empty(
-                    self._tags.length + 1, nplike=self._backend.nplike
+                    self._tags.length_() + 1, nplike=self._backend.nplike
                 )
 
                 assert (
                     totags.nplike is self._backend.nplike
                     and toindex.nplike is self._backend.nplike
                     and tooffsets.nplike is self._backend.nplike
-                    and self._tags.nplike is self._backend.nplike
-                    and self._index.nplike is self._backend.nplike
+                    and self._tags._nplike is self._backend.nplike
+                    and self._index._nplike is self._backend.nplike
                 )
                 if self._backend.nplike == Numpy.instance():
                     self._backend.maybe_kernel_error(
@@ -975,9 +973,9 @@ cdef class UnionArray(Content):
                             totags.data,
                             toindex.data,
                             tooffsets.data,
-                            self._tags.data,
-                            self._index.data,
-                            self._tags.length,
+                            self._tags._data,
+                            self._index._data,
+                            self._tags.length_(),
                             offsetsraws,
                         )
                     )
@@ -1025,7 +1023,7 @@ cdef class UnionArray(Content):
 
     def _reverse_merge(self, other):
         theirlength = other.length
-        mylength = self.length
+        mylength = self.length_()
 
         tags = ak.index.Index8.empty(
             theirlength + mylength,
@@ -1321,7 +1319,7 @@ cdef class UnionArray(Content):
         )
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
-        if self.length is not unknown_length and self.length == 0:
+        if self.length_() is not unknown_length and self.length_() == 0:
             return self
 
         simplified = type(self).simplified(
@@ -1358,11 +1356,11 @@ cdef class UnionArray(Content):
         raise ValueError(f"cannot call ak.{reducer.name} on an irreducible UnionArray")
 
     def _validity_error(self, path):
-        if self._backend.nplike.known_data and self.index.length < self.tags.length:
+        if self._backend.known_data and self.index.length < self.tags.length:
             return f"at {path} ({type(self)!r}): len(index) < len(tags)"
 
         lencontents = self._backend.nplike.empty(len(self.contents), dtype=np.int64)
-        if self._backend.nplike.known_data:
+        if self._backend.known_data:
             for j, _content_j in enumerate(self._contents):
                 lencontents[j] = _content_j.length
 
@@ -1523,7 +1521,7 @@ cdef class UnionArray(Content):
         out = []
 
         # typetracer
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
             # just flatten, ignore order, tags, index
             for c in self._contents:
@@ -1531,10 +1529,10 @@ cdef class UnionArray(Content):
             return out
 
         # backends with concrete data
-        for i in range(self._tags.length):
+        for i in range(self._tags.length_()):
             content = (
                 self._contents[self._tags[i]]
-                ._carry(ak.index.Index(self._index.data[i]), False)
+                ._carry(ak.index.Index(self._index._data[i]), False)
                 ._remove_structure(backend, options)
             )
             out.extend(content)
@@ -1602,8 +1600,8 @@ cdef class UnionArray(Content):
 
     def _to_packed(self, recursive: bool = True) -> Self:
         nplike = self._backend.nplike
-        tags = self._tags.data
-        original_index = index = self._index.data[
+        tags = self._tags._data
+        original_index = index = self._index._data[
             : nplike.shape_item_as_index(tags.shape[0])
         ]
 
@@ -1638,7 +1636,7 @@ cdef class UnionArray(Content):
         )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         out = self._to_list_custom(behavior, json_conversions)

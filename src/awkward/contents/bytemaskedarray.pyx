@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_OPTION, Meta, allow_patching
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_OPTION,
+    IS_UNION,
+    Meta,
+    allow_patching,
+)
 from awkward.contents.content cimport Content
-from awkward.index cimport Index
+from awkward.index cimport (
+    INDEX8,
+    Index,
+)
 
 import copy
 import json
@@ -134,7 +143,7 @@ cdef class ByteMaskedArray(Content):
         return self._mask.maybe_length()
 
     def __init__(self, mask, content, valid_when, *, parameters=None):
-        if not (isinstance(mask, Index) and mask.dtype == np.dtype(np.int8)):
+        if not (isinstance(mask, Index) and (<Index>mask).tag == INDEX8):
             raise TypeError(
                 f"{type(self).__name__} 'mask' must be an Index with dtype=int8, not {mask!r}"
             )
@@ -142,7 +151,7 @@ cdef class ByteMaskedArray(Content):
             raise TypeError(
                 f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
             )
-        if content.is_union or content.is_indexed or content.is_option:
+        if (<Content>content).flags & (IS_UNION | IS_INDEXED | IS_OPTION):
             raise TypeError(
                 "{0} cannot contain a union-type, option-type, or indexed 'content' ({1}); try {0}.simplified instead".format(
                     type(self).__name__, type(content).__name__
@@ -153,21 +162,21 @@ cdef class ByteMaskedArray(Content):
                 f"{type(self).__name__} 'valid_when' must be boolean, not {valid_when!r}"
             )
         if (
-            content.backend.nplike.known_data
-            and ak._util.maybe_length_of(mask) is not unknown_length
-            and ak._util.maybe_length_of(content) is not unknown_length
+            (<Content>content)._backend.known_data
+            and (<Index>mask).maybe_length() is not unknown_length
+            and (<Content>content).maybe_length() is not unknown_length
             and mask.length > content.length
         ):
             raise ValueError(
                 f"{type(self).__name__} len(mask) ({mask.length}) must be <= len(content) ({content.length})"
             )
 
-        assert mask.nplike is content.backend.nplike
+        assert (<Index>mask)._nplike is (<Content>content)._backend.nplike
 
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
-        self.init(parameters, content.backend)
+        self.init(parameters, (<Content>content)._backend)
 
     @property
     def mask(self):
@@ -309,17 +318,17 @@ cdef class ByteMaskedArray(Content):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        index = ak.index.Index64.empty(self._mask.length, nplike=self._backend.nplike)
+        index = ak.index.Index64.empty(self._mask.length_(), nplike=self._backend.nplike)
         assert (
             index.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
                 self._backend,
                 index.data,
-                self._mask.data,
-                self._mask.length,
+                self._mask._data,
+                self._mask.length_(),
                 self._valid_when,
             ),
         )
@@ -335,7 +344,7 @@ cdef class ByteMaskedArray(Content):
                 ak.index.Index8(
                     self._backend.nplike.astype(
                         self._backend.nplike.logical_not(
-                            self._backend.nplike.astype(self._mask.data, dtype=np.bool_)
+                            self._backend.nplike.astype(self._mask._data, dtype=np.bool_)
                         ),
                         dtype=np.int8,
                     )
@@ -346,10 +355,10 @@ cdef class ByteMaskedArray(Content):
             )
 
     def to_BitMaskedArray(self, valid_when, lsb_order):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
-            if self.length is not unknown_length:
-                excess_length = math.ceil(self.length / 8.0)
+            if self.length_() is not unknown_length:
+                excess_length = math.ceil(self.length_() / 8.0)
             else:
                 excess_length = unknown_length
             return ak.contents.BitMaskedArray(
@@ -358,7 +367,7 @@ cdef class ByteMaskedArray(Content):
                 ),
                 self._content,
                 valid_when,
-                self.length,
+                self.length_(),
                 lsb_order,
                 parameters=self._parameters,
             )
@@ -372,7 +381,7 @@ cdef class ByteMaskedArray(Content):
                 ak.index.IndexU8(bitmask),
                 self._content,
                 valid_when,
-                self.length,
+                self.length_(),
                 lsb_order,
                 parameters=self._parameters,
             )
@@ -390,27 +399,27 @@ cdef class ByteMaskedArray(Content):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
-        if isinstance(self._mask.data, PlaceholderArray):
+        if isinstance(self._mask._data, PlaceholderArray):
             return True
         return self._content._is_getitem_at_placeholder()
 
     def _is_getitem_at_virtual(self) -> bool:
         is_virtual = (
-            isinstance(self._mask.data, VirtualNDArray)
-            and not self._mask.data.is_materialized
+            isinstance(self._mask._data, VirtualNDArray)
+            and not self._mask._data.is_materialized
         )
         if is_virtual:
             return True
         return self._content._is_getitem_at_virtual()
 
     cpdef object _getitem_at(self, object where):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
             return MaybeNone(self._content._getitem_at(where))
 
         if where < 0:
-            where += self.length
-        if self._backend.nplike.known_data and not 0 <= where < self.length:
+            where += self.length_()
+        if self._backend.known_data and not 0 <= where < self.length_():
             raise ak._errors.index_error(self, where)
         if self._mask[where] == self._valid_when:
             return self._content._getitem_at(where)
@@ -418,13 +427,13 @@ cdef class ByteMaskedArray(Content):
             return None
 
     cpdef Content _getitem_range(self, object start, object stop):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
             return self
 
         # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
         # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (start == 0 and stop == self.length):
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
             return self
 
         return ByteMaskedArray(
@@ -474,27 +483,27 @@ cdef class ByteMaskedArray(Content):
 
         assert (
             _numnull.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_numnull(
                 self._backend,
                 _numnull.data,
-                self._mask.data,
-                self._mask.length,
+                self._mask._data,
+                self._mask.length_(),
                 self._valid_when,
             )
         )
         numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
         nextcarry = ak.index.Index64.empty(
-            self.length - numnull,
+            self.length_() - numnull,
             nplike=self._backend.nplike,
         )
-        outindex = ak.index.Index64.empty(self.length, nplike=self._backend.nplike)
+        outindex = ak.index.Index64.empty(self.length_(), nplike=self._backend.nplike)
         assert (
             nextcarry.nplike is self._backend.nplike
             and outindex.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_getitem_nextcarry_outindex(
@@ -502,7 +511,7 @@ cdef class ByteMaskedArray(Content):
                 nextcarry.data,
                 outindex.data,
                 self._mask.raw(self._backend.nplike),
-                self._mask.length,
+                self._mask.length_(),
                 self._valid_when,
             )
         )
@@ -511,25 +520,25 @@ cdef class ByteMaskedArray(Content):
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
         if (
             slicestarts.nplike.known_data
-            and self._backend.nplike.known_data
-            and slicestarts.length != self.length
+            and self._backend.known_data
+            and slicestarts.length != self.length_()
         ):
             raise ak._errors.index_error(
                 self,
                 ak.contents.ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
-                f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length}",
+                f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
             )
 
         numnull, nextcarry, outindex = self._nextcarry_outindex()
 
         reducedstarts = ak.index.Index64.empty(
-            self.length - numnull,
+            self.length_() - numnull,
             nplike=self._backend.nplike,
         )
         reducedstops = ak.index.Index64.empty(
-            self.length - numnull,
+            self.length_() - numnull,
             nplike=self._backend.nplike,
         )
 
@@ -548,7 +557,7 @@ cdef class ByteMaskedArray(Content):
                 slicestops.data,
                 reducedstarts.data,
                 reducedstops.data,
-                self.length,
+                self.length_(),
             ),
             slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
         )
@@ -605,11 +614,11 @@ cdef class ByteMaskedArray(Content):
             raise AssertionError(repr(head))
 
     def project(self, mask=None):
-        mask_length = self._mask.length
+        mask_length = self._mask.length_()
         _numnull = ak.index.Index64.zeros(1, nplike=self._backend.nplike)
 
         if mask is not None:
-            if self._backend.nplike.known_data and mask_length != mask.length:
+            if self._backend.known_data and mask_length != mask.length:
                 raise ValueError(
                     f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({mask_length})"
                 )
@@ -618,14 +627,14 @@ cdef class ByteMaskedArray(Content):
             assert (
                 nextmask.nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
-                and self._mask.nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_overlay_mask(
                     self._backend,
                     nextmask.data,
                     mask.data,
-                    self._mask.data,
+                    self._mask._data,
                     mask_length,
                     self._valid_when,
                 )
@@ -639,13 +648,13 @@ cdef class ByteMaskedArray(Content):
         else:
             assert (
                 _numnull.nplike is self._backend.nplike
-                and self._mask.nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_numnull(
                     self._backend,
                     _numnull.data,
-                    self._mask.data,
+                    self._mask._data,
                     mask_length,
                     self._valid_when,
                 )
@@ -656,13 +665,13 @@ cdef class ByteMaskedArray(Content):
             )
             assert (
                 nextcarry.nplike is self._backend.nplike
-                and self._mask.nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_ByteMaskedArray_getitem_nextcarry(
                     self._backend,
                     nextcarry.data,
-                    self._mask.data,
+                    self._mask._data,
                     mask_length,
                     self._valid_when,
                 )
@@ -725,8 +734,8 @@ cdef class ByteMaskedArray(Content):
             for x in others
         ):
             parameters = self._parameters
-            self_length_scalar = self._backend.nplike.shape_item_as_index(self.length)
-            masks = [self._mask.data[:self_length_scalar]]
+            self_length_scalar = self._backend.nplike.shape_item_as_index(self.length_())
+            masks = [self._mask._data[:self_length_scalar]]
             tail_contents = []
             length = 0
             for x in others:
@@ -771,14 +780,14 @@ cdef class ByteMaskedArray(Content):
         )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self._mask.length is not unknown_length and self._mask.length == 0:
+        if self._mask.length_() is not unknown_length and self._mask.length_() == 0:
             return True
         return self.to_IndexedOptionArray64()._is_unique(
             negaxis, starts, offsets, outlength
         )
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        if self._mask.length is not unknown_length and self._mask.length == 0:
+        if self._mask.length_() is not unknown_length and self._mask.length_() == 0:
             return self
         return self.to_IndexedOptionArray64()._unique(
             negaxis, starts, offsets, outlength
@@ -825,18 +834,18 @@ cdef class ByteMaskedArray(Content):
         keepdims,
         behavior,
     ):
-        mask_length = self._mask.length
+        mask_length = self._mask.length_()
 
         _numnull = ak.index.Index64.empty(1, nplike=self._backend.nplike)
         assert (
             _numnull.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ByteMaskedArray_numnull(
                 self._backend,
                 _numnull.data,
-                self._mask.data,
+                self._mask._data,
                 mask_length,
                 self._valid_when,
             )
@@ -854,7 +863,7 @@ cdef class ByteMaskedArray(Content):
             nextcarry.nplike is self._backend.nplike
             and nextoffsets.nplike is self._backend.nplike
             and outindex.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
             and offsets.nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
@@ -863,7 +872,7 @@ cdef class ByteMaskedArray(Content):
                 nextcarry.data,
                 nextoffsets.data,
                 outindex.data,
-                self._mask.data,
+                self._mask._data,
                 offsets.data,
                 outlength,
                 self._valid_when,
@@ -879,13 +888,13 @@ cdef class ByteMaskedArray(Content):
             if shifts is None:
                 assert (
                     nextshifts.nplike is self._backend.nplike
-                    and self._mask.nplike is self._backend.nplike
+                    and self._mask._nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
                     kernels.awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_64(
                         self._backend,
                         nextshifts.data,
-                        self._mask.data,
+                        self._mask._data,
                         mask_length,
                         self._valid_when,
                     )
@@ -893,13 +902,13 @@ cdef class ByteMaskedArray(Content):
             else:
                 assert (
                     nextshifts.nplike is self._backend.nplike
-                    and self._mask.nplike is self._backend.nplike
+                    and self._mask._nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
                     kernels.awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_fromshifts_64(
                         self._backend,
                         nextshifts.data,
-                        self._mask.data,
+                        self._mask._data,
                         mask_length,
                         self._valid_when,
                         shifts.data,
@@ -959,7 +968,7 @@ cdef class ByteMaskedArray(Content):
             return ak.contents.ListOffsetArray(outoffsets, tmp, parameters=None)
 
     def _validity_error(self, path):
-        if self._backend.nplike.known_data and self._content.length < self.mask.length:
+        if self._backend.known_data and self._content.length_() < self.mask.length:
             return f"at {path} ({type(self)!r}): len(content) < len(mask)"
         else:
             return self._content._validity_error(path + ".content")
@@ -976,7 +985,7 @@ cdef class ByteMaskedArray(Content):
             index = ak.index.Index64.empty(mask.length, nplike=self._backend.nplike)
             assert (
                 index.nplike is self._backend.nplike
-                and self._mask.nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(
@@ -1039,8 +1048,8 @@ cdef class ByteMaskedArray(Content):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data:
-            content = self._content[0 : self._mask.length]
+        if self._backend.known_data:
+            content = self._content[0 : self._mask.length_()]
         else:
             content = self._content
 
@@ -1097,9 +1106,9 @@ cdef class ByteMaskedArray(Content):
             next = self.to_IndexedOptionArray64()
 
             content = (
-                next._content[: self._mask.length].to_packed(True)
+                next._content[: self._mask.length_()].to_packed(True)
                 if recursive
-                else next._content[: self._mask.length]
+                else next._content[: self._mask.length_()]
             )
 
             return ak.contents.IndexedOptionArray(
@@ -1108,9 +1117,9 @@ cdef class ByteMaskedArray(Content):
 
         else:
             content = (
-                self._content[: self._mask.length].to_packed(True)
+                self._content[: self._mask.length_()].to_packed(True)
                 if recursive
-                else self._content[: self._mask.length]
+                else self._content[: self._mask.length_()]
             )
 
             return ByteMaskedArray(
@@ -1118,7 +1127,7 @@ cdef class ByteMaskedArray(Content):
             )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         out = self._to_list_custom(behavior, json_conversions)

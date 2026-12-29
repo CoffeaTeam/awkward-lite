@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_INDEXED, Meta, allow_patching
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_OPTION,
+    IS_UNION,
+    Meta,
+    allow_patching,
+)
 from awkward.contents.content cimport Content
-from awkward.index cimport Index
+from awkward.index cimport (
+    INDEX_32_OR_64,
+    Index,
+)
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -126,15 +135,7 @@ cdef class IndexedArray(Content):
         return self._index.maybe_length()
 
     def __init__(self, index, content, *, parameters=None):
-        if not (
-            isinstance(index, Index)
-            and index.dtype
-            in (
-                np.dtype(np.int32),
-                np.dtype(np.uint32),
-                np.dtype(np.int64),
-            )
-        ):
+        if not (isinstance(index, Index) and (<Index>index).tag & INDEX_32_OR_64):
             raise TypeError(
                 f"{type(self).__name__} 'index' must be an Index with dtype in (int32, uint32, int64), "
                 f"not {index!r}"
@@ -144,18 +145,20 @@ cdef class IndexedArray(Content):
                 f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
             )
         is_cat = parameters is not None and parameters.get("__array__") == "categorical"
-        if (content.is_union and not is_cat) or content.is_indexed or content.is_option:
+        if (<Content>content).flags & (
+            IS_INDEXED | IS_OPTION if is_cat else IS_UNION | IS_INDEXED | IS_OPTION
+        ):
             raise TypeError(
                 "{0} cannot contain a union-type (unless categorical), option-type, or indexed 'content' ({1}); try {0}.simplified instead".format(
                     type(self).__name__, type(content).__name__
                 )
             )
 
-        assert index.nplike is content.backend.nplike
+        assert (<Index>index)._nplike is (<Content>content)._backend.nplike
 
         self._index = index
         self._content = content
-        self.init(parameters, content.backend)
+        self.init(parameters, (<Content>content)._backend)
 
     @property
     def index(self):
@@ -300,46 +303,46 @@ cdef class IndexedArray(Content):
 
     def mask_as_bool(self, valid_when: bool = True) -> ArrayLike:
         if valid_when:
-            return self._index.data >= 0
+            return self._index._data >= 0
         else:
-            return self._index.data < 0
+            return self._index._data < 0
 
     cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
-        if isinstance(self._index.data, PlaceholderArray):
+        if isinstance(self._index._data, PlaceholderArray):
             return True
         return self._content._is_getitem_at_placeholder()
 
     def _is_getitem_at_virtual(self) -> bool:
         is_virtual = (
-            isinstance(self._index.data, VirtualNDArray)
-            and not self._index.data.is_materialized
+            isinstance(self._index._data, VirtualNDArray)
+            and not self._index._data.is_materialized
         )
         if is_virtual:
             return True
         return self._content._is_getitem_at_virtual()
 
     cpdef object _getitem_at(self, object where):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
             return self._content._getitem_at(where)
 
         if where < 0:
-            where += self.length
-        if self._backend.nplike.known_data and not 0 <= where < self.length:
+            where += self.length_()
+        if self._backend.known_data and not 0 <= where < self.length_():
             raise ak._errors.index_error(self, where)
         return self._content._getitem_at(self._index[where])
 
     cpdef Content _getitem_range(self, object start, object stop):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
             return self
 
         # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
         # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (start == 0 and stop == self.length):
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
             return self
 
         return IndexedArray(
@@ -375,27 +378,27 @@ cdef class IndexedArray(Content):
         return IndexedArray(nextindex, self._content, parameters=self._parameters)
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
-        if self._backend.nplike.known_data and slicestarts.length != self.length:
+        if self._backend.known_data and slicestarts.length != self.length_():
             raise ak._errors.index_error(
                 self,
                 ak.contents.ListArray(
                     slicestarts, slicestops, slicecontent, parameters=None
                 ),
-                f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length}",
+                f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
             )
 
-        nextcarry = ak.index.Index64.empty(self.length, self._backend.nplike)
+        nextcarry = ak.index.Index64.empty(self.length_(), self._backend.nplike)
         assert (
             nextcarry.nplike is self._backend.nplike
-            and self._index.nplike is self._backend.nplike
+            and self._index._nplike is self._backend.nplike
         )
         self._maybe_index_error(
             kernels.awkward_IndexedArray_getitem_nextcarry(
                 self._backend,
                 nextcarry.data,
-                self._index.data,
-                self._index.length,
-                self._content.length,
+                self._index._data,
+                self._index.length_(),
+                self._content.length_(),
             ),
             slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
         )
@@ -424,18 +427,18 @@ cdef class IndexedArray(Content):
         ):
             _nexthead, _nexttail = ak._slicing.head_tail(tail)
 
-            nextcarry = ak.index.Index64.empty(self._index.length, self._backend.nplike)
+            nextcarry = ak.index.Index64.empty(self._index.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
-                and self._index.nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
             )
             self._maybe_index_error(
                 kernels.awkward_IndexedArray_getitem_nextcarry(
                     self._backend,
                     nextcarry.data,
-                    self._index.data,
-                    self._index.length,
-                    self._content.length,
+                    self._index._data,
+                    self._index.length_(),
+                    self._content.length_(),
                 ),
                 slicer=head,
             )
@@ -463,23 +466,23 @@ cdef class IndexedArray(Content):
 
     def project(self, mask=None):
         if mask is not None:
-            if self._backend.nplike.known_data and self._index.length != mask.length:
+            if self._backend.known_data and self._index.length_() != mask.length:
                 raise ValueError(
-                    f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({self._index.length})"
+                    f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({self._index.length_()})"
                 )
-            nextindex = ak.index.Index64.empty(self._index.length, self._backend.nplike)
+            nextindex = ak.index.Index64.empty(self._index.length_(), self._backend.nplike)
             assert (
                 nextindex.nplike is self._backend.nplike
                 and mask.nplike is self._backend.nplike
-                and self._index.nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_overlay_mask(
                     self._backend,
                     nextindex.data,
                     mask.data,
-                    self._index.data,
-                    self._index.length,
+                    self._index._data,
+                    self._index.length_(),
                 )
             )
             next = ak.contents.IndexedOptionArray(
@@ -488,18 +491,18 @@ cdef class IndexedArray(Content):
             return next.project()
 
         else:
-            nextcarry = ak.index.Index64.empty(self.length, self._backend.nplike)
+            nextcarry = ak.index.Index64.empty(self.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
-                and self._index.nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_IndexedArray_getitem_nextcarry(
                     self._backend,
                     nextcarry.data,
-                    self._index.data,
-                    self._index.length,
-                    self._content.length,
+                    self._index._data,
+                    self._index.length_(),
+                    self._content.length_(),
                 )
             )
             next = self._content._carry(nextcarry, False)
@@ -561,7 +564,7 @@ cdef class IndexedArray(Content):
             )
 
         theirlength = other.length
-        mylength = self.length
+        mylength = self.length_()
         index = ak.index.Index64.empty((theirlength + mylength), self._backend.nplike)
 
         content = other._mergemany([self._content])
@@ -725,7 +728,7 @@ cdef class IndexedArray(Content):
 
     def _unique_index(self):
         return ak.index.Index64(
-            self._backend.nplike.unique_values(self._index.data),
+            self._backend.nplike.unique_values(self._index._data),
             nplike=self._backend.nplike,
         )
 
@@ -737,7 +740,7 @@ cdef class IndexedArray(Content):
         )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self._index.length is not unknown_length and self._index.length == 0:
+        if self._index.length_() is not unknown_length and self._index.length_() == 0:
             return True
 
         nextindex = self._unique_index()
@@ -749,7 +752,7 @@ cdef class IndexedArray(Content):
         return next._is_unique(negaxis, starts, offsets, outlength)
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        if self._index.length is not unknown_length and self._index.length == 0:
+        if self._index.length_() is not unknown_length and self._index.length_() == 0:
             return self
         # IndexedArray (non-Option) has no -1 entries, so we don't need the
         # parents-filtering machinery the IndexedOptionArray version uses;
@@ -810,7 +813,7 @@ cdef class IndexedArray(Content):
                 return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
         error = kernels.awkward_IndexedArray_validity(
             self._backend,
-            self.index.data, self.index.length, self._content.length, False
+            self.index.data, self.index.length, self._content.length_(), False
         )
         if error is not None and error.str is not None:
             if error.filename is None:
@@ -852,9 +855,9 @@ cdef class IndexedArray(Content):
         # Handle empty content FIRST, before categorical path
         # This prevents creating DictionaryArray with empty dictionary which causes
         # "Index 0 out of bounds" error and memory corruption during GC
-        if self._content.length is not unknown_length and self._content.length == 0:
+        if self._content.length_() is not unknown_length and self._content.length_() == 0:
             # IndexedOptionArray._to_arrow replaces -1 in the index with 0. So behind
-            # every masked value is self._content[0], unless self._content.length == 0.
+            # every masked value is self._content[0], unless self._content.length_() == 0.
             # In that case, don't call self._content[index]; it's empty anyway.
             next = self._content
             if next.is_unknown:
@@ -883,7 +886,7 @@ cdef class IndexedArray(Content):
 
         if self.parameter("__array__") == "categorical":
             dictionary = self._content._to_arrow(
-                pyarrow, None, None, self._content.length, options
+                pyarrow, None, None, self._content.length_(), options
             )
             out = pyarrow.DictionaryArray.from_arrays(
                 index,
@@ -930,14 +933,14 @@ cdef class IndexedArray(Content):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data and self._index.length != 0:
-            npindex = self._index.data
+        if self._backend.known_data and self._index.length_() != 0:
+            npindex = self._index._data
             indexmin = self._backend.nplike.min(npindex)
             indexmax = self._backend.nplike.max(npindex)
             index = ak.index.Index(npindex - indexmin, nplike=self._backend.nplike)
             content = self._content[indexmin : indexmax + 1]
         else:
-            if not self._backend.nplike.known_data:
+            if not self._backend.known_data:
                 self._touch_data(recursive=False)
             index, content = self._index, self._content
 
@@ -997,7 +1000,7 @@ cdef class IndexedArray(Content):
             return projected.to_packed(True) if recursive else projected
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         out = self._to_list_custom(behavior, json_conversions)
@@ -1034,7 +1037,7 @@ cdef class IndexedArray(Content):
                     for c in self.content.contents
                 ],
                 fields=self.content._fields,
-                length=self.length,
+                length=self.length_(),
                 backend=self._backend,
                 parameters=parameters_union(self.content._parameters, self._parameters),
             )
@@ -1055,10 +1058,10 @@ cdef class IndexedArray(Content):
     def _trim(self) -> Self:
         nplike = self._backend.nplike
 
-        if not nplike.known_data or self._index.length == 0:
+        if not nplike.known_data or self._index.length_() == 0:
             return self
 
-        idx_buf = nplike.asarray(self._index.data, copy=True)
+        idx_buf = nplike.asarray(self._index._data, copy=True)
         min_idx = nplike.min(idx_buf)
         max_idx = nplike.max(idx_buf)
         idx_buf -= min_idx

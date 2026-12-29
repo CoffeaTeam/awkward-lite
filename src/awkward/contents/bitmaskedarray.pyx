@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
-from awkward._meta.meta cimport IS_OPTION, Meta, allow_patching
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_OPTION,
+    IS_UNION,
+    Meta,
+    allow_patching,
+)
 from awkward.contents.content cimport Content, LazyLengthContent
-from awkward.index cimport Index
+from awkward.index cimport (
+    INDEXU8,
+    Index,
+)
 
 import copy
 import json
@@ -163,7 +172,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         *,
         parameters=None,
     ):
-        if not (isinstance(mask, Index) and mask.dtype == np.dtype(np.uint8)):
+        if not (isinstance(mask, Index) and (<Index>mask).tag == INDEXU8):
             raise TypeError(
                 f"{type(self).__name__} 'mask' must be an Index with dtype=uint8, not {mask!r}"
             )
@@ -171,7 +180,7 @@ cdef class BitMaskedArray(LazyLengthContent):
             raise TypeError(
                 f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
             )
-        if content.is_union or content.is_indexed or content.is_option:
+        if (<Content>content).flags & (IS_UNION | IS_INDEXED | IS_OPTION):
             raise TypeError(
                 "{0} cannot contain a union-type, option-type, or indexed 'content' ({1}); try {0}.simplified instead".format(
                     type(self).__name__, type(content).__name__
@@ -190,32 +199,32 @@ cdef class BitMaskedArray(LazyLengthContent):
                 f"{type(self).__name__} 'lsb_order' must be boolean, not {lsb_order!r}"
             )
         if (
-            content.backend.nplike.known_data
+            (<Content>content)._backend.known_data
             and length is not unknown_length
-            and ak._util.maybe_length_of(mask) is not unknown_length
+            and (<Index>mask).maybe_length() is not unknown_length
             and length > mask.length * 8
         ):
             raise ValueError(
                 f"{type(self).__name__} 'length' ({length}) must be <= len(mask) * 8 ({mask.length * 8})"
             )
         if (
-            content.backend.nplike.known_data
+            (<Content>content)._backend.known_data
             and length is not unknown_length
-            and ak._util.maybe_length_of(content) is not unknown_length
+            and (<Content>content).maybe_length() is not unknown_length
             and length > content.length
         ):
             raise ValueError(
                 f"{type(self).__name__} 'length' ({length}) must be <= len(content) ({content.length})"
             )
 
-        assert mask.nplike is content.backend.nplike
+        assert (<Index>mask)._nplike is (<Content>content)._backend.nplike
 
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
         self._lsb_order = lsb_order
         self.init_length(length, length_generator)
-        self.init(parameters, content.backend)
+        self.init(parameters, (<Content>content)._backend)
 
     @property
     def mask(self):
@@ -390,43 +399,43 @@ cdef class BitMaskedArray(LazyLengthContent):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        index = ak.index.Index64.empty(self._mask.length * 8, self._backend.nplike)
+        index = ak.index.Index64.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             index.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_BitMaskedArray_to_IndexedOptionArray(
                 self._backend,
                 index.raw(self._backend.nplike),
-                self._mask.data,
-                self._mask.length,
+                self._mask._data,
+                self._mask.length_(),
                 self._valid_when,
                 self._lsb_order,
             ),
         )
         return ak.contents.IndexedOptionArray(
-            index[0 : self.length], self._content, parameters=self._parameters
+            index[0 : self.length_()], self._content, parameters=self._parameters
         )
 
     def to_ByteMaskedArray(self):
-        bytemask = ak.index.Index8.empty(self._mask.length * 8, self._backend.nplike)
+        bytemask = ak.index.Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             bytemask.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_BitMaskedArray_to_ByteMaskedArray(
                 self._backend,
                 bytemask.data,
-                self._mask.data,
-                self._mask.length,
+                self._mask._data,
+                self._mask.length_(),
                 False,  # this differs from the kernel call in 'bytemask'
                 self._lsb_order,
             )
         )
         return ByteMaskedArray(
-            bytemask[: self.length],
+            bytemask[: self.length_()],
             self._content,
             self._valid_when,
             parameters=self._parameters,
@@ -438,10 +447,10 @@ cdef class BitMaskedArray(LazyLengthContent):
                 return self
             else:
                 return BitMaskedArray(
-                    ak.index.IndexU8(~self._mask.data),
+                    ak.index.IndexU8(~self._mask._data),
                     self._content,
                     valid_when,
-                    self.length,
+                    self.length_(),
                     lsb_order,
                     parameters=self._parameters,
                 )
@@ -449,7 +458,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         else:
             bit_order = "little" if lsb_order else "big"
             bytemask = self.backend.nplike.unpackbits(
-                self._mask.data, bitorder=bit_order
+                self._mask._data, bitorder=bit_order
             )
             bitmask = self.backend.nplike.packbits(bytemask, bitorder=bit_order)
 
@@ -460,7 +469,7 @@ cdef class BitMaskedArray(LazyLengthContent):
                 ak.index.IndexU8(bitmask),
                 self._content,
                 valid_when,
-                self.length,
+                self.length_(),
                 lsb_order,
                 parameters=self._parameters,
             )
@@ -469,50 +478,50 @@ cdef class BitMaskedArray(LazyLengthContent):
         if valid_when is None:
             valid_when = self._valid_when
 
-        bytemask = ak.index.Index8.empty(self._mask.length * 8, self._backend.nplike)
+        bytemask = ak.index.Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             bytemask.nplike is self._backend.nplike
-            and self._mask.nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_BitMaskedArray_to_ByteMaskedArray(
                 self._backend,
                 bytemask.data,
-                self._mask.data,
-                self._mask.length,
+                self._mask._data,
+                self._mask.length_(),
                 0 if valid_when == self._valid_when else 1,
                 self._lsb_order,
             )
         )
         return bytemask.data[
-            : self._backend.nplike.shape_item_as_index(self.length)
+            : self._backend.nplike.shape_item_as_index(self.length_())
         ].view(np.bool_)
 
     cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
-        if isinstance(self._mask.data, PlaceholderArray):
+        if isinstance(self._mask._data, PlaceholderArray):
             return True
         return self._content._is_getitem_at_placeholder()
 
     def _is_getitem_at_virtual(self) -> bool:
         is_virtual = (
-            isinstance(self._mask.data, VirtualNDArray)
-            and not self._mask.data.is_materialized
+            isinstance(self._mask._data, VirtualNDArray)
+            and not self._mask._data.is_materialized
         )
         if is_virtual:
             return True
         return self._content._is_getitem_at_virtual()
 
     cpdef object _getitem_at(self, object where):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
             return MaybeNone(self._content._getitem_at(where))
 
         if where < 0:
-            where += self.length
-        if not (0 <= where < self.length) and self._backend.nplike.known_data:
+            where += self.length_()
+        if not (0 <= where < self.length_()) and self._backend.known_data:
             raise ak._errors.index_error(self, where)
         if self._lsb_order:
             bit = bool(self._mask[where // 8] & (1 << (where % 8)))
@@ -533,7 +542,7 @@ cdef class BitMaskedArray(LazyLengthContent):
             self._mask,
             self._content._getitem_field(where, only_fields),
             self._valid_when,
-            self.length,
+            self.length_(),
             self._lsb_order,
             parameters=None,
         )
@@ -545,7 +554,7 @@ cdef class BitMaskedArray(LazyLengthContent):
             self._mask,
             self._content._getitem_fields(where, only_fields),
             self._valid_when,
-            self.length,
+            self.length_(),
             self._lsb_order,
             parameters=None,
         )
@@ -628,14 +637,14 @@ cdef class BitMaskedArray(LazyLengthContent):
         return self.to_ByteMaskedArray()._numbers_to_type(name, including_unknown)
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self._mask.length is not unknown_length and self._mask.length == 0:
+        if self._mask.length_() is not unknown_length and self._mask.length_() == 0:
             return True
         return self.to_IndexedOptionArray64()._is_unique(
             negaxis, starts, offsets, outlength
         )
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        if self._mask.length is not unknown_length and self._mask.length == 0:
+        if self._mask.length_() is not unknown_length and self._mask.length_() == 0:
             return self
         out = self.to_IndexedOptionArray64()._unique(
             negaxis, starts, offsets, outlength
@@ -687,9 +696,9 @@ cdef class BitMaskedArray(LazyLengthContent):
         )
 
     def _validity_error(self, path):
-        if self._backend.nplike.known_data and self.mask.length * 8 < self.length:
+        if self._backend.known_data and self.mask.length * 8 < self.length_():
             return f"at {path} ({type(self)!r}): len(mask) * 8 < length"
-        elif self._backend.nplike.known_data and self._content.length < self.length:
+        elif self._backend.known_data and self._content.length_() < self.length_():
             return f"at {path} ({type(self)!r}): len(content) < length"
         else:
             return self._content._validity_error(path + ".content")
@@ -735,8 +744,8 @@ cdef class BitMaskedArray(LazyLengthContent):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data:
-            content = self._content[0 : self.length]
+        if self._backend.known_data:
+            content = self._content[0 : self.length_()]
         else:
             content = self._content
 
@@ -757,7 +766,7 @@ cdef class BitMaskedArray(LazyLengthContent):
                         options,
                     ),
                     self._valid_when,
-                    self.length,
+                    self.length_(),
                     self._lsb_order,
                     parameters=self._parameters if options["keep_parameters"] else None,
                 )
@@ -795,9 +804,9 @@ cdef class BitMaskedArray(LazyLengthContent):
             next = self.to_IndexedOptionArray64()
 
             content = (
-                next._content[: self.length].to_packed(True)
+                next._content[: self.length_()].to_packed(True)
                 if recursive
-                else next._content[: self.length]
+                else next._content[: self.length_()]
             )
 
             return ak.contents.IndexedOptionArray(
@@ -805,44 +814,44 @@ cdef class BitMaskedArray(LazyLengthContent):
             )
 
         else:
-            if self.length is not unknown_length:
-                excess_length = math.ceil(self.length / 8.0)
+            if self.length_() is not unknown_length:
+                excess_length = math.ceil(self.length_() / 8.0)
             else:
                 excess_length = unknown_length
             if (
-                self._mask.length is not unknown_length
+                self._mask.length_() is not unknown_length
                 and excess_length is not unknown_length
-                and self._mask.length == excess_length
+                and self._mask.length_() == excess_length
             ):
                 mask = self._mask
             else:
                 mask = self._mask[:excess_length]
 
             content = (
-                self._content[: self.length].to_packed(True)
+                self._content[: self.length_()].to_packed(True)
                 if recursive
-                else self._content[: self.length]
+                else self._content[: self.length_()]
             )
 
             return BitMaskedArray(
                 mask,
                 content,
                 self._valid_when,
-                self.length,
+                self.length_(),
                 self._lsb_order,
                 parameters=self._parameters,
             )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         out = self._to_list_custom(behavior, json_conversions)
         if out is not None:
             return out
 
-        mask = self.mask_as_bool(valid_when=True)[: self.length]
-        out = self._content._getitem_range(0, self.length)._to_list(
+        mask = self.mask_as_bool(valid_when=True)[: self.length_()]
+        out = self._content._getitem_range(0, self.length_())._to_list(
             behavior, json_conversions
         )
 
@@ -872,7 +881,7 @@ cdef class BitMaskedArray(LazyLengthContent):
             mask,
             content,
             valid_when=self._valid_when,
-            length=self.length,
+            length=self.length_(),
             lsb_order=self._lsb_order,
             parameters=self._parameters,
         )

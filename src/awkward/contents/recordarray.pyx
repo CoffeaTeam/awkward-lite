@@ -62,11 +62,11 @@ def _apply_record_reducer(reducer, layout: Content, mask: bool, behavior) -> Con
     return ak.to_layout(reducer(array, mask))
 
 
-def _calculate_recordarray_length(
-    contents: Iterable[Content],
-    length: int | type[unknown_length] | None,
-    backend: Backend,
-) -> int | type[unknown_length]:
+cdef object _calculate_recordarray_length(
+    list contents, object length, Backend backend
+):
+    cdef Content content
+    cdef Py_ssize_t i
     if length is None:
         # Require a length if we have no contents
         if len(contents) == 0:
@@ -75,34 +75,26 @@ def _calculate_recordarray_length(
             )
 
         # Take length as minimum length of contents. This will touch shapes
-        it_contents = iter(contents)
-        for content in it_contents:
-            # First time we're setting length, and content.length is not unknown_length
-            if length is None:
-                length = content.length
-                # Any unknown_length means all unknown_length
-                if length is unknown_length:
-                    break
-            # `length` is set, can't be unknown_length
-            elif content.length is unknown_length:
+        for i, content in enumerate(contents):
+            content_length = content.length_()
+            # Any unknown_length means all unknown_length
+            if content_length is unknown_length:
                 length = unknown_length
                 break
-            # `length` is set, can't be unknown_length
-            else:
-                length = min(length, content.length)
+            elif length is None or content_length < length:
+                length = content_length
 
         # Touch everything else
-        for content in it_contents:
+        for content in contents[i + 1 :]:
             content._touch_shape(False)
 
     # Otherwise
-    elif length is not unknown_length:
+    elif length is not unknown_length and backend.known_data:
         # Ensure lengths are not smaller than given length.
         for content in contents:
             if (
-                backend.nplike.known_data
-                and ak._util.maybe_length_of(content) is not unknown_length
-                and content.length < length
+                content.maybe_length() is not unknown_length
+                and content.length_() < length
             ):
                 raise ValueError(
                     f"RecordArray len(content) ({content.length}) must be >= length ({length}) for all 'contents'"
@@ -265,8 +257,8 @@ cdef class RecordArray(LazyLengthContent):
                     f"{type(self).__name__} all 'contents' must be Content subclasses, not {content!r}"
                 )
             if backend is None:
-                backend = content.backend
-            elif backend is not content.backend:
+                backend = (<Content>content)._backend
+            elif backend is not (<Content>content)._backend:
                 raise TypeError(
                     f"{type(self).__name__} 'contents' must use the same array library (backend): {type(backend).__name__} vs {type(content.backend).__name__}"
                 )
@@ -476,13 +468,13 @@ cdef class RecordArray(LazyLengthContent):
     def content(self, index_or_field: str | SupportsIndex) -> Content:
         out = select_content(self, index_or_field)
         if (
-            self.length is unknown_length
+            self.length_() is unknown_length
             or out.length is unknown_length
-            or out.length == self.length
+            or out.length == self.length_()
         ):
             return out
         else:
-            return out[: self.length]
+            return out[: self.length_()]
 
     def maybe_content(self, index_or_field) -> Content:
         if self.has_field(index_or_field):
@@ -490,7 +482,7 @@ cdef class RecordArray(LazyLengthContent):
         else:
             return ak.contents.IndexedOptionArray(
                 ak.index.Index64(
-                    self._backend.nplike.full(self.length, -1, dtype=np.int64)
+                    self._backend.nplike.full(self.length_(), -1, dtype=np.int64)
                 ),
                 ak.contents.EmptyArray(),
             )
@@ -505,25 +497,25 @@ cdef class RecordArray(LazyLengthContent):
         return False
 
     cpdef object _getitem_at(self, object where):
-        if self._backend.nplike.known_data and where < 0:
-            where += self.length
+        if self._backend.known_data and where < 0:
+            where += self.length_()
 
-        if not (self.length is unknown_length or (0 <= where < self.length)):
+        if not (self.length_() is unknown_length or (0 <= where < self.length_())):
             raise ak._errors.index_error(self, where)
         return Record(self, where)
 
     cpdef Content _getitem_range(self, object start, object stop):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
 
         start, stop, _, length = self._backend.nplike.derive_slice_for_length(
-            slice(start, stop), self.length
+            slice(start, stop), self.length_()
         )
 
         # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
         # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (
-            start == 0 and stop == length == self.length
+        if self._backend.known_data and (
+            start == 0 and stop == length == self.length_()
         ):
             return self
 
@@ -597,11 +589,11 @@ cdef class RecordArray(LazyLengthContent):
                 where = where.copy()
 
             negative = where < 0
-            if self._backend.nplike.known_data:
+            if self._backend.known_data:
                 if self._backend.nplike.any(negative):
-                    where[negative] += self.length
+                    where[negative] += self.length_()
 
-                if self._backend.nplike.any(where >= self.length):
+                if self._backend.nplike.any(where >= self.length_()):
                     raise ak._errors.index_error(self, where)
 
             nextindex = ak.index.Index64(where, nplike=self._backend.nplike)
@@ -616,7 +608,7 @@ cdef class RecordArray(LazyLengthContent):
             # if issubclass(carry.dtype.type, np.integer):
             #     length = carry.length
             # else:
-            #     length = self.length
+            #     length = self.length_()
             assert issubclass(carry.dtype.type, np.integer)
             length = carry.length
 
@@ -639,7 +631,7 @@ cdef class RecordArray(LazyLengthContent):
                 )
             )
         return RecordArray(
-            contents, self._fields, self.length, parameters=None, backend=self._backend
+            contents, self._fields, self.length_(), parameters=None, backend=self._backend
         )
 
     def _getitem_next(
@@ -708,9 +700,9 @@ cdef class RecordArray(LazyLengthContent):
                         raise ValueError(
                             "arrays of records cannot be flattened (but their contents can be; try a different 'axis')"
                         )
-                trimmed = content._getitem_range(0, self.length)
+                trimmed = content._getitem_range(0, self.length_())
                 offsets, flattened = trimmed._offsets_and_flattened(axis, depth)
-                if self._backend.nplike.known_data and offsets.length != 0:
+                if self._backend.known_data and offsets.length != 0:
                     raise AssertionError(
                         "RecordArray content with axis > depth + 1 returned a non-empty offsets from offsets_and_flattened"
                     )
@@ -725,7 +717,7 @@ cdef class RecordArray(LazyLengthContent):
                 RecordArray(
                     contents,
                     self._fields,
-                    self.length,
+                    self.length_(),
                     parameters=None,
                     backend=self._backend,
                 ),
@@ -742,7 +734,7 @@ cdef class RecordArray(LazyLengthContent):
 
         for_each_field = []
         for field in self.contents:
-            trimmed = field[0 : self.length]
+            trimmed = field[0 : self.length_()]
             for_each_field.append([trimmed])
 
         if self.is_tuple:
@@ -825,7 +817,7 @@ cdef class RecordArray(LazyLengthContent):
         if minlength is unknown_length or not for_each_field:
             from operator import attrgetter
 
-            minlength = self.length
+            minlength = self.length_()
             minlength += sum(map(attrgetter("length"), others))
 
         next = RecordArray(
@@ -852,7 +844,7 @@ cdef class RecordArray(LazyLengthContent):
         return RecordArray(
             contents,
             self._fields,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
             backend=self._backend,
         )
@@ -868,7 +860,7 @@ cdef class RecordArray(LazyLengthContent):
             return RecordArray(
                 contents,
                 self._fields,
-                self.length,
+                self.length_(),
                 parameters=self._parameters,
                 backend=self._backend,
             )
@@ -880,7 +872,7 @@ cdef class RecordArray(LazyLengthContent):
         return ak.contents.RecordArray(
             contents,
             self._fields,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
             backend=self._backend,
         )
@@ -912,7 +904,7 @@ cdef class RecordArray(LazyLengthContent):
             # Fields may extend past the record. Option layouts allocate carries
             # from their length, while the sorting offsets cover only records;
             # trim first so those carries have no unwritten trailing entries.
-            trimmed = content._getitem_range(0, self.length)
+            trimmed = content._getitem_range(0, self.length_())
             contents.append(
                 trimmed._sort_next(
                     negaxis, starts, offsets, outlength, ascending, stable
@@ -921,7 +913,7 @@ cdef class RecordArray(LazyLengthContent):
         return RecordArray(
             contents,
             self._fields,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
             backend=self._backend,
         )
@@ -941,7 +933,7 @@ cdef class RecordArray(LazyLengthContent):
             return ak.contents.RecordArray(
                 contents,
                 recordlookup,
-                self.length,
+                self.length_(),
                 parameters=self._parameters,
                 backend=self._backend,
             )
@@ -1073,14 +1065,14 @@ cdef class RecordArray(LazyLengthContent):
                 )
 
             if keepdims:
-                out = ak.contents.RegularArray(out, 1, self.length, parameters=None)
+                out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
 
             return out
 
     def _validity_error(self, path):
-        if self._backend.nplike.known_data:
+        if self._backend.known_data:
             for i, cont in enumerate(self.contents):
-                if cont.length < self.length:
+                if cont.length < self.length_():
                     return f"at {path} ({type(self)!r}): len(field({i})) < len(recordarray)"
         for i, cont in enumerate(self.contents):
             sub = cont._validity_error(f"{path}.field({i})")
@@ -1113,7 +1105,7 @@ cdef class RecordArray(LazyLengthContent):
             return ak.contents.RecordArray(
                 contents,
                 self._fields,
-                self.length,
+                self.length_(),
                 parameters=self._parameters,
                 backend=self._backend,
             )
@@ -1177,7 +1169,7 @@ cdef class RecordArray(LazyLengthContent):
                 f"into a backend array"
             )
         out = backend.nplike.empty(
-            self.length,
+            self.length_(),
             dtype=[
                 (str(n), x.dtype) for n, x in zip(self.fields, contents, strict=True)
             ],
@@ -1187,7 +1179,7 @@ cdef class RecordArray(LazyLengthContent):
             if allow_missing and isinstance(x, self._backend.nplike.ma.MaskedArray):
                 if mask is None:
                     mask = backend.nplike.ma.zeros(
-                        self.length, [(n, np.bool_) for n in self.fields]
+                        self.length_(), [(n, np.bool_) for n in self.fields]
                     )
                 if x.mask is not None:
                     mask[n] |= x.mask
@@ -1204,7 +1196,7 @@ cdef class RecordArray(LazyLengthContent):
         if options["flatten_records"]:
             out = []
             for content in self._contents:
-                out.extend(content[: self.length]._remove_structure(backend, options))
+                out.extend(content[: self.length_()]._remove_structure(backend, options))
             return out
         elif options["allow_records"]:
             return [self]
@@ -1226,8 +1218,8 @@ cdef class RecordArray(LazyLengthContent):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data:
-            contents = [x[: self.length] for x in self._contents]
+        if self._backend.known_data:
+            contents = [x[: self.length_()] for x in self._contents]
         else:
             self._touch_data(recursive=False)
             contents = self._contents
@@ -1251,7 +1243,7 @@ cdef class RecordArray(LazyLengthContent):
                         for content in contents
                     ],
                     self._fields,
-                    self.length,
+                    self.length_(),
                     parameters=self._parameters if options["keep_parameters"] else None,
                     backend=self._backend,
                 )
@@ -1288,17 +1280,17 @@ cdef class RecordArray(LazyLengthContent):
     def _to_packed(self, recursive: bool = True) -> Self:
         return RecordArray(
             [
-                x[: self.length].to_packed(True) if recursive else x[: self.length]
+                x[: self.length_()].to_packed(True) if recursive else x[: self.length_()]
                 for x in self._contents
             ],
             self._fields,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
             backend=self._backend,
         )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         out = self._to_list_custom(behavior, json_conversions)
@@ -1307,8 +1299,8 @@ cdef class RecordArray(LazyLengthContent):
 
         if self.is_tuple and json_conversions is None:
             contents = [x._to_list(behavior, json_conversions) for x in self._contents]
-            out = [None] * self.length
-            for i in range(self.length):
+            out = [None] * self.length_()
+            for i in range(self.length_()):
                 out[i] = tuple(x[i] for x in contents)
             return out
 
@@ -1317,8 +1309,8 @@ cdef class RecordArray(LazyLengthContent):
             if fields is None:
                 fields = [str(i) for i in range(len(self._contents))]
             contents = [x._to_list(behavior, json_conversions) for x in self._contents]
-            out = [None] * self.length
-            for i in range(self.length):
+            out = [None] * self.length_()
+            for i in range(self.length_()):
                 out[i] = dict(zip(fields, [x[i] for x in contents], strict=True))
             return out
 
@@ -1338,7 +1330,7 @@ cdef class RecordArray(LazyLengthContent):
         return RecordArray(
             contents,
             self._fields,
-            length=self.length,
+            length=self.length_(),
             parameters=self._parameters,
             backend=self._backend,
         )

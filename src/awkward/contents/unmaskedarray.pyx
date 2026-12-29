@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from awkward._meta.meta cimport IS_OPTION, IS_UNMASKED, Meta, allow_patching
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_OPTION,
+    IS_UNION,
+    IS_UNMASKED,
+    Meta,
+    allow_patching,
+)
 from awkward.contents.content cimport Content
 from awkward.index cimport Index
 
@@ -110,14 +117,14 @@ cdef class UnmaskedArray(Content):
             raise TypeError(
                 f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
             )
-        if content.is_union or content.is_indexed or content.is_option:
+        if (<Content>content).flags & (IS_UNION | IS_INDEXED | IS_OPTION):
             raise TypeError(
                 "{0} cannot contain a union-type, option-type, or indexed 'content' ({1}); try {0}.simplified instead".format(
                     type(self).__name__, type(content).__name__
                 )
             )
         self._content = content
-        self.init(parameters, content.backend)
+        self.init(parameters, (<Content>content)._backend)
 
     @property
     def content(self) -> Content:
@@ -211,7 +218,7 @@ cdef class UnmaskedArray(Content):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        arange = self._backend.nplike.arange(self._content.length, dtype=np.int64)
+        arange = self._backend.nplike.arange(self._content.length_(), dtype=np.int64)
         return ak.contents.IndexedOptionArray(
             ak.index.Index64(arange, nplike=self._backend.nplike),
             self._content,
@@ -230,7 +237,7 @@ cdef class UnmaskedArray(Content):
         )
 
     def to_BitMaskedArray(self, valid_when, lsb_order):
-        bitlength = math.ceil(self._content.length / 8.0)
+        bitlength = math.ceil(self._content.length_() / 8.0)
         if valid_when:
             bitmask = self._backend.nplike.full(
                 bitlength, np.uint8(255), dtype=np.uint8
@@ -242,16 +249,16 @@ cdef class UnmaskedArray(Content):
             ak.index.IndexU8(bitmask),
             self._content,
             valid_when,
-            self.length,
+            self.length_(),
             lsb_order,
             parameters=self._parameters,
         )
 
     def mask_as_bool(self, valid_when: bool = True) -> ArrayLike:
         if valid_when:
-            return self._backend.nplike.ones(self._content.length, dtype=np.bool_)
+            return self._backend.nplike.ones(self._content.length_(), dtype=np.bool_)
         else:
-            return self._backend.nplike.zeros(self._content.length, dtype=np.bool_)
+            return self._backend.nplike.zeros(self._content.length_(), dtype=np.bool_)
 
     cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
@@ -263,20 +270,20 @@ cdef class UnmaskedArray(Content):
         return self._content._is_getitem_at_virtual()
 
     cpdef object _getitem_at(self, object where):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_data(recursive=False)
             return MaybeNone(self._content._getitem_at(where))
 
         return self._content._getitem_at(where)
 
     cpdef Content _getitem_range(self, object start, object stop):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
             return self
 
         # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
         # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (start == 0 and stop == self.length):
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
             return self
 
         return UnmaskedArray(
@@ -304,7 +311,7 @@ cdef class UnmaskedArray(Content):
         )
 
     def _nextcarry_outindex(self) -> tuple[int, ak.index.Index64, ak.index.Index64]:
-        counting = self._backend.nplike.arange(self._content.length)
+        counting = self._backend.nplike.arange(self._content.length_())
         nextcarry = ak.index.Index64(counting, nplike=self._backend.nplike)
         outindex = ak.index.Index64(counting, nplike=self._backend.nplike)
         return 0, nextcarry, outindex
@@ -417,12 +424,12 @@ cdef class UnmaskedArray(Content):
         )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self._content.length is not unknown_length and self._content.length == 0:
+        if self._content.length_() is not unknown_length and self._content.length_() == 0:
             return True
         return self._content._is_unique(negaxis, starts, offsets, outlength)
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        if self._content.length is not unknown_length and self._content.length == 0:
+        if self._content.length_() is not unknown_length and self._content.length_() == 0:
             return self
         return self._content._unique(negaxis, starts, offsets, outlength)
 
@@ -601,7 +608,7 @@ cdef class UnmaskedArray(Content):
         )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         out = self._to_list_custom(behavior, json_conversions)

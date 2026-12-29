@@ -355,10 +355,10 @@ cdef class RegularArray(LazyLengthContent):
         return self
 
     def maybe_to_NumpyArray(self) -> ak.contents.NumpyArray | None:
-        content = self._content[: self.length * self._size].maybe_to_NumpyArray()
+        content = self._content[: self.length_() * self._size].maybe_to_NumpyArray()
 
         if content is not None:
-            shape = (self.length, self._size, *content.data.shape[1:])
+            shape = (self.length_(), self._size, *content.data.shape[1:])
             return ak.contents.NumpyArray(
                 self._backend.nplike.reshape(content.data, shape),
                 parameters=parameters_union(self._parameters, content.parameters),
@@ -378,7 +378,7 @@ cdef class RegularArray(LazyLengthContent):
 
     cpdef object _getitem_at(self, object where):
         nplike = self._backend.nplike
-        where = nplike.regularize_index_for_length(where, self.length)
+        where = nplike.regularize_index_for_length(where, self.length_())
         size_scalar = nplike.shape_item_as_index(self._size)
         start, stop = where * size_scalar, (where + 1) * size_scalar
         return self._content._getitem_range(start, stop)
@@ -432,14 +432,14 @@ cdef class RegularArray(LazyLengthContent):
             copied = True
 
         negative = where < 0
-        if self._backend.nplike.known_data:
+        if self._backend.known_data:
             if self._backend.nplike.any(negative):
                 if not copied:
                     where = where.copy()
                     copied = True
-                where[negative] += self.length
+                where[negative] += self.length_()
 
-            if self._backend.nplike.any(where >= self.length):
+            if self._backend.nplike.any(where >= self.length_()):
                 raise ak._errors.index_error(self, where)
 
         if where.shape[0] is unknown_length or self._size is unknown_length:
@@ -470,12 +470,12 @@ cdef class RegularArray(LazyLengthContent):
     def _compact_offsets64(self, start_at_zero):
         nplike = self._backend.nplike
         if self._size is not unknown_length and self._size == 0:
-            return ak.index.Index64.zeros(self.length + 1, nplike=nplike)
+            return ak.index.Index64.zeros(self.length_() + 1, nplike=nplike)
         else:
             return ak.index.Index64(
                 nplike.arange(
                     0,
-                    nplike.shape_item_as_index(self.length * self._size) + 1,
+                    nplike.shape_item_as_index(self.length_() * self._size) + 1,
                     nplike.shape_item_as_index(self._size),
                     dtype=np.int64,
                 ),
@@ -498,18 +498,18 @@ cdef class RegularArray(LazyLengthContent):
             )
         elif (
             offsets.length is not unknown_length
-            and self.length is not unknown_length
-            and offsets.length - 1 != self.length
+            and self.length_() is not unknown_length
+            and offsets.length - 1 != self.length_()
         ):
             raise AssertionError(
-                f"cannot broadcast RegularArray of length {self.length} to length {offsets.length - 1}"
+                f"cannot broadcast RegularArray of length {self.length_()} to length {offsets.length - 1}"
             )
 
         if self._size is not unknown_length and self._size == 1:
             count = offsets.data[1:] - offsets.data[:-1]
             # Sanity check that our kernel isn't losing values here
             assert (
-                not self._backend.nplike.known_data
+                not self._backend.known_data
                 or count.size is unknown_length
                 or count.size == 0
                 or count.dtype == np.intp
@@ -518,7 +518,7 @@ cdef class RegularArray(LazyLengthContent):
             carry = ak.index.Index64(
                 nplike.repeat(
                     nplike.arange(
-                        nplike.shape_item_as_index(self.length), dtype=np.int64
+                        nplike.shape_item_as_index(self.length_()), dtype=np.int64
                     ),
                     nplike.astype(count, np.intp),
                 ),
@@ -556,7 +556,7 @@ cdef class RegularArray(LazyLengthContent):
 
         elif is_integer_like(head):
             nexthead, nexttail = ak._slicing.head_tail(tail)
-            nextcarry = ak.index.Index64.empty(self.length, nplike)
+            nextcarry = ak.index.Index64.empty(self.length_(), nplike)
             assert nextcarry.nplike is nplike
             head = ak._slicing.normalize_integer_like(head)
             self._maybe_index_error(
@@ -564,7 +564,7 @@ cdef class RegularArray(LazyLengthContent):
                     self._backend,
                     nextcarry.data,
                     head,
-                    self.length,
+                    self.length_(),
                     self._size,
                 ),
                 slicer=head,
@@ -578,7 +578,7 @@ cdef class RegularArray(LazyLengthContent):
                 head, length=self._size
             )
 
-            nextcarry = ak.index.Index64.empty(self.length * nextsize, nplike)
+            nextcarry = ak.index.Index64.empty(self.length_() * nextsize, nplike)
             assert nextcarry.nplike is nplike
             self._maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_range(
@@ -586,7 +586,7 @@ cdef class RegularArray(LazyLengthContent):
                     nextcarry.data,
                     start,
                     step,
-                    self.length,
+                    self.length_(),
                     self._size,
                     nextsize,
                 ),
@@ -601,7 +601,7 @@ cdef class RegularArray(LazyLengthContent):
                 return RegularArray(
                     nextcontent._getitem_next(nexthead, nexttail, advanced),
                     nextsize,
-                    self.length,
+                    self.length_(),
                     parameters=self._parameters,
                 )
             else:
@@ -613,7 +613,7 @@ cdef class RegularArray(LazyLengthContent):
                         self._backend,
                         nextadvanced.data,
                         advanced.data,
-                        self.length,
+                        self.length_(),
                         nextsize,
                     ),
                     slicer=head,
@@ -621,7 +621,7 @@ cdef class RegularArray(LazyLengthContent):
                 return RegularArray(
                     nextcontent._getitem_next(nexthead, nexttail, nextadvanced),
                     nextsize,
-                    self.length,
+                    self.length_(),
                     parameters=self._parameters,
                 )
 
@@ -658,7 +658,7 @@ cdef class RegularArray(LazyLengthContent):
                 advanced.length is not unknown_length and advanced.length == 0
             ):
                 nextcarry = ak.index.Index64.empty(
-                    self.length * flathead.shape[0],
+                    self.length_() * flathead.shape[0],
                     nplike,
                 )
                 nextadvanced = ak.index.Index64.empty(nextcarry.length, nplike)
@@ -673,7 +673,7 @@ cdef class RegularArray(LazyLengthContent):
                         nextcarry.data,
                         nextadvanced.data,
                         regular_flathead.data,
-                        self.length,
+                        self.length_(),
                         regular_flathead.length,
                         self._size,
                     ),
@@ -684,7 +684,7 @@ cdef class RegularArray(LazyLengthContent):
                 out = nextcontent._getitem_next(nexthead, nexttail, nextadvanced)
                 if advanced is None:
                     return ak._slicing.getitem_next_array_wrap(
-                        out, head.metadata.get("shape", (head.length,)), self.length
+                        out, head.metadata.get("shape", (head.length,)), self.length_()
                     )
                 else:
                     return out
@@ -696,8 +696,8 @@ cdef class RegularArray(LazyLengthContent):
                 return nextcontent._getitem_next(nexthead, nexttail, nextadvanced)
 
             else:
-                nextcarry = ak.index.Index64.empty(self.length, nplike)
-                nextadvanced = ak.index.Index64.empty(self.length, nplike)
+                nextcarry = ak.index.Index64.empty(self.length_(), nplike)
+                nextadvanced = ak.index.Index64.empty(self.length_(), nplike)
                 advanced = advanced.to_nplike(nplike)
                 assert (
                     nextcarry.nplike is nplike
@@ -712,7 +712,7 @@ cdef class RegularArray(LazyLengthContent):
                         nextadvanced.data,
                         advanced.data,
                         regular_flathead.data,
-                        self.length,
+                        self.length_(),
                         self._size,
                     ),
                     slicer=head,
@@ -731,15 +731,15 @@ cdef class RegularArray(LazyLengthContent):
                     "cannot mix jagged slice with NumPy-style advanced indexing",
                 )
 
-            if self._backend.nplike.known_data and head.length != self._size:
+            if self._backend.known_data and head.length != self._size:
                 raise ak._errors.index_error(
                     self,
                     head,
                     f"cannot fit jagged slice with length {head.length} into {type(self).__name__} of size {self._size}",
                 )
 
-            multistarts = ak.index.Index64.empty(head.length * self.length, nplike)
-            multistops = ak.index.Index64.empty(head.length * self.length, nplike)
+            multistarts = ak.index.Index64.empty(head.length * self.length_(), nplike)
+            multistops = ak.index.Index64.empty(head.length * self.length_(), nplike)
 
             assert head.offsets.nplike is nplike
             self._maybe_index_error(
@@ -749,7 +749,7 @@ cdef class RegularArray(LazyLengthContent):
                     multistops.data,
                     head.offsets.data,
                     head.length,
-                    self.length,
+                    self.length_(),
                 ),
                 slicer=head,
             )
@@ -758,7 +758,7 @@ cdef class RegularArray(LazyLengthContent):
             )
 
             return RegularArray(
-                down, headlength, self.length, parameters=self._parameters
+                down, headlength, self.length_(), parameters=self._parameters
             )
 
         elif isinstance(head, ak.contents.IndexedOptionArray):
@@ -786,14 +786,14 @@ cdef class RegularArray(LazyLengthContent):
         if all(x.is_regular and x.size == self.size for x in others):
             parameters = self._parameters
             tail_contents = []
-            zeros_length = self.length
+            zeros_length = self.length_()
             for x in others:
                 parameters = parameters_intersect(parameters, x._parameters)
                 tail_contents.append(x._content[: x.length * x._size])
                 zeros_length += x.length
 
             return RegularArray(
-                self._content[: self.length * self._size]._mergemany(tail_contents),
+                self._content[: self.length_() * self._size]._mergemany(tail_contents),
                 self._size,
                 zeros_length,
                 parameters=parameters,
@@ -806,7 +806,7 @@ cdef class RegularArray(LazyLengthContent):
         return RegularArray(
             self._content._fill_none(value),
             self._size,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
         )
 
@@ -816,34 +816,34 @@ cdef class RegularArray(LazyLengthContent):
             return self._local_index_axis0()
         elif posaxis is not None and posaxis + 1 == depth + 1:
             localindex = ak.index.Index64.empty(
-                self.length * self._size, nplike=self._backend.nplike
+                self.length_() * self._size, nplike=self._backend.nplike
             )
             self._backend.maybe_kernel_error(
                 kernels.awkward_RegularArray_localindex(
                     self._backend,
                     localindex.data,
                     self._size,
-                    self.length,
+                    self.length_(),
                 )
             )
             return ak.contents.RegularArray(
-                ak.contents.NumpyArray(localindex.data), self._size, self.length
+                ak.contents.NumpyArray(localindex.data), self._size, self.length_()
             )
         else:
             return ak.contents.RegularArray(
-                self._content._local_index(axis, depth + 1), self._size, self.length
+                self._content._local_index(axis, depth + 1), self._size, self.length_()
             )
 
     def _numbers_to_type(self, name, including_unknown):
         return ak.contents.RegularArray(
             self._content._numbers_to_type(name, including_unknown),
             self._size,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
         )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self.length == 0:
+        if self.length_() == 0:
             return True
 
         return self.to_ListOffsetArray64(True)._is_unique(
@@ -854,7 +854,7 @@ cdef class RegularArray(LazyLengthContent):
         )
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        if self.length == 0:
+        if self.length_() == 0:
             return self
         out = self.to_ListOffsetArray64(True)._unique(
             negaxis,
@@ -930,7 +930,7 @@ cdef class RegularArray(LazyLengthContent):
                     combinationslen = combinationslen * (size - j + 1)
                     combinationslen = combinationslen // j
 
-            totallen = combinationslen * self.length
+            totallen = combinationslen * self.length_()
             tocarryraw = ak.index.Index.empty(n, dtype=np.intp, nplike=nplike)
             tocarry = []
             for i in range(n):
@@ -940,7 +940,7 @@ cdef class RegularArray(LazyLengthContent):
                     dtype=np.int64,
                 )
                 tocarry.append(ptr)
-                if self._backend.nplike.known_data:
+                if self._backend.known_data:
                     tocarryraw[i] = ptr.ptr
 
             toindex = ak.index.Index64.empty(n, nplike, dtype=np.int64)
@@ -957,7 +957,7 @@ cdef class RegularArray(LazyLengthContent):
                         n,
                         replacement,
                         self._size,
-                        self.length,
+                        self.length_(),
                     )
                 )
 
@@ -975,15 +975,15 @@ cdef class RegularArray(LazyLengthContent):
                 backend=self._backend,
             )
             return ak.contents.RegularArray(
-                recordarray, combinationslen, self.length, parameters=self._parameters
+                recordarray, combinationslen, self.length_(), parameters=self._parameters
             )
         else:
-            length = self.length * self._size
+            length = self.length_() * self._size
             next = self._content._getitem_range(
                 0, nplike.shape_item_as_index(length)
             )._combinations(n, replacement, recordlookup, parameters, axis, depth + 1)
             return ak.contents.RegularArray(
-                next, self._size, self.length, parameters=self._parameters
+                next, self._size, self.length_(), parameters=self._parameters
             )
 
     def _reduce_next(
@@ -1006,7 +1006,7 @@ cdef class RegularArray(LazyLengthContent):
 
         nplike = self._backend.nplike
         branch, depth = self.branch_depth
-        nextlen = self.length * self._size
+        nextlen = self.length_() * self._size
 
         if not branch and negaxis == depth:
             nextcarry = ak.index.Index64.empty(nextlen, nplike=nplike)
@@ -1025,7 +1025,7 @@ cdef class RegularArray(LazyLengthContent):
                     nextoffsets.data,
                     offsets.data,
                     self._size,
-                    self.length,
+                    self.length_(),
                     outlength,
                 )
             )
@@ -1069,7 +1069,7 @@ cdef class RegularArray(LazyLengthContent):
             )
 
             if keepdims:
-                out = ak.contents.RegularArray(out, 1, self.length, parameters=None)
+                out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
             return out
 
         else:
@@ -1084,7 +1084,7 @@ cdef class RegularArray(LazyLengthContent):
                 nextstarts,
                 shifts,
                 nextoffsets,
-                self.length,
+                self.length_(),
                 mask,
                 keepdims,
                 behavior,
@@ -1110,7 +1110,7 @@ cdef class RegularArray(LazyLengthContent):
                     outcontent = ak.contents.RegularArray(
                         trimmed,
                         size=self._size,
-                        zeros_length=self.length,
+                        zeros_length=self.length_(),
                     )
                 else:
                     assert outcontent.is_regular
@@ -1127,7 +1127,7 @@ cdef class RegularArray(LazyLengthContent):
             return ak.contents.ListOffsetArray(outoffsets, outcontent, parameters=None)
 
     def _validity_error(self, path):
-        if self._backend.nplike.known_data and self.size < 0:
+        if self._backend.known_data and self.size < 0:
             return f"at {path} ({type(self)!r}): size < 0"
 
         return self._content._validity_error(path + ".content")
@@ -1152,12 +1152,12 @@ cdef class RegularArray(LazyLengthContent):
 
             else:
                 index = ak.index.Index64.empty(
-                    self.length * target,
+                    self.length_() * target,
                     self._backend.nplike,
                 )
                 assert index.nplike is self._backend.nplike
                 self._backend.maybe_kernel_error(
-                    kernels.awkward_RegularArray_rpad_and_clip_axis1(self._backend, index.data, target, self._size, self.length)
+                    kernels.awkward_RegularArray_rpad_and_clip_axis1(self._backend, index.data, target, self._size, self.length_())
                 )
                 next = ak.contents.IndexedOptionArray.simplified(
                     index, self._content, parameters=self._parameters
@@ -1165,7 +1165,7 @@ cdef class RegularArray(LazyLengthContent):
                 return ak.contents.RegularArray(
                     next,
                     target,
-                    self.length,
+                    self.length_(),
                     parameters=self._parameters,
                 )
 
@@ -1173,7 +1173,7 @@ cdef class RegularArray(LazyLengthContent):
             return ak.contents.RegularArray(
                 self._content._pad_none(target, axis, depth + 1, clip),
                 self._size,
-                self.length,
+                self.length_(),
                 parameters=self._parameters,
             )
 
@@ -1196,7 +1196,7 @@ cdef class RegularArray(LazyLengthContent):
                 max_code_points = max(1, max_code_points)
 
             # Allocate the correct size buffer
-            total_code_points = max_code_points * self.length
+            total_code_points = max_code_points * self.length_()
             buffer = backend.nplike.empty(total_code_points, dtype=np.uint32)
 
             # Fill buffer with new uint32_t
@@ -1213,22 +1213,22 @@ cdef class RegularArray(LazyLengthContent):
             # Ensure that we have at-least length-1 bytestrings
             if self._size is not unknown_length and self._size == 0:
                 # Create new empty-buffer
-                return backend.nplike.zeros(self.length, dtype=np.uint8).view(
+                return backend.nplike.zeros(self.length_(), dtype=np.uint8).view(
                     np.dtype(("S", 1))
                 )
             else:
                 return self._content.data.view(np.dtype(("S", self._size)))
         else:
             out = self._content._to_backend_array(allow_missing, backend)
-            shape = (self.length, self._size, *out.shape[1:])
+            shape = (self.length_(), self._size, *out.shape[1:])
 
             # ShapeItem is a defined type, but some nplikes don't map onto the entire space; e.g.
             # NumPy never has `None` shape items. We require that if a shape-item is used between nplikes
             # they both be the same "known-shape-ness".
-            assert self._backend.nplike.known_data == backend.nplike.known_data
+            assert self._backend.known_data == backend.nplike.known_data
             return self._backend.nplike.reshape(
                 out[
-                    : self._backend.nplike.shape_item_as_index(self.length * self._size)
+                    : self._backend.nplike.shape_item_as_index(self.length_() * self._size)
                 ],
                 shape,
             )
@@ -1241,7 +1241,7 @@ cdef class RegularArray(LazyLengthContent):
         length: int,
         options: ToArrowOptions,
     ):
-        assert self._backend.nplike.known_data
+        assert self._backend.known_data
 
         if self.parameter("__array__") == "string":
             return self.to_ListOffsetArray64(False)._to_arrow(
@@ -1250,7 +1250,7 @@ cdef class RegularArray(LazyLengthContent):
 
         is_bytestring = self.parameter("__array__") == "bytestring"
 
-        akcontent = self._content[: self.length * self._size]
+        akcontent = self._content[: self.length_() * self._size]
 
         if is_bytestring:
             assert isinstance(akcontent, ak.contents.NumpyArray)
@@ -1263,7 +1263,7 @@ cdef class RegularArray(LazyLengthContent):
                     mask_node,
                     self,
                 ),
-                self.length,
+                self.length_(),
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
                     pyarrow.py_buffer(*maybe_materialize(akcontent._raw(numpy))),
@@ -1272,7 +1272,7 @@ cdef class RegularArray(LazyLengthContent):
 
         else:
             paarray = akcontent._to_arrow(
-                pyarrow, None, None, self.length * self._size, options
+                pyarrow, None, None, self.length_() * self._size, options
             )
 
             content_type = pyarrow.list_(paarray.type).value_field.with_nullable(
@@ -1287,7 +1287,7 @@ cdef class RegularArray(LazyLengthContent):
                     mask_node,
                     self,
                 ),
-                self.length,
+                self.length_(),
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
                 ],
@@ -1308,7 +1308,7 @@ cdef class RegularArray(LazyLengthContent):
         else:
             nplike = self._backend.nplike
             content = self._content[
-                : nplike.shape_item_as_index(self.length * self._size)
+                : nplike.shape_item_as_index(self.length_() * self._size)
             ]
             contents = content._remove_structure(backend, options)
             if options["keepdims"]:
@@ -1340,8 +1340,8 @@ cdef class RegularArray(LazyLengthContent):
                 action, depth, depth_context, lateral_context, options
             )
 
-        if self._backend.nplike.known_data:
-            content = self._content[: self.length * self._size]
+        if self._backend.known_data:
+            content = self._content[: self.length_() * self._size]
         else:
             self._touch_data(recursive=False)
             content = self._content
@@ -1358,7 +1358,7 @@ cdef class RegularArray(LazyLengthContent):
                         options,
                     ),
                     self._size,
-                    self.length,
+                    self.length_(),
                     parameters=self._parameters if options["keep_parameters"] else None,
                 )
 
@@ -1392,18 +1392,18 @@ cdef class RegularArray(LazyLengthContent):
 
     def _to_packed(self, recursive: bool = True) -> Self:
         nplike = self._backend.nplike
-        length = self.length * self._size
+        length = self.length_() * self._size
         content = self._content[: nplike.shape_item_as_index(length)]
 
         return RegularArray(
             content.to_packed(True) if recursive else content,
             self._size,
-            self.length,
+            self.length_(),
             parameters=self._parameters,
         )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
+        if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
         if self.parameter("__array__") == "bytestring":
@@ -1411,7 +1411,7 @@ cdef class RegularArray(LazyLengthContent):
                 None if json_conversions is None else json_conversions["convert_bytes"]
             )
             content = ak._util.tobytes(self._content.data)
-            length, size = self.length, self._size
+            length, size = self.length_(), self._size
             out = [None] * length
             if convert_bytes is None:
                 for i in range(length):
@@ -1427,7 +1427,7 @@ cdef class RegularArray(LazyLengthContent):
             def tostring(x):
                 return x.tobytes().decode(errors="surrogateescape")
 
-            length, size = self.length, self._size
+            length, size = self.length_(), self._size
             out = [None] * length
             for i in range(length):
                 out[i] = tostring(data[(i) * size : (i + 1) * size])
@@ -1439,7 +1439,7 @@ cdef class RegularArray(LazyLengthContent):
                 return out
 
             content = self._content._to_list(behavior, json_conversions)
-            length, size = self.length, self._size
+            length, size = self.length_(), self._size
             out = [None] * length
             for i in range(length):
                 out[i] = content[(i) * size : (i + 1) * size]
@@ -1458,7 +1458,7 @@ cdef class RegularArray(LazyLengthContent):
     def _materialize(self, type_) -> Self:
         content = self._content.materialize(type_)
         return RegularArray(
-            content, self._size, zeros_length=self.length, parameters=self._parameters
+            content, self._size, zeros_length=self.length_(), parameters=self._parameters
         )
 
     @property

@@ -445,10 +445,10 @@ cdef class ListOffsetArray(Content):
         return "".join(out)
 
     def to_ListOffsetArray64(self, start_at_zero: bool = False) -> ListOffsetArray:
-        known_starts_at_zero = self._backend.nplike.known_data and self._offsets[0] == 0
+        known_starts_at_zero = self._backend.known_data and self._offsets[0] == 0
         if start_at_zero and not known_starts_at_zero:
             offsets = Index64(
-                self._offsets.data - self._offsets[0],
+                self._offsets._data - self._offsets[0],
                 nplike=self._backend.nplike,
             )
             return ListOffsetArray(
@@ -463,25 +463,25 @@ cdef class ListOffsetArray(Content):
         start, stop = (
             self._offsets[0],
             self._offsets[
-                self._backend.nplike.shape_item_as_index(self._offsets.length - 1)
+                self._backend.nplike.shape_item_as_index(self._offsets.length_() - 1)
             ],
         )
         content = self._content._getitem_range(start, stop)
         _size = Index64.empty(1, self._backend.nplike)
         assert (
             _size.nplike is self._backend.nplike
-            and self._offsets.nplike is self._backend.nplike
+            and self._offsets._nplike is self._backend.nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ListOffsetArray_toRegularArray(
                 self._backend,
                 _size.data,
-                self._offsets.data,
-                self._offsets.length,
+                self._offsets._data,
+                self._offsets.length_(),
             )
         )
         size = self._backend.nplike.index_as_shape_item(_size[0])
-        length = self._offsets.length - 1
+        length = self._offsets.length_() - 1
         return ak.contents.RegularArray(
             content, size, length, parameters=self._parameters
         )
@@ -491,27 +491,27 @@ cdef class ListOffsetArray(Content):
 
     def _is_getitem_at_placeholder(self) -> bool:
         return (
-            isinstance(self._offsets.data, PlaceholderArray)
+            isinstance(self._offsets._data, PlaceholderArray)
             or self._content._is_getitem_at_placeholder()
         )
 
     def _is_getitem_at_virtual(self) -> bool:
         is_virtual = (
-            isinstance(self._offsets.data, VirtualNDArray)
-            and not self._offsets.data.is_materialized
+            isinstance(self._offsets._data, VirtualNDArray)
+            and not self._offsets._data.is_materialized
         )
         return is_virtual or self._content._is_getitem_at_virtual()
 
     cpdef object _getitem_at(self, object where):
         # Wrap `where` by length
         if not is_unknown_scalar(where) and where < 0:
-            length_index = self._backend.nplike.shape_item_as_index(self.length)
+            length_index = self._backend.nplike.shape_item_as_index(self.length_())
             where += length_index
         # Validate `where`
         if not (
             is_unknown_scalar(where)
-            or self.length is unknown_length
-            or (0 <= where < self.length)
+            or self.length_() is unknown_length
+            or (0 <= where < self.length_())
         ):
             raise ak._errors.index_error(self, where)
         start, stop = self._offsets[where], self._offsets[where + 1]
@@ -596,16 +596,16 @@ cdef class ListOffsetArray(Content):
             )
         elif (
             offsets.length is not unknown_length
-            and self._offsets.length is not unknown_length
-            and offsets.length != self._offsets.length
+            and self._offsets.length_() is not unknown_length
+            and offsets.length != self._offsets.length_()
         ):
             raise AssertionError(
-                f"cannot broadcast RegularArray of length {self.length} to length {offsets.length - 1}"
+                f"cannot broadcast RegularArray of length {self.length_()} to length {offsets.length - 1}"
             )
 
         # Check whether we need to slice the content, shift our offsets
         this_start = self._offsets[0]
-        this_zero_offsets = self._offsets.data
+        this_zero_offsets = self._offsets._data
         if nplike.known_data and this_start == 0:
             next_content = self._content
         else:
@@ -640,7 +640,7 @@ cdef class ListOffsetArray(Content):
 
         elif is_integer_like(head):
             assert advanced is None
-            lenstarts = self._offsets.length - 1
+            lenstarts = self._offsets.length_() - 1
             starts, stops = self.starts, self.stops
             nexthead, nexttail = ak._slicing.head_tail(tail)
             nextcarry = Index64.empty(lenstarts, self._backend.nplike)
@@ -745,7 +745,7 @@ cdef class ListOffsetArray(Content):
                 )
 
             elif (
-                self._offsets.length is not unknown_length and self._offsets.length == 1
+                self._offsets.length_() is not unknown_length and self._offsets.length_() == 1
             ):
                 tooffsets = Index64([inneroffsets[0]])
                 return (
@@ -755,21 +755,21 @@ cdef class ListOffsetArray(Content):
 
             else:
                 tooffsets = Index64.empty(
-                    self._offsets.length,
+                    self._offsets.length_(),
                     self._backend.nplike,
                     dtype=np.int64,
                 )
                 assert (
                     tooffsets.nplike is self._backend.nplike
-                    and self._offsets.nplike is self._backend.nplike
+                    and self._offsets._nplike is self._backend.nplike
                     and inneroffsets.nplike is self._backend.nplike
                 )
                 self._backend.maybe_kernel_error(
                     kernels.awkward_ListOffsetArray_flatten_offsets(
                         self._backend,
                         tooffsets.data,
-                        self._offsets.data,
-                        self._offsets.length,
+                        self._offsets._data,
+                        self._offsets.length_(),
                         inneroffsets.data,
                     )
                 )
@@ -806,7 +806,7 @@ cdef class ListOffsetArray(Content):
             return self._local_index_axis0()
         elif posaxis is not None and posaxis + 1 == depth + 1:
             offsets = self._compact_offsets64(True)
-            if self._backend.nplike.known_data:
+            if self._backend.known_data:
                 innerlength = nplike.index_as_shape_item(
                     offsets[nplike.shape_item_as_index(offsets.length) - 1]
                 )
@@ -839,7 +839,7 @@ cdef class ListOffsetArray(Content):
         )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        if self._offsets.length is not unknown_length and self._offsets.length - 1 == 0:
+        if self._offsets.length_() is not unknown_length and self._offsets.length_() - 1 == 0:
             return True
 
         branch, depth = self.branch_depth
@@ -858,7 +858,7 @@ cdef class ListOffsetArray(Content):
                 out2 = ak.contents.ListOffsetArray(
                     outoffsets, out, parameters=self._parameters
                 )
-                return out2.length == self.length
+                return out2.length == self.length_()
 
         if negaxis is None:
             return self._content._is_unique(negaxis, starts, self._offsets, outlength)
@@ -874,7 +874,7 @@ cdef class ListOffsetArray(Content):
             return self._content._is_unique(negaxis, starts, self._offsets, outlength)
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        if self._offsets.length is not unknown_length and self._offsets.length - 1 == 0:
+        if self._offsets.length_() is not unknown_length and self._offsets.length_() - 1 == 0:
             return self
 
         branch, depth = self.branch_depth
@@ -899,12 +899,12 @@ cdef class ListOffsetArray(Content):
             ):
                 raise AxisError("array with strings can only be sorted with axis=-1")
 
-            if self._backend.nplike.known_data and offsets.nplike.known_data:
+            if self._backend.known_data and offsets.nplike.known_data:
                 # In the offsets representation, "parents.length" is the *value*
                 # offsets[outlength] (the total number of rows covered by the
-                # bins), which must equal self._offsets.length - 1 (one entry
+                # bins), which must equal self._offsets.length_() - 1 (one entry
                 # per row of *this* layout).
-                assert self._offsets.length - 1 == offsets[-1]
+                assert self._offsets.length_() - 1 == offsets[-1]
 
             (
                 _distincts,
@@ -950,7 +950,7 @@ cdef class ListOffsetArray(Content):
                 nextoffsets = self._offsets
             else:
                 nextoffsets = Index64(
-                    self._offsets.data - self._offsets[0], nplike=nplike
+                    self._offsets._data - self._offsets[0], nplike=nplike
                 )
 
             trimmed = self._content[self._offsets[0] : self._offsets[-1]]
@@ -958,7 +958,7 @@ cdef class ListOffsetArray(Content):
                 negaxis,
                 nextoffsets[:-1],
                 nextoffsets,
-                self._offsets.length - 1,
+                self._offsets.length_() - 1,
             )
 
             if negaxis is None or negaxis == depth - 1:
@@ -991,7 +991,7 @@ cdef class ListOffsetArray(Content):
 
             if isinstance(self._content, ak.contents.NumpyArray):
                 nextcarry = Index64.empty(
-                    self._offsets.length - 1, self._backend.nplike
+                    self._offsets.length_() - 1, self._backend.nplike
                 )
 
                 self_starts, self_stops = self._offsets[:-1], self._offsets[1:]
@@ -1050,7 +1050,7 @@ cdef class ListOffsetArray(Content):
                 nummissing.nplike is self._backend.nplike
                 and missing.nplike is self._backend.nplike
                 and nextshifts.nplike is self._backend.nplike
-                and self._offsets.nplike is self._backend.nplike
+                and self._offsets._nplike is self._backend.nplike
                 and starts.nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
                 and nextcarry.nplike is self._backend.nplike
@@ -1062,8 +1062,8 @@ cdef class ListOffsetArray(Content):
                     nummissing.data,
                     missing.data,
                     nextshifts.data,
-                    self._offsets.data,
-                    self._offsets.length - 1,
+                    self._offsets._data,
+                    self._offsets.length_() - 1,
                     starts.data,
                     offsets.data,
                     outlength,
@@ -1109,7 +1109,7 @@ cdef class ListOffsetArray(Content):
                 nextoffsets = self._offsets
             else:
                 nextoffsets = Index64(
-                    self._offsets.data - self._offsets[0], nplike=nplike
+                    self._offsets._data - self._offsets[0], nplike=nplike
                 )
 
             trimmed = self._content[self._offsets[0] : self._offsets[-1]]
@@ -1118,7 +1118,7 @@ cdef class ListOffsetArray(Content):
                 nextoffsets[:-1],
                 shifts,
                 nextoffsets,
-                self._offsets.length - 1,
+                self._offsets.length_() - 1,
                 ascending,
                 stable,
             )
@@ -1140,7 +1140,7 @@ cdef class ListOffsetArray(Content):
                 raise AxisError("array with strings can only be sorted with axis=-1")
 
             if isinstance(self._content, ak.contents.NumpyArray):
-                nextcarry = Index64.empty(self._offsets.length - 1, nplike)
+                nextcarry = Index64.empty(self._offsets.length_() - 1, nplike)
 
                 self_starts, self_stops = self._offsets[:-1], self._offsets[1:]
 
@@ -1214,9 +1214,9 @@ cdef class ListOffsetArray(Content):
                 nextoffsets = self._offsets
             else:
                 nextoffsets = Index64(
-                    self._offsets.data - self._offsets[0], nplike=nplike
+                    self._offsets._data - self._offsets[0], nplike=nplike
                 )
-            lenstarts = self._offsets.length - 1
+            lenstarts = self._offsets.length_() - 1
 
             trimmed = self._content[self._offsets[0] : self._offsets[-1]]
             outcontent = trimmed._sort_next(
@@ -1258,7 +1258,7 @@ cdef class ListOffsetArray(Content):
         nplike = self._backend.nplike
 
         if self._offsets.dtype != np.dtype(np.int64) or (
-            self._offsets.nplike.known_data and self._offsets[0] != 0
+            self._offsets._nplike.known_data and self._offsets[0] != 0
         ):
             next = self.to_ListOffsetArray64(True)
             return next._reduce_next(
@@ -1274,7 +1274,7 @@ cdef class ListOffsetArray(Content):
             )
 
         branch, depth = self.branch_depth
-        globalstarts_length = self._offsets.length - 1
+        globalstarts_length = self._offsets.length_() - 1
 
         if not branch and negaxis == depth:
             (
@@ -1315,7 +1315,7 @@ cdef class ListOffsetArray(Content):
                     nummissing.nplike is nplike
                     and missing.nplike is nplike
                     and nextshifts.nplike is nplike
-                    and self._offsets.nplike is nplike
+                    and self._offsets._nplike is nplike
                     and starts.nplike is nplike
                     and offsets.nplike is nplike
                     and nextcarry.nplike is nplike
@@ -1327,7 +1327,7 @@ cdef class ListOffsetArray(Content):
                         nummissing.data,
                         missing.data,
                         nextshifts.data,
-                        self._offsets.data,
+                        self._offsets._data,
                         globalstarts_length,
                         starts.data,
                         offsets.data,
@@ -1341,7 +1341,7 @@ cdef class ListOffsetArray(Content):
                     # Carry missing-list shifts relative to each original group.
                     nextrows = (
                         nplike.searchsorted(
-                            self._offsets.data, nextcarry.data, side="right"
+                            self._offsets._data, nextcarry.data, side="right"
                         )
                         - 1
                     )
@@ -1376,7 +1376,7 @@ cdef class ListOffsetArray(Content):
             )
 
             if keepdims:
-                out = ak.contents.RegularArray(out, 1, self.length, parameters=None)
+                out = ak.contents.RegularArray(out, 1, self.length_(), parameters=None)
 
             return out
 
@@ -1387,7 +1387,7 @@ cdef class ListOffsetArray(Content):
                 nextoffsets = self._offsets
             else:
                 nextoffsets = Index64(
-                    self._offsets.data - self._offsets[0], nplike=nplike
+                    self._offsets._data - self._offsets[0], nplike=nplike
                 )
 
             trimmed = self._content[self.offsets[0] : self.offsets[-1]]
@@ -1424,21 +1424,21 @@ cdef class ListOffsetArray(Content):
         # Clamp nextlen to actual content length to avoid out-of-bounds access
         if nextlen is not unknown_length and self.content.length is not unknown_length:
             nextlen = min(nextlen, self.content.length)
-        lenstarts = self._offsets.length - 1
+        lenstarts = self._offsets.length_() - 1
 
         _maxcount = Index64.empty(1, nplike)
         offsetscopy = Index64.empty(self.offsets.length, nplike)
         assert (
             _maxcount.nplike is nplike
             and offsetscopy.nplike is nplike
-            and self._offsets.nplike is nplike
+            and self._offsets._nplike is nplike
         )
         self._backend.maybe_kernel_error(
             kernels.awkward_ListOffsetArray_reduce_nonlocal_maxcount_offsetscopy_64(
                 self._backend,
                 _maxcount.data,
                 offsetscopy.data,
-                self._offsets.data,
+                self._offsets._data,
                 lenstarts,
             )
         )
@@ -1459,7 +1459,7 @@ cdef class ListOffsetArray(Content):
             _maxnextparents.nplike is nplike
             and distincts.nplike is nplike
             and nextoffsets.nplike is nplike
-            and self._offsets.nplike is nplike
+            and self._offsets._nplike is nplike
             and offsetscopy.nplike is nplike
             and offsets.nplike is nplike
         )
@@ -1473,7 +1473,7 @@ cdef class ListOffsetArray(Content):
                 distincts.data,
                 distincts.length,
                 offsetscopy.data,
-                self._offsets.data,
+                self._offsets._data,
                 lenstarts,
                 offsets.data,
                 outlength,
@@ -1503,7 +1503,7 @@ cdef class ListOffsetArray(Content):
         )
 
     def _validity_error(self, path):
-        if self._backend.nplike.known_data and self.offsets.length < 1:
+        if self._backend.known_data and self.offsets.length < 1:
             return f"at {path} ({type(self)!r}): len(offsets) < 1"
         assert (
             self.starts.nplike is self._backend.nplike
@@ -1514,7 +1514,7 @@ cdef class ListOffsetArray(Content):
             self.starts.data,
             self.stops.data,
             self.starts.length,
-            self._content.length,
+            self._content.length_(),
         )
         if error is not None and error.str is not None:
             if error.filename is None:
@@ -1546,7 +1546,7 @@ cdef class ListOffsetArray(Content):
                 # input on-device before selecting its signature.
                 fromoffsets = self._offsets.to64()
                 _tolength = Index64.empty(1, nplike)
-                offsets_ = Index64.empty(self._offsets.length, nplike)
+                offsets_ = Index64.empty(self._offsets.length_(), nplike)
                 assert (
                     offsets_.nplike is nplike
                     and fromoffsets.nplike is nplike
@@ -1557,20 +1557,20 @@ cdef class ListOffsetArray(Content):
                         self._backend,
                         offsets_.data,
                         fromoffsets.data,
-                        self._offsets.length - 1,
+                        self._offsets.length_() - 1,
                         target,
                         _tolength.data,
                     )
                 )
                 tolength = nplike.index_as_shape_item(_tolength[0])
                 outindex = Index64.empty(tolength, nplike)
-                assert outindex.nplike is nplike and self._offsets.nplike is nplike
+                assert outindex.nplike is nplike and self._offsets._nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_ListOffsetArray_rpad_axis1(
                         self._backend,
                         outindex.data,
-                        self._offsets.data,
-                        self._offsets.length - 1,
+                        self._offsets._data,
+                        self._offsets.length_() - 1,
                         target,
                     )
                 )
@@ -1582,11 +1582,11 @@ cdef class ListOffsetArray(Content):
                 )
             else:
                 starts_ = Index64.empty(
-                    self._offsets.length - 1,
+                    self._offsets.length_() - 1,
                     nplike,
                 )
                 stops_ = Index64.empty(
-                    self._offsets.length - 1,
+                    self._offsets.length_() - 1,
                     nplike,
                 )
                 assert starts_.nplike is nplike and stops_.nplike is nplike
@@ -1601,16 +1601,16 @@ cdef class ListOffsetArray(Content):
                 )
 
                 outindex = Index64.empty(
-                    target * (self._offsets.length - 1),
+                    target * (self._offsets.length_() - 1),
                     nplike,
                 )
-                assert outindex.nplike is nplike and self._offsets.nplike is nplike
+                assert outindex.nplike is nplike and self._offsets._nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_ListOffsetArray_rpad_and_clip_axis1(
                         self._backend,
                         outindex.data,
-                        self._offsets.data,
-                        self._offsets.length - 1,
+                        self._offsets._data,
+                        self._offsets.length_() - 1,
                         target,
                     )
                 )
@@ -1620,7 +1620,7 @@ cdef class ListOffsetArray(Content):
                 return ak.contents.RegularArray(
                     next,
                     target,
-                    self.length,
+                    self.length_(),
                     parameters=self._parameters,
                 )
         else:
@@ -1752,8 +1752,8 @@ cdef class ListOffsetArray(Content):
             kernels.awkward_NumpyArray_prepare_utf8_to_utf32_padded(
                 backend,
                 self._content.data,
-                self._offsets.data,
-                self._offsets.length,
+                self._offsets._data,
+                self._offsets.length_(),
                 _max_code_points,
             )
             max_code_points = backend.nplike.index_as_shape_item(_max_code_points[0])
@@ -1762,15 +1762,15 @@ cdef class ListOffsetArray(Content):
                 max_code_points = max(1, max_code_points)
 
             # Allocate the correct size buffer
-            total_code_points = max_code_points * self.length
+            total_code_points = max_code_points * self.length_()
             buffer = backend.nplike.empty(total_code_points, dtype=np.uint32)
 
             # Fill buffer with new uint32_t
             kernels.awkward_NumpyArray_utf8_to_utf32_padded(
                 self.backend,
                 self._content.data,
-                self._offsets.data,
-                self._offsets.length,
+                self._offsets._data,
+                self._offsets.length_(),
                 max_code_points,
                 buffer,
             )
@@ -1788,13 +1788,13 @@ cdef class ListOffsetArray(Content):
             if max_count is not unknown_length:
                 max_count = max(1, max_count)
 
-            buffer = backend.nplike.empty(max_count * self.length, dtype=np.uint8)
+            buffer = backend.nplike.empty(max_count * self.length_(), dtype=np.uint8)
 
             kernels.awkward_NumpyArray_pad_zero_to_length(
                 self.backend,
                 self._content.data,
-                self._offsets.data,
-                self._offsets.length,
+                self._offsets._data,
+                self._offsets.length_(),
                 max_count,
                 buffer,
             )
@@ -1852,11 +1852,11 @@ cdef class ListOffsetArray(Content):
             return self
 
     def _rebuild_without_nones(self, none_indexes, new_content):
-        new_offsets = Index64.empty(self._offsets.length, self._backend.nplike)
+        new_offsets = Index64.empty(self._offsets.length_(), self._backend.nplike)
 
         assert (
             new_offsets.nplike is self._backend.nplike
-            and self._offsets.nplike is self._backend.nplike
+            and self._offsets._nplike is self._backend.nplike
             and none_indexes.nplike is self._backend.nplike
         )
 
@@ -1882,10 +1882,10 @@ cdef class ListOffsetArray(Content):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data:
+        if self._backend.known_data:
             offsetsmin = self._offsets[0]
             offsets = ak.index.Index(
-                self._offsets.data - offsetsmin, nplike=self._backend.nplike
+                self._offsets._data - offsetsmin, nplike=self._backend.nplike
             )
             content = self._content[offsetsmin : self._offsets[-1]]
         else:

@@ -7,6 +7,8 @@ from awkward._extension_types cimport allow_patching
 from awkward.contents.numpyarray cimport NumpyArray, new_numpyarray
 from awkward.index cimport Index
 
+import copyreg
+
 import awkward as ak
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import NumpyMetadata
@@ -34,6 +36,9 @@ cdef class Reducer:
     @classmethod
     def highlevel_function(cls):
         return getattr(ak.operations, cls.name)
+
+    def __reduce__(self):
+        return copyreg.__newobj__, (type(self),), getattr(self, "__dict__", None) or None
 
     def axis_none_reducer(self) -> Reducer | None:
         """A specialized version for axis=None reductions, or None if there is none."""
@@ -561,6 +566,9 @@ cdef class Min(KernelReducer):
     def __init__(self, initial: float | None):
         self._initial = initial
 
+    def __reduce__(self):
+        return type(self), (self._initial,), getattr(self, "__dict__", None) or None
+
     @property
     def initial(self) -> float | None:
         return self._initial
@@ -697,6 +705,9 @@ cdef class Max(KernelReducer):
 
     def __init__(self, initial):
         self._initial = initial
+
+    def __reduce__(self):
+        return type(self), (self._initial,), getattr(self, "__dict__", None) or None
 
     @property
     def initial(self):

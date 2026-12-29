@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
+from awkward._extension_types cimport allow_patching, check_signals
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, IS_REGULAR, Meta
 from awkward._slicing cimport (
@@ -85,6 +85,7 @@ cdef RegularArray new_regulararray(
     out._length = _calculate_regulararray_length(content, size, zeros_length)
     out._parameters = parameters
     out._backend = content._backend
+    out.count_nesting()
     return out
 
 
@@ -1395,9 +1396,11 @@ cdef class RegularArray(LazyLengthContent):
             out = [None] * length
             if convert_bytes is None:
                 for i in range(length):
+                    check_signals(i)
                     out[i] = content[(i) * size : (i + 1) * size]
             else:
                 for i in range(length):
+                    check_signals(i)
                     out[i] = convert_bytes(content[(i) * size : (i + 1) * size])
             return out
 
@@ -1410,6 +1413,7 @@ cdef class RegularArray(LazyLengthContent):
             length, size = self.length_(), self._size
             out = [None] * length
             for i in range(length):
+                check_signals(i)
                 out[i] = tostring(data[(i) * size : (i + 1) * size])
             return out
 
@@ -1422,6 +1426,7 @@ cdef class RegularArray(LazyLengthContent):
             length, size = self.length_(), self._size
             out = [None] * length
             for i in range(length):
+                check_signals(i)
                 out[i] = content[(i) * size : (i + 1) * size]
             return out
 

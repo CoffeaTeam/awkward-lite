@@ -19,6 +19,8 @@ cdef class Meta:
     # derived values of records and unions, see `cached`
     cdef dict _cache
     cdef int flags
+    # number of levels below this node
+    cdef int nesting
     cdef object __weakref__
 
     # What the subclasses have to provide, as far as it applies to them
@@ -29,6 +31,7 @@ cdef class Meta:
     cdef object leaf_dtype(self)
 
     # Shared by layouts and forms
+    cdef int count_nesting(self) except -1
     cdef object get_parameter(self, object key)
     cdef bint is_string_like(self) except -1
     cdef object outer_parameters(self, tuple keys)

@@ -9,6 +9,7 @@ import gc
 import inspect
 import io
 import pickle
+import signal
 import sys
 import threading
 import warnings
@@ -775,3 +776,107 @@ def test_reducers_from_python(monkeypatch):
     )
     assert ak.sum(ak.Array([[1, 2]]), axis=-1).to_list() == [3]
     assert calls == [1]
+
+
+def test_nesting_is_limited():
+    # compiled functions that call themselves would run out of stack
+    layout = ak.contents.NumpyArray(np.arange(1))
+    form = ak.forms.NumpyForm("int64")
+    for _ in range(1000):
+        layout = ak.contents.RegularArray(layout, 1)
+        form = ak.forms.RecordForm([form], ["x"])
+    assert layout.minmax_depth == (1001, 1001)
+    assert layout.to_packed().is_equal_to(layout)
+    assert isinstance(layout.form.type, ak.types.RegularType)
+    assert form == ak.forms.from_dict(form.to_dict())
+    assert ak.sum(ak.Array(layout), axis=-1).ndim == 1000
+    for make in (
+        lambda: ak.contents.RegularArray(layout, 1),
+        lambda: ak.contents.ListOffsetArray(ak.index.Index64(np.array([0, 1])), layout),
+        lambda: ak.contents.RecordArray([layout], ["x"]),
+        lambda: ak.contents.UnmaskedArray(layout),
+        lambda: ak.forms.RegularForm(form, 1),
+        lambda: ak.forms.UnionForm("i8", "i64", [form, ak.forms.EmptyForm()]),
+    ):
+        with pytest.raises(RecursionError, match="nested more than 1000 levels"):
+            make()
+
+
+def test_shape_of_a_buffer_is_changed():
+    data = np.array([1])
+    index = ak.index.Index64(data)
+    layout = ak.contents.NumpyArray(data)
+    with warnings.catch_warnings():
+        # deprecated since NumPy 2.5
+        warnings.simplefilter("ignore", DeprecationWarning)
+        data.shape = ()
+    for x in (index, layout):
+        with pytest.raises(IndexError):
+            len(x)
+
+
+def test_virtual_array_is_loaded_while_it_is_copied():
+    cls = ak._nplikes.virtual.VirtualNDArray
+    unknown = ak._nplikes.shape.unknown_length
+
+    class Subclass(cls):
+        original = None
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if self.original is not None:
+                self.original.materialize()
+
+    for copy_ in (copy.copy, copy.deepcopy):
+        Subclass.original = None
+        array = Subclass(Numpy.instance(), (unknown,), np.int64, lambda: np.arange(3))
+        Subclass.original = array
+        copied = copy_(array)
+        assert copied.shape == (3,)
+        assert copied.materialize().tolist() == [0, 1, 2]
+
+
+def test_pickle_of_subclasses_and_reducers():
+    class Reduced(ak.contents.NumpyArray):
+        def __reduce__(self):
+            return list, ((1, 2),)
+
+    assert pickle.loads(pickle.dumps(Reduced(np.arange(3)))) == [1, 2]
+    for reducer in (ak._reducers.Sum(), ak._reducers.Max(3.0)):
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            out = pickle.loads(pickle.dumps(reducer, protocol))
+            assert type(out) is type(reducer)
+            assert getattr(out, "_initial", None) == getattr(reducer, "_initial", None)
+        with pytest.raises((AttributeError, TypeError)):
+            reducer.__setstate__(None)
+
+
+def test_abstract_array_classes():
+    for cls in (
+        ak._nplikes.array_like.ArrayOperators,
+        ak._nplikes.array_like.MaterializableArray,
+    ):
+        with pytest.raises(TypeError, match="abstract"):
+            cls()
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs POSIX signals")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="has no signals")
+@pytest.mark.thread_unsafe(reason="signals go to the main thread")
+def test_to_list_can_be_interrupted():
+    layout = ak.contents.ListOffsetArray(
+        ak.index.Index64(np.arange(3_000_001)),
+        ak.contents.NumpyArray(np.arange(3_000_000)),
+    )
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGALRM, interrupt)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.05)
+        with pytest.raises(KeyboardInterrupt):
+            layout.to_list()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)

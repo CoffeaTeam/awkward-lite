@@ -1,5 +1,7 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+cimport numpy as cnp
+
 cdef enum:
     INDEX8 = 1
     INDEXU8 = 2
@@ -8,6 +10,13 @@ cdef enum:
     INDEX64 = 16
     # what lists and indexed arrays accept
     INDEX_32_OR_64 = 4 | 8 | 16
+
+
+cdef inline object first_dimension(cnp.ndarray data):
+    # users can change the shape of an array that they gave us
+    if cnp.PyArray_NDIM(data) == 0:
+        raise IndexError("tuple index out of range")
+    return cnp.PyArray_DIM(data, 0)
 
 
 cdef class Index:

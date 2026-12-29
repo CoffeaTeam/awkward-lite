@@ -264,13 +264,10 @@ cdef class Record:
     def __deepcopy__(self, memo):
         return Record(copy.deepcopy(self._array, memo), self._at)
 
-    def __reduce_ex__(self, protocol):
+    def __reduce__(self):
         state = {"_array": self._array, "_at": self._at}
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
-
-    def __reduce__(self):
-        return self.__reduce_ex__(2)
 
     def __setstate__(self, state):
         state = dict(state)

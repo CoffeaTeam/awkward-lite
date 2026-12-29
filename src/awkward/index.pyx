@@ -155,7 +155,7 @@ cdef bint same_index(Index a, Index b) except -1:
     if a.real and b.real and a.tag == b.tag:
         x, y = a._data, b._data
         return (
-            cnp.PyArray_DIM(x, 0) == cnp.PyArray_DIM(y, 0)
+            cnp.PyArray_NBYTES(x) == cnp.PyArray_NBYTES(y)
             and memcmp(cnp.PyArray_DATA(x), cnp.PyArray_DATA(y), cnp.PyArray_NBYTES(x))
             == 0
         )
@@ -164,7 +164,7 @@ cdef bint same_index(Index a, Index b) except -1:
 
 cdef object first_of(Index self):
     """`self[0]`"""
-    if self.real and self.tag == INDEX64 and cnp.PyArray_DIM(<cnp.ndarray>self._data, 0) > 0:
+    if self.real and self.tag == INDEX64 and cnp.PyArray_SIZE(<cnp.ndarray>self._data) > 0:
         return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[0]
     return self[0]
 
@@ -173,7 +173,7 @@ cdef object last_of(Index self):
     """`self[-1]`"""
     cdef cnp.npy_intp length
     if self.real and self.tag == INDEX64:
-        length = cnp.PyArray_DIM(<cnp.ndarray>self._data, 0)
+        length = cnp.PyArray_SIZE(<cnp.ndarray>self._data)
         if length > 0:
             return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[length - 1]
     return self[-1]
@@ -318,7 +318,7 @@ cdef class Index:
     cdef object length_(self):
         cdef TypeTracerArray data
         if self.real:
-            return cnp.PyArray_DIM(<cnp.ndarray>self._data, 0)
+            return first_dimension(<cnp.ndarray>self._data)
         elif isinstance(self._data, TypeTracerArray):
             data = <TypeTracerArray>self._data
             data.mark_shape()
@@ -468,7 +468,7 @@ cdef class Index:
             nplike=self._nplike,
         )
 
-    def __reduce_ex__(self, protocol):
+    def __reduce__(self):
         state = {
             "_nplike": self._nplike,
             "_metadata": self._metadata,
@@ -476,9 +476,6 @@ cdef class Index:
         }
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
-
-    def __reduce__(self):
-        return self.__reduce_ex__(2)
 
     def __setstate__(self, state):
         state = dict(state)

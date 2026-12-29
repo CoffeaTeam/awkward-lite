@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+cimport cython
+
+from awkward._extension_types cimport publish
 from awkward.contents.content cimport Content
 
 from collections.abc import Mapping, Sequence
@@ -99,7 +102,11 @@ cdef class HighLevelContext:
     def attrs(self) -> Mapping:
         self._ensure_finalized()
         if self._attrs is None:
-            self._attrs = {}
+            attrs = {}
+            with cython.critical_section(self):
+                if self._attrs is None:
+                    publish()
+                    self._attrs = attrs
         return self._attrs
 
     @property

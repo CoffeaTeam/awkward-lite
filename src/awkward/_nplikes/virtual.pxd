@@ -20,6 +20,7 @@ cdef class VirtualNDArray(MaterializableArray):
     cdef object generator
     cdef object shape_generator
 
+    cdef tuple get_state(self)
     cdef tuple get_known_shape(self)
     cdef object get_array(self)
     cdef VirtualNDArray derived(

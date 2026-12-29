@@ -416,6 +416,7 @@ cdef class Form(Meta):
 
         self._parameters = parameters
         self.key = form_key
+        self.count_nesting()
         return 0
 
     @property

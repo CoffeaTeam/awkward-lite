@@ -188,6 +188,9 @@ set(cython_flags
     --cplus
     -X
     annotation_typing=False
+    # the generated `__setstate__` crashes if it does not get a tuple
+    -X
+    auto_pickle=False
     -X
     binding=True
     -X

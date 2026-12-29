@@ -329,23 +329,30 @@ cdef class VirtualNDArray(MaterializableArray):
     def tobytes(self, order="C") -> bytes:
         return self.materialize().tobytes(order)  # type: ignore[attr-defined]
 
+    cdef tuple get_state(self):
+        # all at once: another thread may be materializing the array
+        with cython.critical_section(self):
+            shape = self.declared_shape if self.known_shape is None else self.known_shape
+            return shape, self.array, self.generator, self.shape_generator
+
     def __copy__(self) -> VirtualNDArray:
+        shape, array, generator, shape_generator = self.get_state()
         cdef VirtualNDArray new_virtual = self.derived(
-            self._shape, self._dtype, self._generator, self._shape_generator
+            shape, self._dtype, generator, shape_generator
         )
-        new_virtual.array = self.array
+        new_virtual.array = array
         return new_virtual
 
     def __deepcopy__(self, memo) -> VirtualNDArray:
-        current_generator = self._generator
+        shape, array, generator, shape_generator = self.get_state()
         cdef VirtualNDArray new_virtual = self.derived(
-            self._shape,
+            shape,
             self._dtype,
-            lambda: copy.deepcopy(current_generator(), memo),
-            self._shape_generator,
+            lambda: copy.deepcopy(generator(), memo),
+            shape_generator,
         )
-        if self.array is not None:
-            new_virtual.array = copy.deepcopy(self.array, memo)
+        if array is not None:
+            new_virtual.array = copy.deepcopy(array, memo)
         return new_virtual
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):

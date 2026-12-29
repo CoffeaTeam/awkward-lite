@@ -35,6 +35,12 @@ cdef object remember(Meta self, str key, object value):
     return self._cache.setdefault(key, value)
 
 
+# Recursive C functions raise no RecursionError when they run out of stack. A level takes
+# up to 1.5 kB, and the smallest stacks have 1 to 2 MB.
+cdef enum:
+    MAX_NESTING = 1000
+
+
 cdef class Meta:
     """
     The structure that a layout (Content) and its Form have in common, and what can
@@ -89,6 +95,23 @@ cdef class Meta:
                     publish()
                     self._parameters = parameters
         return self._parameters
+
+    cdef int count_nesting(self) except -1:
+        cdef Meta content
+        cdef int nesting = 0
+        if self.flags & (IS_RECORD | IS_UNION):
+            for content in self.children():
+                nesting = max(nesting, content.nesting)
+        elif self.flags & (IS_LIST | IS_INDEXED | IS_OPTION):
+            nesting = self.child().nesting
+        else:
+            return 0
+        if nesting >= MAX_NESTING:
+            raise RecursionError(
+                f"{type(self).__name__} is nested more than {MAX_NESTING} levels deep"
+            )
+        self.nesting = nesting + 1
+        return 0
 
     cdef object get_parameter(self, object key):
         cdef object parameters = self._parameters
@@ -367,14 +390,11 @@ cdef class Meta:
     def copy(self, *, parameters: JSONMapping | Sentinel | None = UNSET) -> Self:
         raise NotImplementedError
 
-    def __reduce_ex__(self, protocol):
+    def __reduce__(self):
         state = {name: getattr(self, name) for name in self._state_names}
         # Python subclasses have a __dict__
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
-
-    def __reduce__(self):
-        return self.__reduce_ex__(2)
 
     def __setstate__(self, state):
         names = self._state_names

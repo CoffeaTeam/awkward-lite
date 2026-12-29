@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport allow_patching, publish
+from awkward._extension_types cimport allow_patching, check_signals, publish
 from awkward._backends.backend cimport Backend
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport (
@@ -297,6 +297,7 @@ cdef class Content(Meta):
 
         self._parameters = parameters
         self._backend = backend
+        self.count_nesting()
         return 0
 
     cdef object length_(self):
@@ -1329,6 +1330,7 @@ cdef class Content(Meta):
             array = wrap_layout(self, behavior=behavior)
             out = [None] * self.length_()
             for i in range(self.length_()):
+                check_signals(i)
                 out[i] = array[i]
                 if isinstance(out[i], highlevel_types()[:2]):
                     out[i] = out[i]._layout._to_list(behavior, json_conversions)
@@ -1555,10 +1557,10 @@ cdef class LazyLengthContent(Content):
                     self.generator = None
         return self._length
 
-    def __reduce_ex__(self, protocol):
+    def __reduce__(self):
         # the generator cannot be pickled
         self.length_()
-        return Meta.__reduce_ex__(self, protocol)
+        return Meta.__reduce__(self)
 
 
 @register_backend_lookup_factory

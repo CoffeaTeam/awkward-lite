@@ -15,6 +15,15 @@ cdef inline void publish() noexcept:
     atomic_thread_fence(memory_order_release)
 
 
+cdef extern from "Python.h":
+    int PyErr_CheckSignals() except -1
+
+
+cdef inline int check_signals(Py_ssize_t i) except -1:
+    """For long loops: compiled code only stops at Ctrl-C if it asks for it."""
+    return PyErr_CheckSignals() if i & 0xFFFF == 0 else 0
+
+
 cdef extern from *:
     """
     static void awkward_allow_patching(PyObject* cls) {

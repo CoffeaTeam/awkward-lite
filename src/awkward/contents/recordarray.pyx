@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
+from awkward._extension_types cimport allow_patching, check_signals
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport (
     IS_RECORD,
@@ -123,7 +123,7 @@ cdef bint wrap_negative(cnp.ndarray where, object length):
     cdef cnp.npy_int64 size = length
     cdef cnp.npy_intp i
     cdef bint valid = True
-    for i in range(cnp.PyArray_DIM(where, 0)):
+    for i in range(cnp.PyArray_SIZE(where)):
         if positions[i] < 0:
             positions[i] += size
         if positions[i] >= size:
@@ -145,6 +145,7 @@ cdef RecordArray new_recordarray(
     out._length = _calculate_recordarray_length(contents, length, backend)
     out._parameters = parameters
     out._backend = backend
+    out.count_nesting()
     return out
 
 
@@ -1310,6 +1311,7 @@ cdef class RecordArray(LazyLengthContent):
             contents = [x._to_list(behavior, json_conversions) for x in self._contents]
             out = [None] * self.length_()
             for i in range(self.length_()):
+                check_signals(i)
                 out[i] = tuple(x[i] for x in contents)
             return out
 
@@ -1320,6 +1322,7 @@ cdef class RecordArray(LazyLengthContent):
             contents = [x._to_list(behavior, json_conversions) for x in self._contents]
             out = [None] * self.length_()
             for i in range(self.length_()):
+                check_signals(i)
                 out[i] = dict(zip(fields, [x[i] for x in contents], strict=True))
             return out
 

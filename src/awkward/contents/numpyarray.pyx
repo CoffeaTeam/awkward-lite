@@ -17,7 +17,7 @@ from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.recordarray cimport RecordArray
 from awkward.contents.regulararray cimport RegularArray
-from awkward.index cimport Index, Index64, Index8
+from awkward.index cimport Index, Index64, Index8, first_dimension
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -239,7 +239,7 @@ cdef class NumpyArray(Content):
 
     cdef object length_(self):
         if self.real:
-            return cnp.PyArray_DIM(<cnp.ndarray>self._data, 0)
+            return first_dimension(<cnp.ndarray>self._data)
         else:
             return self._data.shape[0]
 

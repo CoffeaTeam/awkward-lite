@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
+from awkward._extension_types cimport allow_patching, check_signals
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
@@ -202,9 +202,11 @@ cdef object list_to_list(Content self, object behavior, object json_conversions)
         out = [None] * starts.length
         if convert_bytes is None:
             for i in range(starts.length):
+                check_signals(i)
                 out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]])
         else:
             for i in range(starts.length):
+                check_signals(i)
                 out[i] = convert_bytes(
                     ak._util.tobytes(data[starts_data[i] : stops_data[i]])
                 )
@@ -214,6 +216,7 @@ cdef object list_to_list(Content self, object behavior, object json_conversions)
         data = nextcontent.data
         out = [None] * starts.length
         for i in range(starts.length):
+            check_signals(i)
             out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]]).decode(
                 errors="surrogateescape"
             )
@@ -228,6 +231,7 @@ cdef object list_to_list(Content self, object behavior, object json_conversions)
         out = [None] * starts.length
 
         for i in range(starts.length):
+            check_signals(i)
             out[i] = content[starts_data[i] : stops_data[i]]
         return out
 
@@ -243,6 +247,7 @@ cdef ListOffsetArray new_listoffsetarray(
     out._content = content
     out._parameters = parameters
     out._backend = content._backend
+    out.count_nesting()
     return out
 
 

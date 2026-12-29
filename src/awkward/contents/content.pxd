@@ -13,6 +13,10 @@ cdef class Content(Meta):
     # the same, but does not resolve the shape of virtual arrays
     cdef object maybe_length(self)
 
+    cpdef object _getitem_at(self, object where)
+    cpdef Content _getitem_range(self, object start, object stop)
+    cpdef Content _getitem_nothing(self)
+
 
 cdef class LazyLengthContent(Content):
     """A content with a length of its own, which may have to be computed later."""
@@ -23,3 +27,7 @@ cdef class LazyLengthContent(Content):
     cdef int init_length(self, object length, object generator) except -1
     cdef object get_generator(self)
     cdef object compute_length(self, object generator)
+
+
+cdef Content first(Content self, object stop)
+cdef int check_string_content(Content self, object parameters, Content content) except -1

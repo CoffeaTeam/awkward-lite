@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, Meta, allow_patching
-from awkward.contents.content cimport Content
-from awkward.index cimport Index, Index64
+from awkward.contents.content cimport Content, check_string_content
+from awkward._backends.backend cimport Backend
+from awkward.index cimport (
+    INDEX_32_OR_64,
+    Index,
+    Index64,
+    first_of,
+)
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -209,6 +215,20 @@ def list_to_list(self, behavior, json_conversions):
         return out
 
 
+cdef ListOffsetArray new_listoffsetarray(
+    Index offsets, Content content, object parameters
+):
+    """ListOffsetArray(offsets, content, parameters=parameters) with valid arguments."""
+    if parameters is not None and parameters.get("__array__") is not None:
+        return ListOffsetArray(offsets, content, parameters=parameters)
+    cdef ListOffsetArray out = ListOffsetArray.__new__(ListOffsetArray)
+    out._offsets = offsets
+    out._content = content
+    out._parameters = parameters
+    out._backend = content._backend
+    return out
+
+
 cdef class ListOffsetArray(Content):
     """
     ListOffsetArray describes unequal-length lists (often called a
@@ -295,13 +315,7 @@ cdef class ListOffsetArray(Content):
 
     def __init__(self, offsets, content, *, parameters=None):
         if not (
-            isinstance(offsets, Index)
-            and offsets.dtype
-            in (
-                np.dtype(np.int32),
-                np.dtype(np.uint32),
-                np.dtype(np.int64),
-            )
+            isinstance(offsets, Index) and (<Index>offsets).tag & INDEX_32_OR_64
         ):
             raise TypeError(
                 f"{type(self).__name__} 'offsets' must be an Index with dtype in (int32, uint32, int64), "
@@ -311,31 +325,22 @@ cdef class ListOffsetArray(Content):
             raise TypeError(
                 f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
             )
-        if (
-            content.backend.nplike.known_data
-            and ak._util.maybe_length_of(offsets) is not unknown_length
-            and ak._util.maybe_length_of(offsets) == 0
-        ):
-            raise ValueError(
-                f"{type(self).__name__} len(offsets) ({offsets.length}) must be >= 1"
-            )
-
-        if parameters is not None and parameters.get("__array__") == "string":
-            if not content.is_numpy or not content.parameter("__array__") == "char":
+        cdef Backend backend = (<Content>content)._backend
+        if backend.known_data:
+            length = (<Index>offsets).maybe_length()
+            if length is not unknown_length and length == 0:
                 raise ValueError(
-                    f"{type(self).__name__} is a string, so its 'content' must be uint8 NumpyArray of char, not {content!r}"
-                )
-        if parameters is not None and parameters.get("__array__") == "bytestring":
-            if not content.is_numpy or not content.parameter("__array__") == "byte":
-                raise ValueError(
-                    f"{type(self).__name__} is a bytestring, so its 'content' must be uint8 NumpyArray of byte, not {content!r}"
+                    f"{type(self).__name__} len(offsets) ({offsets.length}) must be >= 1"
                 )
 
-        assert offsets.nplike is content.backend.nplike
+        if parameters is not None:
+            check_string_content(self, parameters, content)
+
+        assert (<Index>offsets)._nplike is backend.nplike
 
         self._offsets = offsets
         self._content = content
-        self.init(parameters, content.backend)
+        self.init(parameters, backend)
 
     @property
     def offsets(self) -> Index:
@@ -481,7 +486,7 @@ cdef class ListOffsetArray(Content):
             content, size, length, parameters=self._parameters
         )
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -497,7 +502,7 @@ cdef class ListOffsetArray(Content):
         )
         return is_virtual or self._content._is_getitem_at_virtual()
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         # Wrap `where` by length
         if not is_unknown_scalar(where) and where < 0:
             length_index = self._backend.nplike.shape_item_as_index(self.length)
@@ -512,23 +517,23 @@ cdef class ListOffsetArray(Content):
         start, stop = self._offsets[where], self._offsets[where + 1]
         return self._content._getitem_range(start, stop)
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
-        if not self._backend.nplike.known_data:
+    cpdef Content _getitem_range(self, object start, object stop):
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
             return self
 
-        # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
-        # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (start == 0 and stop == self.length):
+        # if all lengths are known, we can check if the slice is a no-op (i.e. slicing the full array)
+        if start == 0 and stop == self.length_():
             return self
 
-        offsets = self._offsets[start : stop + 1]
-        if offsets.length is not unknown_length and offsets.length == 0:
+        cdef Index offsets = self._offsets[start : stop + 1]
+        length = offsets.length_()
+        if length is not unknown_length and length == 0:
             offsets = Index(
                 self._backend.nplike.zeros(1, dtype=self._offsets.dtype),
                 nplike=self._backend.nplike,
             )
-        return ListOffsetArray(offsets, self._content, parameters=self._parameters)
+        return new_listoffsetarray(offsets, self._content, self._parameters)
 
     def _getitem_field(
         self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()
@@ -561,16 +566,19 @@ cdef class ListOffsetArray(Content):
             nextstarts, nextstops, self._content, parameters=self._parameters
         )
 
-    def _compact_offsets64(self, start_at_zero: bool) -> Index64:
+    cdef Index compact_offsets(self, bint start_at_zero):
         if not start_at_zero or (
-            self._backend.nplike.known_data and self._offsets[0] == 0
+            self._backend.known_data and first_of(self._offsets) == 0
         ):
             return self._offsets
         else:
             return Index64(
-                self._offsets.data - self._offsets[0],
+                self._offsets._data - self._offsets[0],
                 nplike=self._backend.nplike,
             )
+
+    def _compact_offsets64(self, start_at_zero: bool) -> Index64:
+        return self.compact_offsets(start_at_zero)
 
     def _broadcast_tooffsets64(self, offsets: Index) -> ListOffsetArray:
         self._touch_data(recursive=False)

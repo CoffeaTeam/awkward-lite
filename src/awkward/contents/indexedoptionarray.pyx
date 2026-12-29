@@ -336,7 +336,7 @@ cdef class IndexedOptionArray(Content):
         else:
             return self._index.raw(self._backend.nplike) < 0
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -353,7 +353,7 @@ cdef class IndexedOptionArray(Content):
             return True
         return self._content._is_getitem_at_virtual()
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         if not self._backend.nplike.known_data:
             self._touch_data(recursive=False)
             return MaybeNone(self._content._getitem_at(where))
@@ -367,7 +367,7 @@ cdef class IndexedOptionArray(Content):
         else:
             return self._content._getitem_at(self._index[where])
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         if not self._backend.nplike.known_data:
             self._touch_shape(recursive=False)
             return self

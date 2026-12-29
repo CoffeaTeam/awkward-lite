@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_RECORD, Meta, allow_patching, field_to_index, has_field, index_to_field, select_content
+from awkward._backends.backend cimport Backend
 from awkward.contents.content cimport Content, LazyLengthContent
 from awkward.index cimport Index
 
@@ -108,6 +109,23 @@ def _calculate_recordarray_length(
                 )
 
     return length
+
+
+cdef RecordArray new_recordarray(
+    list contents, list fields, object length, object parameters, Backend backend
+):
+    """RecordArray(contents, fields, length, ...) with valid arguments."""
+    if parameters is not None and parameters.get("__array__") is not None:
+        return RecordArray(
+            contents, fields, length, parameters=parameters, backend=backend
+        )
+    cdef RecordArray out = RecordArray.__new__(RecordArray)
+    out._contents = contents
+    out._fields = fields
+    out._length = _calculate_recordarray_length(contents, length, backend)
+    out._parameters = parameters
+    out._backend = backend
+    return out
 
 
 cdef class RecordArray(LazyLengthContent):
@@ -477,7 +495,7 @@ cdef class RecordArray(LazyLengthContent):
                 ak.contents.EmptyArray(),
             )
 
-    def _getitem_nothing(self) -> Content:
+    cpdef Content _getitem_nothing(self):
         return self._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -486,7 +504,7 @@ cdef class RecordArray(LazyLengthContent):
     def _is_getitem_at_virtual(self) -> bool:
         return False
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         if self._backend.nplike.known_data and where < 0:
             where += self.length
 
@@ -494,7 +512,7 @@ cdef class RecordArray(LazyLengthContent):
             raise ak._errors.index_error(self, where)
         return Record(self, where)
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         if not self._backend.nplike.known_data:
             self._touch_shape(recursive=False)
 

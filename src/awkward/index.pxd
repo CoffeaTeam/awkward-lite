@@ -48,3 +48,6 @@ cdef class Index64(Index):
 
 cdef Index new_index(object data, object nplike)
 cdef Index64 empty_index64(object length, object nplike)
+cdef bint same_index(Index a, Index b) except -1
+cdef object first_of(Index self)
+cdef object last_of(Index self)

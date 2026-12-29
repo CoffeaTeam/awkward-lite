@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, IS_REGULAR, Meta, allow_patching
-from awkward.contents.content cimport Content, LazyLengthContent
+from awkward.contents.content cimport (
+    Content,
+    LazyLengthContent,
+    check_string_content,
+)
 from awkward.index cimport Index
 
 import copy
@@ -51,24 +55,31 @@ np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-def _calculate_regulararray_length(
-    content: Content,
-    size: int | type[unknown_length],
-    zeros_length: int | type[unknown_length],
-    materialize: bool = False,
-) -> int | type[unknown_length]:
-    if materialize:
-        length_of_content = content.length
-    else:
-        length_of_content = ak._util.maybe_length_of(content)
-    if length_of_content is unknown_length or size is unknown_length:
-        length = unknown_length
+cdef object _calculate_regulararray_length(
+    Content content, object size, object zeros_length, bint materialize=False
+):
+    length = content.length_() if materialize else content.maybe_length()
+    if length is unknown_length or size is unknown_length:
+        return unknown_length
     elif size != 0:
-        length = content.length // size  # floor division
+        return length // size  # floor division
     else:
-        length = zeros_length
+        return zeros_length
 
-    return length
+
+cdef RegularArray new_regulararray(
+    Content content, object size, object zeros_length, object parameters
+):
+    """RegularArray(content, size, zeros_length, parameters=parameters) with valid arguments."""
+    if parameters is not None and parameters.get("__array__") is not None:
+        return RegularArray(content, size, zeros_length, parameters=parameters)
+    cdef RegularArray out = RegularArray.__new__(RegularArray)
+    out._content = content
+    out._size = size
+    out._length = _calculate_regulararray_length(content, size, zeros_length)
+    out._parameters = parameters
+    out._backend = content._backend
+    return out
 
 
 cdef class RegularArray(LazyLengthContent):
@@ -187,16 +198,8 @@ cdef class RegularArray(LazyLengthContent):
                 f"{type(self).__name__} 'zeros_length' must be a non-negative integer, not {zeros_length}"
             )
 
-        if parameters is not None and parameters.get("__array__") == "string":
-            if not content.is_numpy or not content.parameter("__array__") == "char":
-                raise ValueError(
-                    f"{type(self).__name__} is a string, so its 'content' must be uint8 NumpyArray of char, not {content!r}"
-                )
-        if parameters is not None and parameters.get("__array__") == "bytestring":
-            if not content.is_numpy or not content.parameter("__array__") == "byte":
-                raise ValueError(
-                    f"{type(self).__name__} is a bytestring, so its 'content' must be uint8 NumpyArray of byte, not {content!r}"
-                )
+        if parameters is not None:
+            check_string_content(self, parameters, content)
 
         self._content = content
         self._size = size
@@ -364,7 +367,7 @@ cdef class RegularArray(LazyLengthContent):
         else:
             return None
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -373,30 +376,27 @@ cdef class RegularArray(LazyLengthContent):
     def _is_getitem_at_virtual(self) -> bool:
         return False
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         nplike = self._backend.nplike
         where = nplike.regularize_index_for_length(where, self.length)
         size_scalar = nplike.shape_item_as_index(self._size)
         start, stop = where * size_scalar, (where + 1) * size_scalar
         return self._content._getitem_range(start, stop)
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         nplike = self._backend.nplike
-        if not nplike.known_data:
+        if not self._backend.known_data:
             self._touch_shape(recursive=False)
             return self
 
         stop = max(start, stop)
         zeros_length = nplike.index_as_shape_item(stop - start)
-        substart, substop = (
-            start * nplike.shape_item_as_index(self._size),
-            stop * nplike.shape_item_as_index(self._size),
-        )
-        return RegularArray(
-            self._content._getitem_range(substart, substop),
-            self._size,
+        size = self._size
+        return new_regulararray(
+            self._content._getitem_range(start * size, stop * size),
+            size,
             zeros_length,
-            parameters=self._parameters,
+            self._parameters,
         )
 
     def _getitem_field(

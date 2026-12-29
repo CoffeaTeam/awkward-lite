@@ -339,7 +339,7 @@ cdef class ListArray(Content):
         offsets = self._compact_offsets64(True)
         return self._broadcast_tooffsets64(offsets).to_RegularArray()
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -359,7 +359,7 @@ cdef class ListArray(Content):
         is_virtual = is_virtual_starts or is_virtual_stops
         return is_virtual
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         if not self._backend.nplike.known_data:
             self._touch_data(recursive=False)
             return self._content._getitem_range(0, 0)
@@ -371,7 +371,7 @@ cdef class ListArray(Content):
         start, stop = self._starts[where], self._stops[where]
         return self._content._getitem_range(start, stop)
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         if not self._backend.nplike.known_data:
             self._touch_shape(recursive=False)
             return self

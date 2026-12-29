@@ -253,7 +253,7 @@ cdef class UnmaskedArray(Content):
         else:
             return self._backend.nplike.zeros(self._content.length, dtype=np.bool_)
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -262,14 +262,14 @@ cdef class UnmaskedArray(Content):
     def _is_getitem_at_virtual(self) -> bool:
         return self._content._is_getitem_at_virtual()
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         if not self._backend.nplike.known_data:
             self._touch_data(recursive=False)
             return MaybeNone(self._content._getitem_at(where))
 
         return self._content._getitem_at(where)
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         if not self._backend.nplike.known_data:
             self._touch_shape(recursive=False)
             return self

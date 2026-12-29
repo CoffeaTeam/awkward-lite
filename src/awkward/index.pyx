@@ -4,6 +4,7 @@ from __future__ import annotations
 
 cimport cython
 cimport numpy as cnp
+from libc.string cimport memcmp
 
 from awkward._meta.meta cimport allow_patching, publish
 
@@ -127,6 +128,38 @@ cdef Index64 empty_index64(object length, object nplike):
         out.real = True
         return out
     return Index64.empty(length, nplike)
+
+
+cdef bint same_index(Index a, Index b) except -1:
+    """Do two Indexes of the same nplike have equal values?"""
+    if a is b or a._data is b._data:
+        return True
+    cdef cnp.ndarray x, y
+    if a.real and b.real and a.tag == b.tag:
+        x, y = a._data, b._data
+        return (
+            cnp.PyArray_DIM(x, 0) == cnp.PyArray_DIM(y, 0)
+            and memcmp(cnp.PyArray_DATA(x), cnp.PyArray_DATA(y), cnp.PyArray_NBYTES(x))
+            == 0
+        )
+    return a._nplike.array_equal(a._data, b._data)
+
+
+cdef object first_of(Index self):
+    """`self[0]`"""
+    if self.real and self.tag == INDEX64 and cnp.PyArray_DIM(<cnp.ndarray>self._data, 0) > 0:
+        return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[0]
+    return self[0]
+
+
+cdef object last_of(Index self):
+    """`self[-1]`"""
+    cdef cnp.npy_intp length
+    if self.real and self.tag == INDEX64:
+        length = cnp.PyArray_DIM(<cnp.ndarray>self._data, 0)
+        if length > 0:
+            return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[length - 1]
+    return self[-1]
 
 
 cdef Index new_like(Index self, object data):

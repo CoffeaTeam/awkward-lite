@@ -137,6 +137,29 @@ class ToArrowOptions(TypedDict):
     record_is_scalar: bool
 
 
+cdef int check_string_content(Content self, object parameters, Content content) except -1:
+    array_name = parameters.get("__array__")
+    if array_name == "string":
+        if not content.flags & IS_NUMPY or content.get_parameter("__array__") != "char":
+            raise ValueError(
+                f"{type(self).__name__} is a string, so its 'content' must be uint8 NumpyArray of char, not {content!r}"
+            )
+    elif array_name == "bytestring":
+        if not content.flags & IS_NUMPY or content.get_parameter("__array__") != "byte":
+            raise ValueError(
+                f"{type(self).__name__} is a bytestring, so its 'content' must be uint8 NumpyArray of byte, not {content!r}"
+            )
+    return 0
+
+
+cdef Content first(Content self, object stop):
+    """`self[:stop]`"""
+    if not self._backend.known_data:
+        return self[:stop]
+    length = self.length_()
+    return self._getitem_range(0, stop if stop < length else length)
+
+
 cdef class Content(Meta):
     cdef int init(self, object parameters, object backend) except -1:
         if parameters is None:
@@ -790,10 +813,13 @@ cdef class Content(Meta):
     def _is_getitem_at_virtual(self) -> bool:
         raise NotImplementedError
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         raise NotImplementedError
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_nothing(self):
+        raise NotImplementedError
+
+    cpdef Content _getitem_range(self, object start, object stop):
         raise NotImplementedError
 
     def _getitem_field(

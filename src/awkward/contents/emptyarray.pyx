@@ -182,7 +182,7 @@ cdef class EmptyArray(Content):
     def __iter__(self):
         return iter([])
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -191,10 +191,10 @@ cdef class EmptyArray(Content):
     def _is_getitem_at_virtual(self) -> bool:
         return False
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         raise ak._errors.index_error(self, where, "array is empty")
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         return self
 
     def _getitem_field(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 cimport numpy as cnp
 
+from awkward._backends.backend cimport Backend
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_NUMPY, Meta, allow_patching
 from awkward.contents.content cimport Content
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
+cdef Backend numpy_backend = NumpyBackend.instance()
 
 
 def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, starts):
@@ -125,6 +127,32 @@ cdef object _argsort(
         return kernels.awkward_argsort(
             backend, carry, data, length, offsets, offsets_length, ascending, stable
         )
+
+
+cdef NumpyArray new_numpyarray(object data, object parameters, Backend backend):
+    """NumpyArray(data, parameters=parameters, backend=backend)"""
+    cdef int num
+    if (
+        type(data) is cnp.ndarray
+        and backend is numpy_backend
+        and cnp.PyArray_NDIM(<cnp.ndarray>data) != 0
+        and (parameters is None or parameters.get("__array__") is None)
+    ):
+        num = cnp.PyArray_TYPE(<cnp.ndarray>data)
+        # numbers and booleans; other dtypes have to be checked
+        if num <= cnp.NPY_CDOUBLE and num != cnp.NPY_LONGDOUBLE:
+            return trusted_numpyarray(data, parameters, backend)
+    return NumpyArray(data, parameters=parameters, backend=backend)
+
+
+cdef NumpyArray trusted_numpyarray(object data, object parameters, Backend backend):
+    """The same for a buffer that has been the data of a NumpyArray."""
+    cdef NumpyArray out = NumpyArray.__new__(NumpyArray)
+    out._data = data
+    out.real = type(data) is cnp.ndarray
+    out._parameters = parameters
+    out._backend = backend
+    return out
 
 
 cdef class NumpyArray(Content):
@@ -400,7 +428,7 @@ cdef class NumpyArray(Content):
     def __iter__(self):
         return iter(self._data)
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         tmp = self._data[0:0]
         return NumpyArray(
             self._backend.nplike.reshape(tmp, (0, *tmp.shape[2:])),
@@ -417,7 +445,7 @@ cdef class NumpyArray(Content):
         )
         return is_virtual
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         if not self._backend.nplike.known_data and len(self._data.shape) == 1:
             self._touch_data(recursive=False)
             return TypeTracerArray._new(self._data.dtype, shape=())
@@ -432,10 +460,9 @@ cdef class NumpyArray(Content):
         else:
             return out
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
-        # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
-        # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
-        if self._backend.nplike.known_data and (start == 0 and stop == self.length):
+    cpdef Content _getitem_range(self, object start, object stop):
+        # if all lengths are known, we can check if the slice is a no-op (i.e. slicing the full array)
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
             return self
 
         try:
@@ -443,7 +470,7 @@ cdef class NumpyArray(Content):
         except IndexError as err:
             raise ak._errors.index_error(self, slice(start, stop), str(err)) from err
 
-        return NumpyArray(out, parameters=self._parameters, backend=self._backend)
+        return trusted_numpyarray(out, self._parameters, self._backend)
 
     def _getitem_field(
         self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()

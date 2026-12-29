@@ -563,7 +563,7 @@ cdef class UnionArray(Content):
         out.append(post)
         return "".join(out)
 
-    def _getitem_nothing(self):
+    cpdef Content _getitem_nothing(self):
         return self._getitem_range(0, 0)
 
     def _is_getitem_at_placeholder(self) -> bool:
@@ -593,7 +593,7 @@ cdef class UnionArray(Content):
                 return True
         return False
 
-    def _getitem_at(self, where: IndexType):
+    cpdef object _getitem_at(self, object where):
         if not self._backend.nplike.known_data:
             self._touch_data(recursive=False)
             return OneOf([x._getitem_at(where) for x in self._contents])
@@ -605,7 +605,7 @@ cdef class UnionArray(Content):
         tag, index = self._tags[where], self._index[where]
         return self._contents[tag]._getitem_at(index)
 
-    def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:
+    cpdef Content _getitem_range(self, object start, object stop):
         if not self._backend.nplike.known_data:
             self._touch_shape(recursive=False)
             return self

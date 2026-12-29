@@ -188,6 +188,11 @@ cdef Index new_like(Index self, object data):
 
 
 cdef class Index:
+    """Index(data, *, metadata=None, nplike=None)
+--
+
+    """
+
     _expected_dtype = None
 
     def __init__(
@@ -500,6 +505,11 @@ cdef class Index:
 
 
 cdef class Index8(Index):
+    """Index8(data, *, metadata=None, nplike=None)
+--
+
+    """
+
     _expected_dtype = np.dtype(np.int8)
 
     def __cinit__(self):
@@ -507,6 +517,11 @@ cdef class Index8(Index):
 
 
 cdef class IndexU8(Index):
+    """IndexU8(data, *, metadata=None, nplike=None)
+--
+
+    """
+
     _expected_dtype = np.dtype(np.uint8)
 
     def __cinit__(self):
@@ -514,6 +529,11 @@ cdef class IndexU8(Index):
 
 
 cdef class Index32(Index):
+    """Index32(data, *, metadata=None, nplike=None)
+--
+
+    """
+
     _expected_dtype = np.dtype(np.int32)
 
     def __cinit__(self):
@@ -521,6 +541,11 @@ cdef class Index32(Index):
 
 
 cdef class IndexU32(Index):
+    """IndexU32(data, *, metadata=None, nplike=None)
+--
+
+    """
+
     _expected_dtype = np.dtype(np.uint32)
 
     def __cinit__(self):
@@ -528,6 +553,11 @@ cdef class IndexU32(Index):
 
 
 cdef class Index64(Index):
+    """Index64(data, *, metadata=None, nplike=None)
+--
+
+    """
+
     _expected_dtype = np.dtype(np.int64)
 
     def __cinit__(self):

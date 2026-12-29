@@ -247,7 +247,9 @@ cdef ListOffsetArray new_listoffsetarray(
 
 
 cdef class ListOffsetArray(Content):
-    """
+    """ListOffsetArray(offsets, content, *, parameters=None)
+--
+
     ListOffsetArray describes unequal-length lists (often called a
     "jagged" or "ragged" array). Like #ak.contents.RegularArray, the
     underlying data for all lists are in a contiguous `content`. It is

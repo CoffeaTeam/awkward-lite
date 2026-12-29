@@ -89,7 +89,9 @@ cdef RegularArray new_regulararray(
 
 
 cdef class RegularArray(LazyLengthContent):
-    """
+    """RegularArray(content, size, zeros_length=0, zeros_length_generator=None, *, parameters=None)
+--
+
     RegularArray describes lists that all have the same length, the single
     integer `size`. Its underlying `content` is a flattened view of the data;
     that is, each list is not stored separately in memory, but is inferred as a

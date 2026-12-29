@@ -59,7 +59,9 @@ numpy = Numpy.instance()
 
 
 cdef class IndexedOptionArray(Content):
-    """
+    """IndexedOptionArray(index, content, *, parameters=None)
+--
+
     IndexedOptionArray is an #ak.contents.IndexedArray for which
     negative values in the index are interpreted as missing. It represents
     #ak.types.OptionType data like #ak.contents.ByteMaskedArray,

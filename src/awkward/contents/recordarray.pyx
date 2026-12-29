@@ -149,7 +149,9 @@ cdef RecordArray new_recordarray(
 
 
 cdef class RecordArray(LazyLengthContent):
-    """
+    """RecordArray(contents, fields, length=None, length_generator=None, *, parameters=None, backend=None)
+--
+
     RecordArray represents an array of tuples or records, all with the
     same type. Its `contents` is an ordered list of arrays.
 

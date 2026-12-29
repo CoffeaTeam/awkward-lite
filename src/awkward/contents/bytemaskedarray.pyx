@@ -55,7 +55,9 @@ numpy = Numpy.instance()
 
 
 cdef class ByteMaskedArray(Content):
-    """
+    """ByteMaskedArray(mask, content, valid_when, *, parameters=None)
+--
+
     The ByteMaskedArray implements an #ak.types.OptionType with two aligned
     buffers, a boolean `mask` and `content`. At any element `i` where
     `mask[i] == valid_when`, the value can be found at `content[i]`. If

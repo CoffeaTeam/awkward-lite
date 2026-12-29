@@ -159,7 +159,9 @@ cdef NumpyArray trusted_numpyarray(object data, object parameters, Backend backe
 
 
 cdef class NumpyArray(Content):
-    """
+    """NumpyArray(data, *, parameters=None, backend=None)
+--
+
     A NumpyArray describes 1-dimensional or rectilinear data using a NumPy
     `np.ndarray` (or the array type of the backend, if not NumPy).
 

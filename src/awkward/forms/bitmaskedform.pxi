@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class BitMaskedForm(Form):
+    """BitMaskedForm(mask, content, valid_when, lsb_order, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_option = True
     _state_names = {
         "_mask": "mask",

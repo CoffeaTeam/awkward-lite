@@ -58,7 +58,9 @@ numpy = Numpy.instance()
 
 
 cdef class UnmaskedArray(Content):
-    """
+    """UnmaskedArray(content, *, parameters=None)
+--
+
     UnmaskedArray implements an #ak.types.OptionType for which the values are
     never, in fact, missing. It exists to satisfy systems that formally require this
     high-level type without the overhead of generating an array of all True or all

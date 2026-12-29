@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class UnmaskedForm(Form):
+    """UnmaskedForm(content, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_option = True
     is_unmasked = True
     _state_names = {

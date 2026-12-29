@@ -27,7 +27,9 @@ np = NumpyMetadata.instance()
 
 
 cdef class Record:
-    """
+    """Record(array, at)
+--
+
     Represents a single value from a #ak.contents.RecordArray.
 
     As this is a columnar representation, the Record contains a

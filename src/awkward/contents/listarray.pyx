@@ -68,7 +68,9 @@ np = NumpyMetadata.instance()
 
 
 cdef class ListArray(Content):
-    """
+    """ListArray(starts, stops, content, *, parameters=None)
+--
+
     ListArray generalizes #ak.contents.ListOffsetArray by not
     requiring its `content` to be in increasing order and by allowing it to
     have unreachable elements between lists. Instead of a single `offsets` buffer,

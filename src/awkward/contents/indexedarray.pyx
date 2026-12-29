@@ -58,7 +58,9 @@ numpy = Numpy.instance()
 
 
 cdef class IndexedArray(Content):
-    """
+    """IndexedArray(index, content, *, parameters=None)
+--
+
     IndexedArray is a general-purpose tool for *lazily* changing the order of
     and/or duplicating some `content` with a
     [np.take](https://docs.scipy.org/doc/numpy/reference/generated/numpy.take.html)

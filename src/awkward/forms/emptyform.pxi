@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class EmptyForm(Form):
+    """EmptyForm(*, parameters=None, form_key=None)
+--
+
+    """
+
     is_unknown = True
     is_leaf = True
     _state_names = {

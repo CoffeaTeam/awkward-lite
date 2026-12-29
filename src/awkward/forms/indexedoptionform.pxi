@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class IndexedOptionForm(Form):
+    """IndexedOptionForm(index, content, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_indexed = True
     is_option = True
     _state_names = {

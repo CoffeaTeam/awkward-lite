@@ -25,6 +25,11 @@ def from_dtype(
 
 
 cdef class NumpyForm(Form):
+    """NumpyForm(primitive, inner_shape=(), *, parameters=None, form_key=None)
+--
+
+    """
+
     is_numpy = True
     is_leaf = True
     _state_names = {

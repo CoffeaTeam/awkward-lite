@@ -116,6 +116,15 @@ def test_protocols(layout):
     assert layout.form.fields == layout.fields
     assert isinstance(layout.copy(), ak.contents.Content)
     assert "self" in inspect.signature(type(layout).copy).parameters
+    for x in (layout, layout.form):
+        # the signature is written in the docstring, so it could be out of date
+        names = [k for k in inspect.signature(type(x)).parameters if k != "form_key"]
+        assert set(names) >= {k.removeprefix("_") for k in x._state_names} - {
+            "form_key",
+            "backend",
+            "length",
+        }
+        assert "--" not in (type(x).__doc__ or "")
 
 
 class PythonList(ak.contents.ListOffsetArray):

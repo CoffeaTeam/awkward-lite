@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class ListForm(Form):
+    """ListForm(starts, stops, content, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_list = True
     _state_names = {
         "_starts": "starts",

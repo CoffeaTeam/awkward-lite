@@ -55,7 +55,9 @@ MAX_UNION_CONTENTS = 2**7  # We use int8 tags, 0-127
 
 
 cdef class UnionArray(Content):
-    """
+    """UnionArray(tags, index, contents, *, parameters=None)
+--
+
     UnionArray represents data drawn from an ordered list of `contents`,
     which can have different types, using
 

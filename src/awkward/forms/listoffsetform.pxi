@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class ListOffsetForm(Form):
+    """ListOffsetForm(offsets, content, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_list = True
     _state_names = {
         "_offsets": "offsets",

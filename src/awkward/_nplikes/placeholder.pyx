@@ -17,6 +17,11 @@ if TYPE_CHECKING:
 
 
 cdef class PlaceholderArray(MaterializableArray):
+    """PlaceholderArray(nplike, shape, dtype, buffer_key=None)
+--
+
+    """
+
     def __init__(
         self,
         nplike: NumpyLike,

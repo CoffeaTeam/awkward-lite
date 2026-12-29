@@ -48,7 +48,9 @@ numpy = Numpy.instance()
 
 
 cdef class BitMaskedArray(LazyLengthContent):
-    """
+    """BitMaskedArray(mask, content, valid_when, length, lsb_order, length_generator=None, *, parameters=None)
+--
+
     Like #ak.contents.ByteMaskedArray, BitMaskedArray implements an
     #ak.types.OptionType with two buffers, `mask` and `content`.
     However, the boolean `mask` values are packed into a bitmap.

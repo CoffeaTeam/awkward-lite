@@ -47,7 +47,9 @@ np = NumpyMetadata.instance()
 
 
 cdef class EmptyArray(Content):
-    """
+    """EmptyArray(*, parameters=None, backend=None)
+--
+
     An EmptyArray is used whenever an array's type is not known because it is empty
     (such as data from #ak.ArrayBuilder without enough sample points to resolve the
     type).

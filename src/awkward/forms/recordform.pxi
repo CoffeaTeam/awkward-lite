@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class RecordForm(Form):
+    """RecordForm(contents, fields, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_record = True
     _state_names = {
         "_contents": "contents",

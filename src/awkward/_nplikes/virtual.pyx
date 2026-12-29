@@ -51,7 +51,9 @@ def _lazy_asarray(
 
 
 cdef class VirtualNDArray(MaterializableArray):
-    """
+    """VirtualNDArray(nplike, shape, dtype, generator, shape_generator=None, buffer_key=None, *, __wrap_generator_asarray__=False, __enable_caching__=True)
+--
+
     Implements a virtual array to be used as a buffer inside layouts.
     Virtual arrays are tied to specific nplikes.
     The arrays are generated via a generator function that is passed to the constructor.

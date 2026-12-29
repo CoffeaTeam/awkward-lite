@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class RegularForm(Form):
+    """RegularForm(content, size, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_list = True
     is_regular = True
     _state_names = {

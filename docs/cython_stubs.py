@@ -103,6 +103,9 @@ def stub(source):
         elif re.match(r"^(cdef )?class ", line):
             out[i:after] = [re.sub(r"^cdef ", "", x) for x in lines[i:after]]
             classes.append((after, _end_of_block(lines, after, indent)))
+        elif line.startswith('    """') and lines[i + 1] == "--":
+            # the first line has the signature of an extension type for `inspect`
+            out[i:after] = ['    """', "", *lines[i + 2 : after]]
         elif (
             line.lstrip().startswith(('"""', "@"))
             or re.match(r"^(import|from) ", line)

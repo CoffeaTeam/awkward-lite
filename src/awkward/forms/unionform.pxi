@@ -1,6 +1,11 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 cdef class UnionForm(Form):
+    """UnionForm(tags, index, contents, *, parameters=None, form_key=None)
+--
+
+    """
+
     is_union = True
     _state_names = {
         "_tags": "tags",

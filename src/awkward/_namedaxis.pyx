@@ -1,9 +1,10 @@
 import json
 import threading
-from dataclasses import dataclass
 
 import awkward._typing as tp
+from awkward._behavior import highlevel_types
 from awkward._layout import _neg2pos_axis
+from awkward._nplikes.typetracer import MaybeNone
 from awkward._regularize import is_integer
 
 # axis names are hashables, mostly strings,
@@ -101,6 +102,9 @@ def _get_named_axis(ctx: tp.Any, allow_any: bool = False) -> AxisMapping:
         >>> _get_named_axis({"other_key": "other_value"})
         {}
     """
+    if isinstance(ctx, highlevel_types()) and getattr(ctx, "_attrs", None) is None:
+        return {}
+
     from awkward._layout import HighLevelContext
     from awkward.highlevel import Array, Record
 
@@ -509,6 +513,8 @@ def _adjust_pos_axis(
         {"x": 0, "z": -1}
     """
     assert direction in (-1, +1), f"Invalid direction: {direction}"
+    if not named_axis:
+        return {}
 
     def _adjust(pos: int, axis: int, direction: int) -> int:
         # positive axis
@@ -571,6 +577,15 @@ def _add_named_axis(
     return _adjust_pos_axis(named_axis, axis, total, direction=+1)
 
 
+def _get_axis_name(
+    axis_mapping: AxisMapping, positional_axis: int
+) -> AxisName | None:
+    for name, position in axis_mapping.items():
+        if position == positional_axis:
+            return name
+    return None
+
+
 def _unify_named_axis(
     named_axis1: AxisMapping,
     named_axis2: AxisMapping,
@@ -615,13 +630,8 @@ def _unify_named_axis(
         {}
     """
 
-    def _get_axis_name(
-        axis_mapping: AxisMapping, positional_axis: int
-    ) -> AxisName | None:
-        for name, position in axis_mapping.items():
-            if position == positional_axis:
-                return name
-        return None
+    if not named_axis1 and not named_axis2:
+        return {}
 
     unified_named_axis = {}
     all_positional_axes = set(named_axis1.values()) | set(named_axis2.values())
@@ -641,10 +651,9 @@ def _unify_named_axis(
     return unified_named_axis
 
 
-@dataclass
-class NamedAxesWithDims:
+cdef class NamedAxesWithDims:
     """
-    A dataclass that stores the named axis and their corresponding dimensions.
+    Stores the named axis and their corresponding dimensions.
     This is a helper class to store the named axis mapping and the number of
     dimensions of each named axis, which is useful for broadcasting.
 
@@ -653,10 +662,12 @@ class NamedAxesWithDims:
         ndims (Tuple[int]): The number of dimensions of the named axis.
     """
 
-    named_axis: list[AxisMapping]
-    ndims: list[int | None]
+    cdef public list named_axis
+    cdef public list ndims
 
-    def __post_init__(self):
+    def __init__(self, named_axis: list[AxisMapping], ndims: list[int | None]):
+        self.named_axis = named_axis
+        self.ndims = ndims
         if len(self.named_axis) != len(self.ndims):
             raise ValueError(
                 "The number of dimensions must match the number of named axis mappings."
@@ -669,9 +680,6 @@ class NamedAxesWithDims:
     def prepare_contexts(
         cls, arrays: tp.Sequence, unwrap_kwargs: dict | None = None
     ) -> tuple[dict, dict]:
-        from awkward._layout import HighLevelContext
-        from awkward._typetracer import MaybeNone
-
         # unwrap options
         arrays = [x.content if isinstance(x, MaybeNone) else x for x in arrays]
 
@@ -683,6 +691,8 @@ class NamedAxesWithDims:
         _ndims = [None] * len(arrays)
         # the dimensions are only used to move named axes
         if any(_named_axes):
+            from awkward._layout import HighLevelContext
+
             for i, array in enumerate(arrays):
                 with HighLevelContext() as ctx:
                     layout = ctx.unwrap(array, **_unwrap_kwargs)

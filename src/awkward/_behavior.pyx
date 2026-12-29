@@ -151,12 +151,22 @@ def find_array_typestr(
     return behavior.get(("__typestr__", parameters.get("__list__")), default)
 
 
-def behavior_of_obj(obj: Any, behavior: Mapping | None = None) -> Mapping | None:
-    from awkward.highlevel import Array, ArrayBuilder, Record
+_highlevel_types = None
 
+
+def highlevel_types() -> tuple[type, ...]:
+    global _highlevel_types
+    if _highlevel_types is None:
+        from awkward.highlevel import Array, ArrayBuilder, Record
+
+        _highlevel_types = (Array, Record, ArrayBuilder)
+    return _highlevel_types
+
+
+def behavior_of_obj(obj: Any, behavior: Mapping | None = None) -> Mapping | None:
     if behavior is not None:
         return behavior
-    elif isinstance(obj, (Array, Record, ArrayBuilder)):
+    elif isinstance(obj, highlevel_types()):
         return obj._behavior
     else:
         return None

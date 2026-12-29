@@ -1,0 +1,291 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+from __future__ import annotations
+
+import collections
+import copy
+import gc
+import inspect
+import pickle
+import threading
+import warnings
+import weakref
+
+import numpy as np
+import pytest
+from awkward._nplikes.numpy import Numpy
+
+import awkward as ak
+
+DTYPES = [np.dtype(x) for x in "?bBhHiIlLqQefdgFDG"]
+UFUNCS = [x for x in vars(np).values() if type(x) is np.ufunc and x.signature is None]
+
+
+def outcome(function):
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore")
+        try:
+            out = function()
+        except Exception as err:
+            return type(err)
+    return out if isinstance(out, tuple) else (out,)
+
+
+def assert_same(ufunc, args):
+    layouts = [ak.Array(x) if isinstance(x, np.ndarray) else x for x in args]
+    expected = outcome(lambda: Numpy.instance().apply_ufunc(ufunc, "__call__", args))
+    result = outcome(lambda: ufunc(*layouts))
+    if isinstance(expected, type) or isinstance(result, type):
+        # an unsupported combination, or a result that no layout can hold
+        assert isinstance(result, type)
+        return
+    assert len(result) == len(expected)
+    for x, y in zip(result, expected, strict=True):
+        x = x.layout.data
+        assert x.dtype == y.dtype
+        np.testing.assert_array_equal(x, y)
+        if x.dtype.kind in "fc":
+            np.testing.assert_array_equal(np.signbit(x.real), np.signbit(y.real))
+
+
+@pytest.mark.parametrize("ufunc", UFUNCS, ids=lambda x: x.__name__)
+def test_ufuncs_do_what_the_nplike_does(ufunc):
+    # Plain arrays are given to NumPy directly. The reference resolves and converts
+    # the types first.
+    values = np.array([0, 1, 2, 3, 5, 7, 100, 127, 1, 0], dtype=np.int64)
+    if ufunc.nin == 1:
+        for dtype in DTYPES:
+            assert_same(ufunc, [values.astype(dtype)])
+    elif ufunc.nin == 2:
+        for one in DTYPES:
+            for two in DTYPES:
+                assert_same(ufunc, [values.astype(one), values[::-1].astype(two)])
+            for scalar in (0, 2, 127, 128, 300, -1, 2.0, 2.5, float("nan"), True, 1j):
+                assert_same(ufunc, [values.astype(one), scalar])
+                assert_same(ufunc, [scalar, values.astype(one)])
+
+
+def layouts():
+    numbers = ak.contents.NumpyArray(np.arange(6.0))
+    index = ak.index.Index64(np.array([2, 0, 1]))
+    option = ak.index.Index64(np.array([2, -1, 1]))
+    offsets = ak.index.Index64(np.array([0, 2, 2, 6]))
+    bytemask = ak.index.Index8(np.array([1, 0, 1], np.int8))
+    bitmask = ak.index.IndexU8(np.array([5], np.uint8))
+    tags = ak.index.Index8(np.array([0, 1, 0], np.int8))
+    strings = ak.to_layout(["a", "b", "c"])
+    c = ak.contents
+    return [
+        numbers,
+        c.EmptyArray(),
+        c.ListOffsetArray(offsets, numbers, parameters={"a": 1}),
+        c.ListArray(offsets[:-1], offsets[1:], numbers),
+        c.RegularArray(numbers, 2),
+        c.IndexedArray(index, numbers),
+        c.IndexedOptionArray(option, numbers),
+        c.ByteMaskedArray(bytemask, numbers, valid_when=True),
+        c.BitMaskedArray(bitmask, numbers, True, 3, False),
+        c.UnmaskedArray(numbers),
+        c.RecordArray([numbers[:3], strings], ["x", "y"]),
+        c.RecordArray([numbers], None),
+        c.UnionArray(tags, index, [numbers, strings]),
+    ]
+
+
+@pytest.mark.parametrize("layout", layouts(), ids=lambda x: type(x).__name__)
+def test_protocols(layout):
+    for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1):
+        for x in (layout, layout.form):
+            out = pickle.loads(pickle.dumps(x, protocol))
+            assert type(out) is type(x)
+            assert out.is_equal_to(x, all_parameters=True)
+            assert out.purelist_depth == x.purelist_depth
+    for x in (layout, layout.form):
+        assert copy.deepcopy(x).is_equal_to(x)
+        assert copy.copy(x).is_equal_to(x)
+        assert weakref.ref(x)() is x
+        with pytest.raises(AttributeError):
+            x.not_an_attribute = 1
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(layout.form)
+    assert layout.form.purelist_depth == layout.purelist_depth
+    assert layout.form.minmax_depth == layout.minmax_depth
+    assert layout.form.branch_depth == layout.branch_depth
+    assert layout.form.fields == layout.fields
+    assert isinstance(layout.copy(), ak.contents.Content)
+    assert "self" in inspect.signature(type(layout).copy).parameters
+
+
+class PythonList(ak.contents.ListOffsetArray):
+    pass
+
+
+def test_python_subclass():
+    layout = PythonList(
+        ak.index.Index64(np.array([0, 2, 3])), ak.contents.NumpyArray(np.arange(3))
+    )
+    layout.extra = "kept"
+    assert ak.to_list(layout) == [[0, 1], [2]]
+    out = pickle.loads(pickle.dumps(layout))
+    assert type(out) is PythonList
+    assert out.extra == "kept"
+    assert out.is_equal_to(layout)
+
+
+def test_state_of_older_versions():
+    # what Python classes put into a pickle: their __dict__
+    content = ak.contents.NumpyArray(np.arange(3))
+    layout = ak.contents.RecordArray.__new__(ak.contents.RecordArray)
+    layout.__setstate__(
+        {
+            "_contents": [content],
+            "_fields": ["x"],
+            "_length": 2,
+            "_length_generator": None,
+            "_parameters": None,
+            "_backend": content.backend,
+            "fields": ["x"],
+        }
+    )
+    assert layout.to_list() == [{"x": 0}, {"x": 1}]
+
+
+@pytest.mark.parametrize(
+    ("dtype", "cls"),
+    [
+        (np.int8, ak.index.Index8),
+        (np.uint8, ak.index.IndexU8),
+        (np.int32, ak.index.Index32),
+        (np.uint32, ak.index.IndexU32),
+        (np.int64, ak.index.Index64),
+        (np.longlong, ak.index.Index64),
+    ],
+)
+def test_index_has_the_class_of_its_dtype(dtype, cls):
+    index = ak.index.Index(np.array([0, 1, 2], dtype=dtype))
+    assert type(index) is cls
+    assert type(index[1:]) is cls
+    assert type(pickle.loads(pickle.dumps(index))) is cls
+    assert index.dtype == cls(np.array([1])).dtype
+
+
+def test_index_converts():
+    strided = np.arange(10)[::2]
+    swapped = np.arange(5).astype(">i8")
+    for data in (strided, swapped, [0, 1, 2]):
+        index = ak.index.Index64(data)
+        assert index.data.flags.c_contiguous
+        assert index.data.dtype.isnative
+        assert index.data.tolist() == list(data)
+    with pytest.raises(TypeError, match="must be int8, uint8, int32, uint32, int64"):
+        ak.index.Index(np.array([1.5]))
+    with pytest.raises(TypeError, match="one-dimensional"):
+        ak.index.Index(np.zeros((2, 2), np.int64))
+
+
+def test_subclasses_of_builtin_types_are_accepted():
+    parameters = collections.OrderedDict(a=1)
+    layout = ak.contents.NumpyArray(np.arange(3), parameters=parameters)
+    assert layout.parameters is parameters
+    form = ak.forms.NumpyForm("int64", parameters=parameters, form_key=np.str_("key"))
+    assert form.parameters is parameters
+    assert form.form_key == "key"
+
+
+def test_parameters_and_contents_are_live():
+    form = ak.forms.RecordForm([ak.forms.NumpyForm("int64")], ["x"])
+    form.parameters["name"] = "value"
+    assert form.parameter("name") == "value"
+    form.contents[0] = ak.forms.NumpyForm("float64")
+    assert form.content("x").primitive == "float64"
+
+
+def test_methods_can_be_replaced(monkeypatch):
+    # vector's tests count these calls
+    calls = []
+    for cls, name in (
+        (ak.contents.NumpyArray, "_carry"),
+        (ak.contents.IndexedArray, "project"),
+    ):
+        original = getattr(cls, name)
+
+        def counted(self, *args, name=name, original=original, **kwargs):
+            calls.append(name)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(cls, name, counted)
+
+    records = ak.Array([{"x": 1.0}, {"x": 2.0}, {"x": 3.0}])
+    picked = records[[2, 0]]
+    assert (picked.x + picked.x).to_list() == [6.0, 2.0]
+    assert set(calls) == {"_carry", "project"}
+
+
+def test_no_reference_cycles():
+    lists = ak.Array([[1, 2], [3]])
+    option = ak.Array([[1, None], None, [3]])
+    records = ak.Array([{"x": 1}, {"x": 2}])
+
+    def run():
+        lists + lists
+        option * 2
+        ak.where(option > 1, option, 0)
+        ak.zip({"a": lists, "b": lists})
+        ak.broadcast_arrays(lists, records)
+        ak.transform(lambda layout, **kwargs: None, lists)
+
+    run()
+    gc.collect()
+    gc.disable()
+    try:
+        run()
+        assert gc.collect() == 0
+    finally:
+        gc.enable()
+
+
+@pytest.mark.thread_unsafe(reason="starts its own threads")
+def test_values_that_are_set_later_from_many_threads():
+    # without the GIL, a field that changes must not be read without a lock
+    num_threads = 6
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def make():
+        content = ak.contents.NumpyArray(np.arange(4))
+        unknown = ak._nplikes.shape.unknown_length
+        record = ak.contents.RecordArray([content], None)
+        return [
+            record,
+            ak.contents.BitMaskedArray(
+                ak.index.IndexU8(np.array([255], np.uint8)),
+                content,
+                True,
+                unknown,
+                False,
+                lambda: 3,
+            ),
+        ]
+
+    rounds = [make() for _ in range(300)]
+
+    def work():
+        try:
+            for record, masked in rounds:
+                barrier.wait()
+                assert record.parameters == {}
+                assert record.fields == ["0"]
+                assert record.minmax_depth == (1, 1)
+                assert masked.length == 3
+                assert masked._length_generator is None
+                assert record.parameters is record.parameters
+        except Exception as err:
+            errors.append(err)
+            barrier.abort()
+
+    threads = [threading.Thread(target=work) for _ in range(num_threads)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []

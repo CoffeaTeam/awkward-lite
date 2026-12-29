@@ -1,6 +1,14 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
+cimport numpy as cnp
+
+from awkward._backends.backend cimport Backend
+from awkward._broadcasting cimport Action, Step, broadcast_and_apply
+from awkward._meta.meta cimport IS_INDEXED, IS_LIST, IS_NUMPY
+from awkward.contents.content cimport Content
+from awkward.contents.numpyarray cimport NumpyArray, new_numpyarray
+
 import collections
 import functools
 import inspect
@@ -11,7 +19,6 @@ import numpy
 
 import awkward as ak
 from awkward._attrs import attrs_of
-from awkward._backends.backend import Backend
 from awkward._backends.dispatch import backend_of, backend_of_obj, common_backend
 from awkward._behavior import (
     behavior_of,
@@ -27,7 +34,6 @@ from awkward._parameters import parameters_intersect
 from awkward._regularize import is_non_string_like_iterable
 from awkward._typing import Any, Iterator, Mapping
 from awkward._util import Sentinel
-from awkward.contents.numpyarray import NumpyArray
 
 UNSUPPORTED = Sentinel("UNSUPPORTED", __name__)
 
@@ -165,24 +171,31 @@ def implements(numpy_function):
     return decorator
 
 
-def _array_ufunc_custom_cast(inputs, behavior: Mapping | None, backend):
-    args = [
-        wrap_layout(x, behavior)
-        if isinstance(x, (ak.contents.Content, ak.record.Record))
-        else x
-        for x in inputs
-    ]
-
-    nextinputs = []
-    for x in args:
+cdef list _array_ufunc_custom_cast(object inputs, object behavior, Backend backend):
+    cdef list nextinputs = []
+    for x in inputs:
+        if isinstance(x, (Content, ak.record.Record)):
+            x = wrap_layout(x, behavior)
         cast_fcn = find_custom_cast(x, behavior)
-        maybe_layout = ak.operations.to_layout(
-            x if cast_fcn is None else cast_fcn(x),
-            allow_unknown=True,
-            primitive_policy="pass-through",
-            string_policy="pass-through",
-        )
-        if isinstance(maybe_layout, (ak.contents.Content, ak.record.Record)):
+        if cast_fcn is not None:
+            x = cast_fcn(x)
+        if type(x) is float or type(x) is int or type(x) is bool:
+            maybe_layout = x
+        elif isinstance(x, ak.highlevel.Array) and not hasattr(
+            x, "__awkward_function__"
+        ):
+            maybe_layout = x._layout
+        else:
+            maybe_layout = ak.operations.to_layout(
+                x,
+                allow_unknown=True,
+                primitive_policy="pass-through",
+                string_policy="pass-through",
+            )
+        if isinstance(maybe_layout, Content):
+            if (<Content>maybe_layout)._backend is not backend:
+                maybe_layout = maybe_layout.to_backend(backend)
+        elif isinstance(maybe_layout, ak.record.Record):
             maybe_layout = maybe_layout.to_backend(backend)
 
         nextinputs.append(maybe_layout)
@@ -229,7 +242,7 @@ def _array_ufunc_signature(ufunc, inputs) -> tuple[Any, ...] | None:
     signature = []
     has_seen_nominal_type = False
     for x in inputs:
-        if isinstance(x, ak.contents.Content):
+        if isinstance(x, Content):
             record_name, list_name = x.parameter("__record__"), x.parameter("__list__")
             if record_name is not None:
                 signature.append(record_name)
@@ -291,11 +304,11 @@ def _array_ufunc_categorical(
             one_mapped = one_to_two[one_index]
 
         out = one_mapped == two_index
-        return (ak.contents.NumpyArray(out),)
+        return (NumpyArray(out),)
     else:
         nextinputs = []
         for x in inputs:
-            if isinstance(x, ak.contents.Content) and x.is_indexed:
+            if isinstance(x, Content) and x.is_indexed:
                 nextinputs.append(wrap_layout(x.project(), behavior=behavior))
             else:
                 nextinputs.append(wrap_layout(x, behavior=behavior, allow_other=True))
@@ -370,7 +383,172 @@ def _array_ufunc_string_likes(
     if ufunc is numpy.not_equal:
         out = nplike.logical_not(out)
 
-    return (ak.contents.NumpyArray(out),)
+    return (NumpyArray(out),)
+
+
+cdef bint _is_plain_argument(object x) except -1:
+    """Does NumPy itself treat this argument as `nplike.apply_ufunc` does?"""
+    cdef cnp.ndarray array
+    if type(x) is cnp.ndarray:
+        array = <cnp.ndarray>x
+        # booleans and numbers
+        return cnp.PyArray_NDIM(array) > 0 and (
+            cnp.PyArray_TYPE(array) <= cnp.NPY_CLONGDOUBLE
+        )
+    elif type(x) is float:
+        return True
+    elif type(x) is int:
+        # other values may be out of bounds for the type of the array
+        return 0 <= x <= 127
+    else:
+        return False
+
+
+cdef object _apply_ufunc(Backend backend, object ufunc, list args, dict kwargs):
+    if backend.known_data and type(ufunc) is numpy.ufunc and len(kwargs) == 0:
+        for x in args:
+            if not _is_plain_argument(x):
+                break
+        else:
+            return ufunc(*args)
+    return backend.nplike.apply_ufunc(ufunc, "__call__", args, kwargs)
+
+
+cdef class UfuncAction(Action):
+    cdef object ufunc
+    cdef object method
+    cdef dict kwargs
+    cdef object behavior
+
+    cdef tuple run(self, Step step):
+        cdef list inputs = step.inputs, contents = step.contents
+        cdef Content x
+        cdef bint any_parameters = False, all_numpy = True
+        assert len(contents) >= 1
+        for x in contents:
+            any_parameters = any_parameters or x._parameters is not None
+            all_numpy = all_numpy and x.flags & IS_NUMPY
+
+        if any_parameters:
+            out = self.find_overload(inputs, contents)
+            if out is not None:
+                return out
+
+        if self.ufunc is numpy.matmul:
+            raise NotImplementedError(
+                "matrix multiplication (`@` or `np.matmul`) is not yet implemented for Awkward Arrays"
+            )
+
+        # Do we have a custom generic ufunc override (a function that accepts _all_ ufuncs)?
+        if any_parameters:
+            for x in contents:
+                apply_ufunc = find_ufunc_generic(self.ufunc, x, self.behavior)
+                if apply_ufunc is not None:
+                    out = _array_ufunc_adjust_apply(
+                        apply_ufunc,
+                        self.ufunc,
+                        self.method,
+                        inputs,
+                        self.kwargs,
+                        self.behavior,
+                    )
+                    if out is not None:
+                        return out
+
+        if all_numpy:
+            return self.apply(step.backend, inputs, contents)
+
+        # Do we have exclusively nominal types without custom overloads?
+        if any_parameters:
+            self.check_nominal_types(inputs, contents)
+
+        return None
+
+    cdef object find_overload(self, list inputs, list contents):
+        ufunc = self.ufunc
+        cdef Content x
+        signature = _array_ufunc_signature(ufunc, inputs)
+        # Should we allow ufunc overloads for this signature?
+        if signature is not None:
+            # Do we have a custom ufunc (an override of the given ufunc)?
+            custom = find_ufunc(self.behavior, signature)
+            if custom is not None:
+                return _array_ufunc_adjust(custom, inputs, self.kwargs, self.behavior)
+
+        # Do we have any categoricals?
+        for x in contents:
+            if (
+                x.flags & IS_INDEXED
+                and x.get_parameter("__array__") == "categorical"
+            ):
+                out = _array_ufunc_categorical(
+                    ufunc, self.method, inputs, self.kwargs, self.behavior
+                )
+                if out is not None:
+                    return out
+                break
+
+        # Do we have any strings?
+        cdef Py_ssize_t num_strings = 0
+        for x in contents:
+            num_strings += x.is_string_like()
+        if num_strings > 0:
+            out = _array_ufunc_string_likes(
+                ufunc, self.method, inputs, self.kwargs, self.behavior
+            )
+            if out is not None:
+                return out
+
+            # Do we have all-strings? If so, we can't proceed
+            if num_strings == len(contents):
+                raise TypeError(
+                    f"{type(ufunc).__module__}.{ufunc.__name__} is not implemented for string types. "
+                    "To register an implementation, add a name to these string(s) and register a behavior overload"
+                )
+        return None
+
+    cdef tuple apply(self, Backend backend, list inputs, list contents):
+        # Broadcast parameters against one another
+        cdef Content content = contents[0]
+        parameters = content._parameters
+        for content in contents[1:]:
+            parameters = parameters_intersect(parameters, content._parameters)
+
+        cdef list input_args = [
+            (<NumpyArray>x)._data if isinstance(x, NumpyArray) else x for x in inputs
+        ]
+        result = _apply_ufunc(backend, self.ufunc, input_args, self.kwargs)
+
+        if isinstance(result, tuple):
+            return tuple([new_numpyarray(x, parameters, backend) for x in result])
+        else:
+            return (new_numpyarray(result, parameters, backend),)
+
+    cdef object check_nominal_types(self, list inputs, list contents):
+        cdef Content content
+        for content in contents:
+            if (
+                content.get_parameter("__list__") is None
+                and content.get_parameter("__record__") is None
+            ):
+                return None
+
+        error_message = []
+        for x in inputs:
+            if isinstance(x, Content):
+                if x.parameter("__list__") is not None:
+                    error_message.append(x.parameter("__list__"))
+                else:
+                    error_message.append(x.parameter("__record__"))
+            else:
+                error_message.append(type(x).__name__)
+        raise TypeError(
+            "no {}.{} overloads for custom types: {}".format(
+                type(self.ufunc).__module__,
+                self.ufunc.__name__,
+                ", ".join(error_message),
+            )
+        )
 
 
 def array_ufunc(ufunc, method: str, inputs, kwargs: dict[str, Any]):
@@ -385,139 +563,41 @@ def array_ufunc(ufunc, method: str, inputs, kwargs: dict[str, Any]):
 
     inputs = _array_ufunc_custom_cast(inputs, behavior, backend)
 
-    def action(inputs, **ignore):
-        contents = [x for x in inputs if isinstance(x, ak.contents.Content)]
-        assert len(contents) >= 1
+    cdef UfuncAction action = UfuncAction.__new__(UfuncAction)
+    action.ufunc = ufunc
+    action.method = method
+    action.kwargs = kwargs
+    action.behavior = behavior
 
-        signature = _array_ufunc_signature(ufunc, inputs)
-        # Should we allow ufunc overloads for this signature?
-        if signature is not None:
-            # Do we have a custom ufunc (an override of the given ufunc)?
-            custom = find_ufunc(behavior, signature)
-            if custom is not None:
-                return _array_ufunc_adjust(custom, inputs, kwargs, behavior)
-
-        # Do we have any categoricals?
-        if any(
-            x.is_indexed and x.parameter("__array__") == "categorical" for x in contents
-        ):
-            out = _array_ufunc_categorical(ufunc, method, inputs, kwargs, behavior)
-            if out is not None:
-                return out
-
-        # Do we have any strings?
-        if any(
-            x.is_list and x.parameter("__array__") in ("string", "bytestring")
-            for x in contents
-        ):
-            out = _array_ufunc_string_likes(ufunc, method, inputs, kwargs, behavior)
-            if out is not None:
-                return out
-
-            # Do we have all-strings? If so, we can't proceed
-            if all(
-                x.is_list and x.parameter("__array__") in ("string", "bytestring")
-                for x in contents
-            ):
-                raise TypeError(
-                    f"{type(ufunc).__module__}.{ufunc.__name__} is not implemented for string types. "
-                    "To register an implementation, add a name to these string(s) and register a behavior overload"
-                )
-
-        if ufunc is numpy.matmul:
-            raise NotImplementedError(
-                "matrix multiplication (`@` or `np.matmul`) is not yet implemented for Awkward Arrays"
-            )
-
-        # Do we have a custom generic ufunc override (a function that accepts _all_ ufuncs)?
-        for x in contents:
-            apply_ufunc = find_ufunc_generic(ufunc, x, behavior)
-            if apply_ufunc is not None:
-                out = _array_ufunc_adjust_apply(
-                    apply_ufunc, ufunc, method, inputs, kwargs, behavior
-                )
-                if out is not None:
-                    return out
-
-        if all(
-            isinstance(x, NumpyArray) or not isinstance(x, ak.contents.Content)
-            for x in inputs
-        ):
-            # Broadcast parameters against one another
-            parameters = functools.reduce(
-                parameters_intersect, (c._parameters for c in contents)
-            )
-
-            input_args = [x.data if isinstance(x, NumpyArray) else x for x in inputs]
-            result = backend.nplike.apply_ufunc(ufunc, method, input_args, kwargs)
-
-            if isinstance(result, tuple):
-                return tuple(
-                    NumpyArray(x, backend=backend, parameters=parameters)
-                    for x in result
-                )
-            else:
-                return (NumpyArray(result, backend=backend, parameters=parameters),)
-
-        # Do we have exclusively nominal types without custom overloads?
-        if all(
-            x.parameter("__list__") is not None or x.parameter("__record__") is not None
-            for x in contents
-        ):
-            error_message = []
-            for x in inputs:
-                if isinstance(x, ak.contents.Content):
-                    if x.parameter("__list__") is not None:
-                        error_message.append(x.parameter("__list__"))
-                    elif x.parameter("__record__") is not None:
-                        error_message.append(x.parameter("__record__"))
-                    else:
-                        error_message.append(type(x).__name__)
-                else:
-                    error_message.append(type(x).__name__)
-            raise TypeError(
-                "no {}.{} overloads for custom types: {}".format(
-                    type(ufunc).__module__, ufunc.__name__, ", ".join(error_message)
-                )
-            )
-
-        return None
-
-    out = ak._broadcasting.broadcast_and_apply(
+    out = broadcast_and_apply(
         inputs,
         action,
-        depth_context=depth_context,
-        lateral_context=lateral_context,
-        allow_records=False,
-        function_name=ufunc.__name__,
+        depth_context,
+        lateral_context,
+        False,  # allow_records
+        True,  # left_broadcast
+        True,  # right_broadcast
+        False,  # numpy_to_regular
+        False,  # regular_to_jagged
+        ufunc.__name__,
     )
 
     out_named_axis = functools.reduce(
         _unify_named_axis, lateral_context[NAMED_AXIS_KEY].named_axis
     )
-    if len(out) == 1:
-        wrapped = wrap_layout(out[0], behavior=behavior, attrs=attrs)
-        return ak.operations.ak_with_named_axis._impl(
-            wrapped,
-            named_axis=out_named_axis,
-            highlevel=True,
-            behavior=None,
-            attrs=None,
-        )
-    else:
-        wrapped_out = []
-        for o in out:
-            wrapped = wrap_layout(o, behavior=behavior, attrs=attrs)
-            wrapped_out.append(
-                ak.operations.ak_with_named_axis._impl(
-                    wrapped,
-                    named_axis=out_named_axis,
-                    highlevel=True,
-                    behavior=None,
-                    attrs=None,
-                )
+    cdef list wrapped_out = []
+    for o in out:
+        wrapped = wrap_layout(o, behavior=behavior, attrs=attrs)
+        if out_named_axis:
+            wrapped = ak.operations.ak_with_named_axis._impl(
+                wrapped,
+                named_axis=out_named_axis,
+                highlevel=True,
+                behavior=None,
+                attrs=None,
             )
-        return tuple(wrapped_out)
+        wrapped_out.append(wrapped)
+    return wrapped_out[0] if len(wrapped_out) == 1 else tuple(wrapped_out)
 
 
 def action_for_matmul(inputs):

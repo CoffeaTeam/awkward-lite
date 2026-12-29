@@ -1,10 +1,12 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
+from awkward._extension_types cimport allow_patching
 from awkward.contents.content cimport Content
 from awkward.contents.recordarray cimport RecordArray
 
 import copy
+import copyreg
 from collections.abc import Iterable
 
 import awkward as ak
@@ -24,7 +26,7 @@ from awkward._util import UNSET
 np = NumpyMetadata.instance()
 
 
-class Record:
+cdef class Record:
     """
     Represents a single value from a #ak.contents.RecordArray.
 
@@ -44,7 +46,8 @@ class Record:
             raise TypeError(f"Record 'array' must be a RecordArray, not {array!r}")
         if not is_integer(at):
             raise TypeError(f"Record 'at' must be an integer, not {at!r}")
-        if not (array.length is unknown_length or 0 <= at < array.length):
+        length = (<RecordArray>array).length_()
+        if not (length is unknown_length or 0 <= at < length):
             raise ValueError(
                 f"Record 'at' must be >= 0 and < len(array) == {array.length}, not {at}"
             )
@@ -175,7 +178,7 @@ class Record:
         elif isinstance(where, Content):
             raise IndexError("scalar Record cannot be sliced by an array")
 
-        elif isinstance(where, Iterable) and all(isinstance(x, str) for x in where):
+        elif isinstance(where, Iterable) and all([isinstance(x, str) for x in where]):
             return self._getitem_fields(where)
 
         elif isinstance(where, Iterable):
@@ -259,6 +262,17 @@ class Record:
     def __deepcopy__(self, memo):
         return Record(copy.deepcopy(self._array, memo), self._at)
 
+    def __reduce_ex__(self, protocol):
+        state = {"_array": self._array, "_at": self._at}
+        state.update(getattr(self, "__dict__", {}))
+        return copyreg.__newobj__, (type(self),), state
+
+    def __setstate__(self, state):
+        state = dict(state)
+        Record.__init__(self, state.pop("_array"), state.pop("_at"))
+        if state:
+            self.__dict__.update(state)
+
     def copy(self, array=UNSET, at=UNSET) -> Self:
         return Record(
             self._array if array is UNSET else array, self._at if at is UNSET else at
@@ -273,3 +287,6 @@ def find_record_backend(obj: type):
             return obj.backend
 
         return finder
+
+
+allow_patching(Record)

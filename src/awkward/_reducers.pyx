@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
-from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.numpyarray cimport NumpyArray, new_numpyarray
 from awkward.index cimport Index
-
-from abc import abstractmethod
 
 import awkward as ak
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.shape import ShapeItem
 from awkward._typing import Any as AnyType
-from awkward._typing import Final, Protocol
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
@@ -21,17 +18,12 @@ numpy = Numpy.instance()
 DTypeLike = AnyType
 
 
-class Reducer(Protocol):
-    name: str
+cdef class Reducer:
+    name = None
 
     # Does the output correspond to array positions?
-    @property
-    @abstractmethod
-    def needs_position(self) -> bool: ...
-
-    @property
-    @abstractmethod
-    def preferred_dtype(self) -> DTypeLike: ...
+    needs_position = None
+    preferred_dtype = None
 
     @classmethod
     def highlevel_function(cls):
@@ -41,67 +33,63 @@ class Reducer(Protocol):
         """A specialized version for axis=None reductions, or None if there is none."""
         return None
 
-    @abstractmethod
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
-    ) -> NumpyArray: ...
+    ) -> NumpyArray:
+        raise NotImplementedError
 
 
-class KernelReducer(Reducer):
-    @classmethod
-    def _length_for_kernel(cls, type: DTypeLike, length: ShapeItem) -> ShapeItem:
+cdef bint use32 = np.intp is np.int32
+
+
+cdef class KernelReducer(Reducer):
+    cdef object length_for_kernel(self, object dtype, object length):
         # Complex types are implemented as double-wide arrays
-        return 2 * length if np.dtype(type).kind == "c" else length
+        return 2 * length if dtype.kind == "c" else length
 
-    @classmethod
-    def _dtype_for_kernel(cls, dtype: DTypeLike) -> DTypeLike:
-        dtype = np.dtype(dtype)
-        if dtype.kind.upper() == "M":
+    cdef object dtype_for_kernel(self, object dtype):
+        kind = dtype.kind
+        if kind == "M" or kind == "m":
             return np.dtype(np.int64)
+        elif kind != "c":
+            return dtype
         elif dtype == np.complex128:
             return np.dtype(np.float64)
         elif dtype == np.complex64:
             return np.dtype(np.float32)
-        elif dtype.kind == "c":
+        else:
             # long double complex numbers are pairs of long doubles
             return np.dtype(np.longdouble)
-        else:
-            return dtype
 
-    _use32 = np.intp is np.int32
-
-    @classmethod
-    def _promote_integer_rank(cls, given_dtype: DTypeLike) -> DTypeLike:
-        if given_dtype in (np.bool_, np.int8, np.int16, np.int32):
-            return np.int32 if cls._use32 else np.int64
-
-        elif given_dtype in (np.uint8, np.uint16, np.uint32):
-            return np.uint32 if cls._use32 else np.uint64
-
-        else:
-            return given_dtype
+    cdef object promote_integer_rank(self, object dtype):
+        if dtype.itemsize <= 4 and dtype.isnative:
+            if dtype.kind == "b" or dtype.kind == "i":
+                return np.int32 if use32 else np.int64
+            elif dtype.kind == "u":
+                return np.uint32 if use32 else np.uint64
+        return dtype
 
 
 def apply_positional_corrections(
-    reduced: NumpyArray,
+    NumpyArray reduced,
     Index offsets,
     Index starts,
     Index shifts,
 ):
     if shifts is None:
         assert (
-            offsets._nplike is reduced.backend.nplike
-            and starts._nplike is reduced.backend.nplike
+            offsets._nplike is reduced._backend.nplike
+            and starts._nplike is reduced._backend.nplike
         )
-        reduced.backend.maybe_kernel_error(
+        reduced._backend.maybe_kernel_error(
             kernels.awkward_NumpyArray_reduce_adjust_starts_64(
-                reduced.backend,
-                reduced.data,
+                reduced._backend,
+                reduced._data,
                 reduced.length,
                 offsets._data,
                 starts._data,
@@ -109,14 +97,14 @@ def apply_positional_corrections(
         )
     else:
         assert (
-            offsets._nplike is reduced.backend.nplike
-            and starts._nplike is reduced.backend.nplike
-            and shifts._nplike is reduced.backend.nplike
+            offsets._nplike is reduced._backend.nplike
+            and starts._nplike is reduced._backend.nplike
+            and shifts._nplike is reduced._backend.nplike
         )
-        reduced.backend.maybe_kernel_error(
+        reduced._backend.maybe_kernel_error(
             kernels.awkward_NumpyArray_reduce_adjust_starts_shifts_64(
                 reduced._backend,
-                reduced.data,
+                reduced._data,
                 reduced.length,
                 offsets._data,
                 starts._data,
@@ -125,35 +113,33 @@ def apply_positional_corrections(
         )
 
 
-class ArgMin(KernelReducer):
-    name: Final = "argmin"
-    preferred_dtype: Final = np.int64
-    needs_position: Final = True
+cdef class ArgMin(KernelReducer):
+    name = "argmin"
+    preferred_dtype = np.int64
+    needs_position = True
 
-    @classmethod
-    def _dtype_for_kernel(cls, dtype: DTypeLike) -> DTypeLike:
-        dtype = np.dtype(dtype)
+    cdef object dtype_for_kernel(self, object dtype):
         if dtype == np.bool_:
             return np.dtype(np.int8)
         else:
-            return super()._dtype_for_kernel(dtype)
+            return KernelReducer.dtype_for_kernel(self, dtype)
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-        result = array.backend.nplike.empty(outlength, dtype=np.int64)
+        kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+        result = array._backend.nplike.empty(outlength, dtype=np.int64)
         if array.dtype.kind == "c":
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_argmin_complex(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -161,10 +147,10 @@ class ArgMin(KernelReducer):
                 )
             )
         else:
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_argmin(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -172,40 +158,38 @@ class ArgMin(KernelReducer):
                     outlength,
                 )
             )
-        result_array = NumpyArray(result, backend=array.backend)
+        result_array = new_numpyarray(result, None, array._backend)
         apply_positional_corrections(result_array, offsets, starts, shifts)
         return result_array
 
 
-class ArgMax(KernelReducer):
-    name: Final = "argmax"
-    preferred_dtype: Final = np.int64
-    needs_position: Final = True
+cdef class ArgMax(KernelReducer):
+    name = "argmax"
+    preferred_dtype = np.int64
+    needs_position = True
 
-    @classmethod
-    def _dtype_for_kernel(cls, dtype: DTypeLike) -> DTypeLike:
-        dtype = np.dtype(dtype)
+    cdef object dtype_for_kernel(self, object dtype):
         if dtype == np.bool_:
             return np.dtype(np.int8)
         else:
-            return super()._dtype_for_kernel(dtype)
+            return KernelReducer.dtype_for_kernel(self, dtype)
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-        result = array.backend.nplike.empty(outlength, dtype=np.int64)
+        kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+        result = array._backend.nplike.empty(outlength, dtype=np.int64)
         if array.dtype.kind == "c":
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_argmax_complex(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -213,10 +197,10 @@ class ArgMax(KernelReducer):
                 )
             )
         else:
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_argmax(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -224,60 +208,60 @@ class ArgMax(KernelReducer):
                     outlength,
                 )
             )
-        result_array = NumpyArray(result, backend=array.backend)
+        result_array = new_numpyarray(result, None, array._backend)
         apply_positional_corrections(result_array, offsets, starts, shifts)
         return result_array
 
 
-class Count(KernelReducer):
-    name: Final = "count"
-    preferred_dtype: Final = np.int64
-    needs_position: Final = False
+cdef class Count(KernelReducer):
+    name = "count"
+    preferred_dtype = np.int64
+    needs_position = False
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        result = array.backend.nplike.empty(outlength, dtype=np.int64)
-        assert offsets._nplike is array.backend.nplike
-        array.backend.maybe_kernel_error(
+        result = array._backend.nplike.empty(outlength, dtype=np.int64)
+        assert offsets._nplike is array._backend.nplike
+        array._backend.maybe_kernel_error(
             kernels.awkward_reduce_count_64(
-                array.backend,
+                array._backend,
                 result,
                 offsets._data,
                 outlength,
             )
         )
-        return NumpyArray(result, backend=array.backend)
+        return new_numpyarray(result, None, array._backend)
 
 
-class CountNonzero(KernelReducer):
-    name: Final = "count_nonzero"
-    preferred_dtype: Final = np.int64
-    needs_position: Final = False
+cdef class CountNonzero(KernelReducer):
+    name = "count_nonzero"
+    preferred_dtype = np.int64
+    needs_position = False
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
+        kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
 
-        result = array.backend.nplike.empty(outlength, dtype=np.int64)
+        result = array._backend.nplike.empty(outlength, dtype=np.int64)
         if np.issubdtype(array.dtype, np.complexfloating):
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_countnonzero_complex(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -285,30 +269,30 @@ class CountNonzero(KernelReducer):
                 )
             )
         else:
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_countnonzero(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
                     outlength,
                 )
             )
-        return NumpyArray(result, backend=array.backend)
+        return new_numpyarray(result, None, array._backend)
 
 
-class Sum(KernelReducer):
-    name: Final = "sum"
-    preferred_dtype: Final = np.float64
-    needs_position: Final = False
+cdef class Sum(KernelReducer):
+    name = "sum"
+    preferred_dtype = np.float64
+    needs_position = False
 
     def axis_none_reducer(self) -> AxisNoneSum:
         return AxisNoneSum()
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
@@ -319,46 +303,46 @@ class Sum(KernelReducer):
             raise ValueError(f"cannot compute the sum (ak.sum) of {array.dtype!r}")
 
         if array.dtype == np.bool_:
-            result = array.backend.nplike.empty(
-                self._length_for_kernel(array.dtype.type, outlength),
-                dtype=self._promote_integer_rank(np.bool_),
+            result = array._backend.nplike.empty(
+                self.length_for_kernel(array.dtype, outlength),
+                dtype=self.promote_integer_rank(np.dtype(np.bool_)),
             )
             if result.dtype in (np.int64, np.uint64):
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_sum_int64_bool_64(
-                        array.backend,
+                        array._backend,
                         result,
-                        array.data,
+                        array._data,
                         offsets._data,
                         outlength,
                     )
                 )
             elif result.dtype in (np.int32, np.uint32):
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_sum_int32_bool_64(
-                        array.backend,
+                        array._backend,
                         result,
-                        array.data,
+                        array._data,
                         offsets._data,
                         outlength,
                     )
                 )
             else:
                 raise NotImplementedError
-            return NumpyArray(result, backend=array.backend)
+            return new_numpyarray(result, None, array._backend)
         else:
-            kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-            result = array.backend.nplike.empty(
-                self._length_for_kernel(array.dtype.type, outlength),
-                dtype=self._promote_integer_rank(kernel_array_data.dtype),
+            kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+            result = array._backend.nplike.empty(
+                self.length_for_kernel(array.dtype, outlength),
+                dtype=self.promote_integer_rank(kernel_array_data.dtype),
             )
             if array.dtype.kind == "c":
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_sum_complex(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -366,10 +350,10 @@ class Sum(KernelReducer):
                     )
                 )
             else:
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_sum(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -378,15 +362,15 @@ class Sum(KernelReducer):
                 )
 
             return NumpyArray(
-                result.view(self._promote_integer_rank(array.dtype)),
-                backend=array.backend,
+                result.view(self.promote_integer_rank(array.dtype)),
+                backend=array._backend,
             )
 
 
-class AxisNoneSum(Sum):
+cdef class AxisNoneSum(Sum):
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index _offsets,
         Index _starts,
         Index _shifts,
@@ -396,22 +380,22 @@ class AxisNoneSum(Sum):
         if array.dtype.kind == "M":
             raise ValueError(f"cannot compute the sum (ak.sum) of {array.dtype!r}")
 
-        nplike = array.backend.nplike
+        nplike = array._backend.nplike
         reduce_fn = getattr(nplike, self.name)
-        result_scalar = reduce_fn(array.data, axis=None)
+        result_scalar = reduce_fn(array._data, axis=None)
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return NumpyArray(result_array, backend=array.backend)
+        return new_numpyarray(result_array, None, array._backend)
 
 
-class Prod(KernelReducer):
-    name: Final = "prod"
-    preferred_dtype: Final = np.float64
-    needs_position: Final = False
+cdef class Prod(KernelReducer):
+    name = "prod"
+    preferred_dtype = np.float64
+    needs_position = False
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
@@ -422,37 +406,37 @@ class Prod(KernelReducer):
             raise ValueError(f"cannot compute the product (ak.prod) of {array.dtype!r}")
 
         if array.dtype == np.bool_:
-            result = array.backend.nplike.empty(
+            result = array._backend.nplike.empty(
                 outlength,
                 dtype=np.bool_,
             )
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_prod_bool(
-                    array.backend,
+                    array._backend,
                     result,
-                    array.data,
+                    array._data,
                     offsets._data,
                     outlength,
                 )
             )
             return NumpyArray(
-                array.backend.nplike.astype(
-                    result, dtype=self._promote_integer_rank(array.dtype)
+                array._backend.nplike.astype(
+                    result, dtype=self.promote_integer_rank(array.dtype)
                 ),
-                backend=array.backend,
+                backend=array._backend,
             )
         else:
-            kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-            result = array.backend.nplike.empty(
-                self._length_for_kernel(array.dtype.type, outlength),
-                dtype=self._promote_integer_rank(kernel_array_data.dtype),
+            kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+            result = array._backend.nplike.empty(
+                self.length_for_kernel(array.dtype, outlength),
+                dtype=self.promote_integer_rank(kernel_array_data.dtype),
             )
             if array.dtype.kind == "c":
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_prod_complex(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -460,10 +444,10 @@ class Prod(KernelReducer):
                     )
                 )
             else:
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_prod(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -472,33 +456,33 @@ class Prod(KernelReducer):
                 )
 
             return NumpyArray(
-                result.view(self._promote_integer_rank(array.dtype)),
-                backend=array.backend,
+                result.view(self.promote_integer_rank(array.dtype)),
+                backend=array._backend,
             )
 
 
-class Any(KernelReducer):
-    name: Final = "any"
-    preferred_dtype: Final = np.bool_
-    needs_position: Final = False
+cdef class Any(KernelReducer):
+    name = "any"
+    preferred_dtype = np.bool_
+    needs_position = False
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-        result = array.backend.nplike.empty(outlength, dtype=np.bool_)
+        kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+        result = array._backend.nplike.empty(outlength, dtype=np.bool_)
 
         if array.dtype.kind == "c":
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_sum_bool_complex(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -506,41 +490,41 @@ class Any(KernelReducer):
                 )
             )
         else:
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_sum_bool(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
                     outlength,
                 )
             )
-        return NumpyArray(result, backend=array.backend)
+        return new_numpyarray(result, None, array._backend)
 
 
-class All(KernelReducer):
-    name: Final = "all"
-    preferred_dtype: Final = np.bool_
-    needs_position: Final = False
+cdef class All(KernelReducer):
+    name = "all"
+    preferred_dtype = np.bool_
+    needs_position = False
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
         outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-        result = array.backend.nplike.empty(outlength, dtype=np.bool_)
+        kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+        result = array._backend.nplike.empty(outlength, dtype=np.bool_)
 
         if array.dtype.kind == "c":
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_prod_bool_complex(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
@@ -548,23 +532,25 @@ class All(KernelReducer):
                 )
             )
         else:
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_prod_bool(
-                    array.backend,
+                    array._backend,
                     result,
                     kernel_array_data,
                     offsets._data,
                     outlength,
                 )
             )
-        return NumpyArray(result, backend=array.backend)
+        return new_numpyarray(result, None, array._backend)
 
 
-class Min(KernelReducer):
-    name: Final = "min"
-    preferred_dtype: Final = np.float64
-    needs_position: Final = False
+cdef class Min(KernelReducer):
+    name = "min"
+    preferred_dtype = np.float64
+    needs_position = False
+
+    cdef readonly object _initial
 
     def __init__(self, initial: float | None):
         self._initial = initial
@@ -603,7 +589,7 @@ class Min(KernelReducer):
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
@@ -611,29 +597,29 @@ class Min(KernelReducer):
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
         if array.dtype == np.bool_:
-            result = array.backend.nplike.empty(outlength, dtype=np.bool_)
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            result = array._backend.nplike.empty(outlength, dtype=np.bool_)
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_prod_bool(
-                    array.backend,
+                    array._backend,
                     result,
-                    array.data,
+                    array._data,
                     offsets._data,
                     outlength,
                 )
             )
-            return NumpyArray(result, backend=array.backend)
+            return new_numpyarray(result, None, array._backend)
         else:
-            kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-            result = array.backend.nplike.empty(
-                self._length_for_kernel(array.dtype.type, outlength),
+            kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+            result = array._backend.nplike.empty(
+                self.length_for_kernel(array.dtype, outlength),
                 dtype=kernel_array_data.dtype,
             )
             if array.dtype.kind == "c":
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_min_complex(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -642,10 +628,10 @@ class Min(KernelReducer):
                     )
                 )
             else:
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_min(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -654,28 +640,28 @@ class Min(KernelReducer):
                     )
                 )
             return NumpyArray(
-                result.view(array.dtype), backend=array.backend
+                result.view(array.dtype), backend=array._backend
             )
 
 
-class AxisNoneMin(Min):
+cdef class AxisNoneMin(Min):
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index _offsets,
         Index _starts,
         Index _shifts,
         _outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        nplike = array.backend.nplike
-        data = array.data
+        nplike = array._backend.nplike
+        data = array._data
 
         if data.size == 0:
             val = (
                 self.initial
                 if self.initial is not None
-                else self._identity_for(self._dtype_for_kernel(data.dtype))
+                else self._identity_for(self.dtype_for_kernel(data.dtype))
             )
             result_scalar = nplike.asarray(val, dtype=data.dtype)
         else:
@@ -693,13 +679,15 @@ class AxisNoneMin(Min):
 
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return NumpyArray(result_array, backend=array.backend)
+        return new_numpyarray(result_array, None, array._backend)
 
 
-class Max(KernelReducer):
-    name: Final = "max"
-    preferred_dtype: Final = np.float64
-    needs_position: Final = False
+cdef class Max(KernelReducer):
+    name = "max"
+    preferred_dtype = np.float64
+    needs_position = False
+
+    cdef readonly object _initial
 
     def __init__(self, initial):
         self._initial = initial
@@ -738,7 +726,7 @@ class Max(KernelReducer):
 
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index offsets,
         Index starts,
         Index shifts,
@@ -746,29 +734,29 @@ class Max(KernelReducer):
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
         if array.dtype == np.bool_:
-            result = array.backend.nplike.empty(outlength, dtype=np.bool_)
-            assert offsets._nplike is array.backend.nplike
-            array.backend.maybe_kernel_error(
+            result = array._backend.nplike.empty(outlength, dtype=np.bool_)
+            assert offsets._nplike is array._backend.nplike
+            array._backend.maybe_kernel_error(
                 kernels.awkward_reduce_sum_bool(
-                    array.backend,
+                    array._backend,
                     result,
-                    array.data,
+                    array._data,
                     offsets._data,
                     outlength,
                 )
             )
-            return NumpyArray(result, backend=array.backend)
+            return new_numpyarray(result, None, array._backend)
         else:
-            kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
-            result = array.backend.nplike.empty(
-                self._length_for_kernel(array.dtype.type, outlength),
+            kernel_array_data = array._data.view(self.dtype_for_kernel(array.dtype))
+            result = array._backend.nplike.empty(
+                self.length_for_kernel(array.dtype, outlength),
                 dtype=kernel_array_data.dtype,
             )
             if array.dtype.kind == "c":
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_max_complex(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -777,10 +765,10 @@ class Max(KernelReducer):
                     )
                 )
             else:
-                assert offsets._nplike is array.backend.nplike
-                array.backend.maybe_kernel_error(
+                assert offsets._nplike is array._backend.nplike
+                array._backend.maybe_kernel_error(
                     kernels.awkward_reduce_max(
-                        array.backend,
+                        array._backend,
                         result,
                         kernel_array_data,
                         offsets._data,
@@ -789,28 +777,28 @@ class Max(KernelReducer):
                     )
                 )
             return NumpyArray(
-                result.view(array.dtype), backend=array.backend
+                result.view(array.dtype), backend=array._backend
             )
 
 
-class AxisNoneMax(Max):
+cdef class AxisNoneMax(Max):
     def apply(
         self,
-        array: NumpyArray,
+        NumpyArray array,
         Index _offsets,
         Index _starts,
         Index _shifts,
         _outlength: ShapeItem,
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
-        nplike = array.backend.nplike
-        data = array.data
+        nplike = array._backend.nplike
+        data = array._data
 
         if data.size == 0:
             val = (
                 self.initial
                 if self.initial is not None
-                else self._identity_for(self._dtype_for_kernel(data.dtype))
+                else self._identity_for(self.dtype_for_kernel(data.dtype))
             )
             result_scalar = nplike.asarray(val, dtype=data.dtype)
         else:
@@ -828,4 +816,4 @@ class AxisNoneMax(Max):
 
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return NumpyArray(result_array, backend=array.backend)
+        return new_numpyarray(result_array, None, array._backend)

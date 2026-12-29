@@ -73,11 +73,16 @@ There is also `nox -s pylint`.
 The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file; the forms are `.pxi` files included by `forms/form.pyx`. The high-level layer is Python. **Changes to Cython files need a rebuild**, also with an editable install.
 
 - Contents, forms, `Index` and backends are `cdef` classes: no new attributes on instances, and C methods cannot be overridden from Python. `_carry` and `IndexedArray.project` must stay `def` methods that are called through Python lookup, because vector's tests replace them.
-- Fields that users pass values for are `object`: typed `dict` and `str` fields reject subclasses.
+- Fields and variables for values that users pass are `object`: C types such as `dict`, `str`, `tuple` and `type` accept no subclasses, and a conversion to a C integer truncates floats.
+- Setting attributes on the classes works because of `allow_patching` (`_extension_types.pxd`); dask-awkward sets `TypeTracerArray.runtime_typechecks`.
+- The first docstring line of a class (`Name(...)`, then `--`) is its signature for `inspect`. Keep it in line with `__init__`.
+- The content modules cimport each other's types. This works because `contents/__init__.py` loads `content` first; do not import between them in Python at module level.
+- A function that contains a lambda, a nested function or a generator expression allocates a scope object on every call. Use list comprehensions in hot functions.
 - A field that changes after construction may only be used in a `cython.critical_section`, or change once from `None` after `publish()`. Otherwise it crashes on free-threaded Python.
 - Do not ask for a length or a shape before it is needed: on a typetracer that reports the buffer as touched.
 - A comprehension variable that is also declared with `cdef` in the same function has that C type.
 - No nested functions that refer to each other: Cython puts them into one scope object, which makes a reference cycle.
+- The API reference is built from stubs of the Cython files, see `docs/cython_stubs.py`.
 - `benchmarks/cython/record_behavior.py` compares results, errors and touched buffers between two environments.
 
 ### Kernels are spec-driven

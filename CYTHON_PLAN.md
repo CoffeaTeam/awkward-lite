@@ -1,6 +1,6 @@
 # Plan: awkward-lite internals in Cython
 
-Status: approved. Phases 2 and 3 are done; phase 4 needs its own approval. Progress, commands and numbers are in `CYTHON_PROGRESS.md`.
+Status: all phases are done. Progress, commands and numbers are in `CYTHON_PROGRESS.md`.
 
 **Changes since the approval:**
 
@@ -8,7 +8,9 @@ Status: approved. Phases 2 and 3 are done; phase 4 needs its own approval. Progr
 - **`Meta` is thin (section 1).** It has the recursive properties, mergeability, `parameter()` and the flags. `content`, `contents`, `size` and `child()` are on the concrete classes.
 - **No `kind` tag (section 1).** The flags are enough.
 - **`LazyLengthContent`** is a common base of `RecordArray`, `RegularArray` and `BitMaskedArray`, so that the locking of lengths that are computed later is written once.
-- **`NumpyLike` and the array classes are still Python classes** in compiled modules. Typing them is part of phase 4.
+- **`NumpyLike`, `Numpy` and `TypeTracer` stay Python classes** in compiled modules. Their methods are called through Python in any case; what is hot in them is typed, or has a direct path in the callers. `TypeTracerArray`, `VirtualNDArray` and `PlaceholderArray` are `cdef` classes.
+- **`_recursively_apply` is written once**, in `Content`. The classes only have `split` and `join`.
+- **`nonecheck` is on for all modules**, so that an object whose constructor did not run raises an error and does not crash.
 - Attributes on layouts, forms and `Index`, old pickles of typetracer layouts, and Pyodide wheels may break, as agreed.
 
 Statements marked **[P]** were checked with a throwaway prototype (two contents, their forms, `Index`, kernels, a broadcast, a ufunc) on Python 3.14 and 3.14t. Its sources are in `~/repos/integration-challenge/local_bench/work/venvs/lite-cython-prototype`. Statements marked **[E]** are estimates.

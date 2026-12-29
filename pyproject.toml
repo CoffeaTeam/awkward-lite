@@ -68,7 +68,7 @@ minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
 # CMake installs the compiled libraries into awkward/_cpp/lib
 wheel.packages = ["src/awkward"]
-wheel.exclude = ["**/*.pyx", "**/*.pxd"]
+wheel.exclude = ["**/*.pyx", "**/*.pxd", "**/*.pxi"]
 wheel.force-include = { "juliapkg.json" = "awkward/juliapkg.json" }
 sdist.reproducible = true
 # Generated at build time and gitignored; listing them here puts them in the wheel
@@ -356,6 +356,7 @@ cache-keys = [
     { file = "src/**/*.cpp" },
     { file = "src/**/*.pyx" },
     { file = "src/**/*.pxd" },
+    { file = "src/**/*.pxi" },
     { file = "header-only/**/*.h" },
     { file = "dev/*.py" },
     { file = "kernel-specification.yml" },

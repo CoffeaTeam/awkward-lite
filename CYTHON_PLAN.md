@@ -1,6 +1,15 @@
 # Plan: awkward-lite internals in Cython
 
-Status: phase 1 design, waiting for approval. Progress, commands and numbers are in `CYTHON_PROGRESS.md`.
+Status: approved. Phases 2 and 3 are done; phase 4 needs its own approval. Progress, commands and numbers are in `CYTHON_PROGRESS.md`.
+
+**Changes since the approval:**
+
+- **No import hook (section 8).** CuPy, nvmath-python, cuda-python and cuDF all build one extension module per `.pyx` file, and so does this branch, with a CMake loop like RAPIDS' `rapids_cython_create_modules`. To keep the number of modules down, `_meta` is one module and the forms are `.pxi` files of one module, as in pyarrow.
+- **`Meta` is thin (section 1).** It has the recursive properties, mergeability, `parameter()` and the flags. `content`, `contents`, `size` and `child()` are on the concrete classes.
+- **No `kind` tag (section 1).** The flags are enough.
+- **`LazyLengthContent`** is a common base of `RecordArray`, `RegularArray` and `BitMaskedArray`, so that the locking of lengths that are computed later is written once.
+- **`NumpyLike` and the array classes are still Python classes** in compiled modules. Typing them is part of phase 4.
+- Attributes on layouts, forms and `Index`, old pickles of typetracer layouts, and Pyodide wheels may break, as agreed.
 
 Statements marked **[P]** were checked with a throwaway prototype (two contents, their forms, `Index`, kernels, a broadcast, a ufunc) on Python 3.14 and 3.14t. Its sources are in `~/repos/integration-challenge/local_bench/work/venvs/lite-cython-prototype`. Statements marked **[E]** are estimates.
 
@@ -250,7 +259,7 @@ Share of the time that is spent in modules to convert (cProfile, 100 events). Th
 
 [E] I expect 2.5-4x for single operations on small arrays, and 1.5-2x for vector arithmetic and field access. With 10k events or more the kernels and NumPy dominate, and the gain is smaller. Compiling the unchanged code gave 1.3x.
 
-## Open questions
+## Open questions (answered, see the top)
 
 1. Is one library with an import hook acceptable (section 8)? The alternative is separate modules, which add about 100 ms to every import.
 2. May phase 3 convert the class definitions of all 12 contents and forms (section 11)?

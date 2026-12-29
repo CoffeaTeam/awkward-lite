@@ -58,20 +58,33 @@ There is also `nox -s pylint`.
 
 - `highlevel.py` — user-facing `ak.Array`, `ak.Record`, `ak.ArrayBuilder`. These wrap a low-level layout.
 - `operations/ak_*.py` — one file per public `ak.*` function. Each goes through `_dispatch.py` (`@high_level_function`), which enables third-party overload dispatch; the function body is split into a `dispatch` generator yielding array arguments, then the `_impl` function.
-- `contents/` — the layout node types (`NumpyArray`, `ListOffsetArray`, `RecordArray`, `IndexedOptionArray`, `UnionArray`, etc.), forming a tree that represents nested/ragged data columnar-wise. `index.py` holds the integer index buffers. `_do.py` contains cross-cutting operations on layouts.
+- `contents/` — the layout node types (`NumpyArray`, `ListOffsetArray`, `RecordArray`, `IndexedOptionArray`, `UnionArray`, etc.), forming a tree that represents nested/ragged data columnar-wise. `index.pyx` holds the integer index buffers. `_do.pyx` contains cross-cutting operations on layouts.
 - `forms/` — metadata-only mirrors of each content type (the "form" = type + buffer structure without data), used for serialization and typetracer.
-- `_meta/` — shared base logic between contents and forms.
-- `_backends/` and `_nplikes/` — abstraction over array libraries: NumPy and **typetracer** (shape-only arrays with possibly-unknown lengths, used by dask-awkward to compute without data). Code in `contents/` must go through the nplike API, not call NumPy directly.
-- `_kernels.py` + `_cpp/_kernel_signatures.py` — how layouts invoke compiled kernels via ctypes-style signatures, per backend.
+- `_meta/meta.pyx` — `Meta`, the common base of contents and forms, with everything that can be said about a node's structure (depth, fields, mergeability) written once for both.
+- `_backends/` and `_nplikes/` — abstraction over array libraries: NumPy and **typetracer** (shape-only arrays with possibly-unknown lengths, used by dask-awkward to compute without data). Code in `contents/` must go through the nplike API. The exception is a fast path for plain `numpy.ndarray` buffers (`if self.real:`), which has to give the same result as the general path.
+- `_cpp/kernels.pyx` (generated) — direct calls of the compiled kernels, one function per kernel name that picks the specialization from the types of its arrays.
+- `_kernels.pyx` + `_cpp/_kernel_signatures.py` — the same kernels through ctypes, for `backend[name, ...]` from Python and for the kernel tests.
 - `_connect/` — integrations: numba, pyarrow (Arrow/Parquet), numexpr, RDataFrame, cling/cppyy.
 - `behaviors/` — built-in behaviors (e.g. strings as character lists) layered on the `ak.behavior` registry, which maps record names/parameters to Python mixin classes.
-- `_broadcasting.py`, `_slicing.py`, `_reducers.py` — the core algorithms behind ufuncs, `__getitem__`, and reductions.
+- `_broadcasting.pyx`, `_slicing.pyx`, `_reducers.pyx` — the core algorithms behind ufuncs, `__getitem__`, and reductions.
+
+### Cython
+
+The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file; the forms are `.pxi` files included by `forms/form.pyx`. The high-level layer is Python. **Changes to Cython files need a rebuild**, also with an editable install.
+
+- Contents, forms, `Index` and backends are `cdef` classes: no new attributes on instances, and C methods cannot be overridden from Python. `_carry` and `IndexedArray.project` must stay `def` methods that are called through Python lookup, because vector's tests replace them.
+- Fields that users pass values for are `object`: typed `dict` and `str` fields reject subclasses.
+- A field that changes after construction may only be used in a `cython.critical_section`, or change once from `None` after `publish()`. Otherwise it crashes on free-threaded Python.
+- Do not ask for a length or a shape before it is needed: on a typetracer that reports the buffer as touched.
+- A comprehension variable that is also declared with `cdef` in the same function has that C type.
+- No nested functions that refer to each other: Cython puts them into one scope object, which makes a reference cycle.
+- `benchmarks/cython/record_behavior.py` compares results, errors and touched buffers between two environments.
 
 ### Kernels are spec-driven
 
 `kernel-specification.yml` (repo root) is the source of truth for every low-level kernel: signatures plus a Python reference implementation. From it:
 
-- `dev/generate-kernel-signatures.py` → `include/awkward/kernels.h` and `src/awkward/_cpp/_kernel_signatures.py`.
+- `dev/generate-kernel-signatures.py` → `include/awkward/kernels.h`, `src/awkward/_cpp/_kernel_signatures.py` and `src/awkward/_cpp/kernels.{pyx,pxd}`.
 - `dev/generate-tests.py` + `kernel-test-data.json` → the `tests-spec*` and `tests-cpu-kernels*` suites.
 
 The hand-written C++ implementations live in `src/cpu-kernels/` (one file per kernel) and must match the spec; `nox -s diagnostics` checks kernel definitions. Adding/changing a kernel means touching the YAML spec, the C++ implementation, and (sometimes) test data, then rebuilding (which regenerates) or running `nox -s prepare`.

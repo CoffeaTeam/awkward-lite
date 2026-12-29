@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_UNION, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index, Index8, Index64
 
 import copy
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
@@ -11,7 +14,6 @@ from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.unionmeta import UnionMeta
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -34,7 +36,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -42,7 +43,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.unionform import UnionForm
-from awkward.index import Index, Index8, Index64
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -52,8 +52,7 @@ numpy = Numpy.instance()
 MAX_UNION_CONTENTS = 2**7  # We use int8 tags, 0-127
 
 
-@final
-class UnionArray(UnionMeta[Content], Content):
+cdef class UnionArray(Content):
     """
     UnionArray represents data drawn from an ordered list of `contents`,
     which can have different types, using
@@ -107,6 +106,27 @@ class UnionArray(UnionMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_union = True
+    form_cls = UnionForm
+    _state_names = {
+        "_tags": "tags",
+        "_index": "index",
+        "_contents": "contents",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_UNION
+
+    cdef list children(self):
+        return self._contents
+
+    cdef object length_(self):
+        return self._tags.length_()
+
+    cdef object maybe_length(self):
+        return self._tags.maybe_length()
+
     def __init__(self, tags, index, contents, *, parameters=None):
         if not (isinstance(tags, Index) and tags.dtype == np.dtype(np.int8)):
             raise TypeError(
@@ -131,7 +151,7 @@ class UnionArray(UnionMeta[Content], Content):
             raise TypeError(
                 f"{type(self).__name__} 'contents' must be iterable, not {contents!r}"
             )
-        if not isinstance(contents, list):
+        if type(contents) is not list:
             contents = list(contents)
 
         if len(contents) < 2:
@@ -188,7 +208,7 @@ class UnionArray(UnionMeta[Content], Content):
         self._tags = tags
         self._index = index
         self._contents = contents
-        self._init(parameters, backend)
+        self.init(parameters, backend)
 
     @property
     def tags(self):
@@ -198,7 +218,12 @@ class UnionArray(UnionMeta[Content], Content):
     def index(self):
         return self._index
 
-    form_cls: Final = UnionForm
+    @property
+    def contents(self) -> list[Content]:
+        return self._contents
+
+    def content(self, index: int) -> Content:
+        return self._contents[index]
 
     def copy(
         self,
@@ -516,10 +541,6 @@ class UnionArray(UnionMeta[Content], Content):
         if recursive:
             for x in self._contents:
                 x._touch_shape(recursive)
-
-    @property
-    def length(self) -> ShapeItem:
-        return self._tags.length
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1684,3 +1705,6 @@ class UnionArray(UnionMeta[Content], Content):
                 for i, content in enumerate(self.contents)
             )
         )
+
+
+allow_patching(UnionArray)

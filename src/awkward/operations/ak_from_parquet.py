@@ -271,22 +271,21 @@ def _load(
     assert len(arrays) != 0
     if len(arrays) == 1:
         return wrap_layout(
-            arrays[0],
+            arrays[0][0],
             highlevel=highlevel,
-            attrs=arrays[0].attrs | (attrs if attrs else {}),
+            attrs=arrays[0][1] | (attrs if attrs else {}),
             behavior=behavior,
         )
     else:
-        # The per-file layouts carry parquet-stored attrs (AWKWARD_ATTRS /
-        # PANDAS_ATTRS) on their `.attrs` attribute, but ak_concatenate does not
-        # propagate them, so merge them here and apply to the final result
+        # The per-file layouts come with parquet-stored attrs (AWKWARD_ATTRS /
+        # PANDAS_ATTRS). Merge them here and apply to the final result
         # (mirroring the single-file path above).
         file_attrs = {}
-        for array in arrays:
-            file_attrs |= getattr(array, "attrs", None) or {}
+        for _, array_attrs in arrays:
+            file_attrs |= array_attrs or {}
         merged_attrs = file_attrs | (attrs if attrs else {})
         return ak.operations.ak_concatenate._impl(
-            arrays,
+            [layout for layout, _ in arrays],
             axis=0,
             mergebool=True,
             highlevel=highlevel,
@@ -361,9 +360,7 @@ def _read_parquet_file(
         None,
     )
 
-    result.attrs = array_attrs
-
-    return result
+    return result, array_attrs
 
 
 class _DictOfEmptyBuffers:

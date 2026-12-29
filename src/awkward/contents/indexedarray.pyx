@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_INDEXED, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -10,7 +13,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.indexedmeta import IndexedMeta
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -36,7 +38,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -44,7 +45,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.indexedform import IndexedForm
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -54,8 +54,7 @@ np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-@final
-class IndexedArray(IndexedMeta[Content], Content):
+cdef class IndexedArray(Content):
     """
     IndexedArray is a general-purpose tool for *lazily* changing the order of
     and/or duplicating some `content` with a
@@ -106,6 +105,26 @@ class IndexedArray(IndexedMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_indexed = True
+    form_cls = IndexedForm
+    _state_names = {
+        "_index": "index",
+        "_content": "content",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_INDEXED
+
+    cdef Meta child(self):
+        return self._content
+
+    cdef object length_(self):
+        return self._index.length_()
+
+    cdef object maybe_length(self):
+        return self._index.maybe_length()
+
     def __init__(self, index, content, *, parameters=None):
         if not (
             isinstance(index, Index)
@@ -136,13 +155,15 @@ class IndexedArray(IndexedMeta[Content], Content):
 
         self._index = index
         self._content = content
-        self._init(parameters, content.backend)
+        self.init(parameters, content.backend)
 
     @property
     def index(self):
         return self._index
 
-    form_cls: Final = IndexedForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(self, index=UNSET, content=UNSET, *, parameters=UNSET):
         return IndexedArray(
@@ -253,10 +274,6 @@ class IndexedArray(IndexedMeta[Content], Content):
         self._index._touch_shape()
         if recursive:
             self._content._touch_shape(recursive)
-
-    @property
-    def length(self) -> ShapeItem:
-        return self._index.length
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1050,3 +1067,6 @@ class IndexedArray(IndexedMeta[Content], Content):
         # left and right trim
         content = self._content._getitem_range(min_idx, max_idx + 1)
         return IndexedArray(index, content, parameters=self._parameters)
+
+
+allow_patching(IndexedArray)

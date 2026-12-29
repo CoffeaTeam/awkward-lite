@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from awkward._meta.meta cimport IS_UNKNOWN, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index
+
 from collections.abc import Mapping, MutableMapping, Sequence
 
 import awkward as ak
@@ -9,7 +13,6 @@ from awkward._backends.backend import Backend
 from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
 from awkward._layout import maybe_posaxis
-from awkward._meta.emptymeta import EmptyMeta
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -28,7 +31,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -36,7 +38,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.emptyform import EmptyForm
 from awkward.forms.form import Form, FormKeyPathT
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -46,8 +47,7 @@ numpy = Numpy.instance()
 np = NumpyMetadata.instance()
 
 
-@final
-class EmptyArray(EmptyMeta, Content):
+cdef class EmptyArray(Content):
     """
     An EmptyArray is used whenever an array's type is not known because it is empty
     (such as data from #ak.ArrayBuilder without enough sample points to resolve the
@@ -82,14 +82,29 @@ class EmptyArray(EmptyMeta, Content):
                     raise AssertionError(where)
     """
 
+    is_unknown = True
+    is_leaf = True
+    form_cls = EmptyForm
+    _state_names = {
+        "_backend": "backend",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_UNKNOWN
+
+    cdef object length_(self):
+        return 0
+
+    cdef object maybe_length(self):
+        return 0
+
     def __init__(self, *, parameters=None, backend=None):
         if not (parameters is None or len(parameters) == 0):
             raise TypeError(f"{type(self).__name__} cannot contain parameters")
         if backend is None:
             backend = NumpyBackend.instance()
-        self._init(parameters, backend)
-
-    form_cls: Final = EmptyForm
+        self.init(parameters, backend)
 
     def copy(
         self,
@@ -141,10 +156,6 @@ class EmptyArray(EmptyMeta, Content):
 
     def _touch_shape(self, recursive: bool):
         pass
-
-    @property
-    def length(self) -> ShapeItem:
-        return 0
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -467,3 +478,6 @@ class EmptyArray(EmptyMeta, Content):
         self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool
     ) -> bool:
         return self._is_equal_to_generic(other, all_parameters)
+
+
+allow_patching(EmptyArray)

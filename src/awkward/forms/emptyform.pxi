@@ -1,30 +1,22 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-from __future__ import annotations
+cdef class EmptyForm(Form):
+    is_unknown = True
+    is_leaf = True
+    _state_names = {
+        "_parameters": "parameters",
+        "_form_key": "form_key",
+    }
 
-from collections.abc import Callable
+    def __cinit__(self):
+        self.flags = IS_UNKNOWN
 
-import awkward as ak
-from awkward._meta.emptymeta import EmptyMeta
-from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._nplikes.shape import ShapeItem
-from awkward._typing import DType, Iterator, Self, final
-from awkward._util import UNSET, Sentinel
-from awkward.forms.form import Any, Form, JSONMapping, _SpecifierMatcher
-
-__all__ = ("EmptyForm",)
-
-np = NumpyMetadata.instance()
-
-
-@final
-class EmptyForm(EmptyMeta, Form):
     def __init__(
         self, *, parameters: JSONMapping | None = None, form_key: str | None = None
     ):
         if not (parameters is None or len(parameters) == 0):
             raise TypeError(f"{type(self).__name__} cannot contain parameters")
-        self._init(parameters=parameters, form_key=form_key)
+        self.init(parameters, form_key)
 
     def copy(
         self,
@@ -78,7 +70,7 @@ class EmptyForm(EmptyMeta, Form):
     def __setstate__(self, state):
         if isinstance(state, dict):
             # read data pickled in Awkward 2.x
-            self.__dict__.update(state)
+            Meta.__setstate__(self, state)
         else:
             # read data pickled in Awkward 1.x
 

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_LIST, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -10,7 +13,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.listmeta import ListMeta
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
@@ -34,16 +36,18 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
 )
-from awkward.contents.listoffsetarray import ListOffsetArray
+from awkward.contents.listoffsetarray import (
+    ListOffsetArray,
+    list_combinations,
+    list_to_list,
+)
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.listform import ListForm
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -51,8 +55,7 @@ if TYPE_CHECKING:
 np = NumpyMetadata.instance()
 
 
-@final
-class ListArray(ListMeta[Content], Content):
+cdef class ListArray(Content):
     """
     ListArray generalizes #ak.contents.ListOffsetArray by not
     requiring its `content` to be in increasing order and by allowing it to
@@ -124,6 +127,27 @@ class ListArray(ListMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_list = True
+    form_cls = ListForm
+    _state_names = {
+        "_starts": "starts",
+        "_stops": "stops",
+        "_content": "content",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_LIST
+
+    cdef Meta child(self):
+        return self._content
+
+    cdef object length_(self):
+        return self._starts.length_()
+
+    cdef object maybe_length(self):
+        return self._starts.maybe_length()
+
     def __init__(self, starts, stops, content, *, parameters=None):
         if not (
             isinstance(starts, Index)
@@ -174,7 +198,7 @@ class ListArray(ListMeta[Content], Content):
         self._starts = starts
         self._stops = stops
         self._content = content
-        self._init(parameters, content.backend)
+        self.init(parameters, content.backend)
 
     @property
     def starts(self) -> Index:
@@ -184,7 +208,9 @@ class ListArray(ListMeta[Content], Content):
     def stops(self) -> Index:
         return self._stops
 
-    form_cls: Final = ListForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(self, starts=UNSET, stops=UNSET, content=UNSET, *, parameters=UNSET):
         return ListArray(
@@ -268,10 +294,6 @@ class ListArray(ListMeta[Content], Content):
         self._stops._touch_shape()
         if recursive:
             self._content._touch_shape(recursive)
-
-    @property
-    def length(self) -> ShapeItem:
-        return self._starts.length
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1223,7 +1245,7 @@ class ListArray(ListMeta[Content], Content):
         )
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
-        return ListOffsetArray._combinations(
+        return list_combinations(
             self, n, replacement, recordlookup, parameters, axis, depth
         )
 
@@ -1541,7 +1563,7 @@ class ListArray(ListMeta[Content], Content):
         if not self._backend.nplike.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
-        return ListOffsetArray._to_list(self, behavior, json_conversions)
+        return list_to_list(self, behavior, json_conversions)
 
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)
@@ -1582,3 +1604,6 @@ class ListArray(ListMeta[Content], Content):
                 other.content, index_dtype, numpyarray, all_parameters
             )
         )
+
+
+allow_patching(ListArray)

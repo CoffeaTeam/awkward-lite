@@ -1,23 +1,21 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+cdef class UnionForm(Form):
+    is_union = True
+    _state_names = {
+        "_tags": "tags",
+        "_index": "index",
+        "_contents": "contents",
+        "_parameters": "parameters",
+        "_form_key": "form_key",
+    }
 
-from collections.abc import Callable, Iterable
-from itertools import permutations
+    def __cinit__(self):
+        self.flags = IS_UNION
 
-import awkward as ak
-from awkward._meta.unionmeta import UnionMeta
-from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._typing import Any, DType, Iterator, Self, final
-from awkward._util import UNSET
-from awkward.forms.form import Form, _SpecifierMatcher, index_to_dtype
+    cdef list children(self):
+        return self._contents
 
-__all__ = ("UnionForm",)
-
-np = NumpyMetadata.instance()
-
-
-@final
-class UnionForm(UnionMeta[Form], Form):
     def __init__(
         self,
         tags,
@@ -48,7 +46,7 @@ class UnionForm(UnionMeta[Form], Form):
         self._tags = tags
         self._index = index
         self._contents = list(contents)
-        self._init(parameters=parameters, form_key=form_key)
+        self.init(parameters, form_key)
 
     @property
     def tags(self):
@@ -61,6 +59,9 @@ class UnionForm(UnionMeta[Form], Form):
     @property
     def contents(self):
         return self._contents
+
+    def content(self, index: int) -> Form:
+        return self._contents[index]
 
     def copy(
         self,
@@ -169,7 +170,7 @@ class UnionForm(UnionMeta[Form], Form):
     def __setstate__(self, state):
         if isinstance(state, dict):
             # read data pickled in Awkward 2.x
-            self.__dict__.update(state)
+            Meta.__setstate__(self, state)
         else:
             # read data pickled in Awkward 1.x
 

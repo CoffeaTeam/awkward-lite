@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_OPTION, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index
 
 import copy
 import json
@@ -12,7 +15,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.bytemaskedmeta import ByteMaskedMeta
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -37,7 +39,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -45,7 +46,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.bytemaskedform import ByteMaskedForm
 from awkward.forms.form import Form, FormKeyPathT
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -55,8 +55,7 @@ np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-@final
-class ByteMaskedArray(ByteMaskedMeta[Content], Content):
+cdef class ByteMaskedArray(Content):
     """
     The ByteMaskedArray implements an #ak.types.OptionType with two aligned
     buffers, a boolean `mask` and `content`. At any element `i` where
@@ -113,6 +112,27 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_option = True
+    form_cls = ByteMaskedForm
+    _state_names = {
+        "_mask": "mask",
+        "_content": "content",
+        "_valid_when": "valid_when",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_OPTION
+
+    cdef Meta child(self):
+        return self._content
+
+    cdef object length_(self):
+        return self._mask.length_()
+
+    cdef object maybe_length(self):
+        return self._mask.maybe_length()
+
     def __init__(self, mask, content, valid_when, *, parameters=None):
         if not (isinstance(mask, Index) and mask.dtype == np.dtype(np.int8)):
             raise TypeError(
@@ -147,7 +167,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
-        self._init(parameters, content.backend)
+        self.init(parameters, content.backend)
 
     @property
     def mask(self):
@@ -157,7 +177,9 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
     def valid_when(self):
         return self._valid_when
 
-    form_cls: Final = ByteMaskedForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(self, mask=UNSET, content=UNSET, valid_when=UNSET, *, parameters=UNSET):
         return ByteMaskedArray(
@@ -260,10 +282,6 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
         self._mask._touch_shape()
         if recursive:
             self._content._touch_shape(recursive)
-
-    @property
-    def length(self) -> ShapeItem:
-        return self._mask.length
 
     def _forget_length(self):
         return ByteMaskedArray(
@@ -1151,3 +1169,6 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 other.content, index_dtype, numpyarray, all_parameters
             )
         )
+
+
+allow_patching(ByteMaskedArray)

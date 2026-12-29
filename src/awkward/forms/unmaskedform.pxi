@@ -1,51 +1,34 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+cdef class UnmaskedForm(Form):
+    is_option = True
+    is_unmasked = True
+    _state_names = {
+        "_content": "content",
+        "_parameters": "parameters",
+        "_form_key": "form_key",
+    }
 
-from collections.abc import Callable
+    def __cinit__(self):
+        self.flags = IS_OPTION | IS_UNMASKED
 
-import awkward as ak
-from awkward._meta.indexedoptionmeta import IndexedOptionMeta
-from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._parameters import (
-    parameters_union,
-)
-from awkward._typing import Any, DType, Iterator, Self, final
-from awkward._util import UNSET
-from awkward.forms.form import Form, _SpecifierMatcher, index_to_dtype
-
-__all__ = ("IndexedOptionForm",)
-
-np = NumpyMetadata.instance()
-
-
-@final
-class IndexedOptionForm(IndexedOptionMeta[Form], Form):
-    _content: Form
+    cdef Meta child(self):
+        return self._content
 
     def __init__(
         self,
-        index,
         content,
         *,
         parameters=None,
         form_key=None,
     ):
-        if not isinstance(index, str):
-            raise TypeError(
-                f"{type(self).__name__} 'index' must be of type str, not {index!r}"
-            )
         if not isinstance(content, Form):
             raise TypeError(
                 f"{type(self).__name__} all 'contents' must be Form subclasses, not {content!r}"
             )
 
-        self._index = index
         self._content = content
-        self._init(parameters=parameters, form_key=form_key)
-
-    @property
-    def index(self):
-        return self._index
+        self.init(parameters, form_key)
 
     @property
     def content(self):
@@ -53,14 +36,12 @@ class IndexedOptionForm(IndexedOptionMeta[Form], Form):
 
     def copy(
         self,
-        index=UNSET,
         content=UNSET,
         *,
         parameters=UNSET,
         form_key=UNSET,
     ):
-        return IndexedOptionForm(
-            self._index if index is UNSET else index,
+        return UnmaskedForm(
             self._content if content is UNSET else content,
             parameters=self._parameters if parameters is UNSET else parameters,
             form_key=self._form_key if form_key is UNSET else form_key,
@@ -69,36 +50,31 @@ class IndexedOptionForm(IndexedOptionMeta[Form], Form):
     @classmethod
     def simplified(
         cls,
-        index,
         content,
         *,
         parameters=None,
         form_key=None,
     ):
-        is_cat = parameters is not None and parameters.get("__array__") == "categorical"
-
-        if content.is_union and not is_cat:
-            return content._union_of_optionarrays(index, parameters)
-
-        elif content.is_indexed or content.is_option:
-            return ak.forms.IndexedOptionForm.simplified(
-                "i64",
-                content.content,
+        if content.is_union:
+            return content.copy(
+                contents=[cls.simplified(x) for x in content.contents],
                 parameters=parameters_union(content._parameters, parameters),
             )
-
+        elif content.is_indexed or content.is_option:
+            return content.copy(
+                parameters=parameters_union(content._parameters, parameters)
+            )
         else:
-            return cls(index, content, parameters=parameters, form_key=form_key)
+            return cls(content, parameters=parameters, form_key=form_key)
 
     def __repr__(self):
-        args = [repr(self._index), repr(self._content), *self._repr_args()]
+        args = [repr(self._content), *self._repr_args()]
         return "{}({})".format(type(self).__name__, ", ".join(args))
 
     def _to_dict_part(self, verbose, toplevel):
         return self._to_dict_extra(
             {
-                "class": "IndexedOptionArray",
-                "index": self._index,
+                "class": "UnmaskedArray",
                 "content": self._content._to_dict_part(verbose, toplevel=False),
             },
             verbose,
@@ -106,16 +82,9 @@ class IndexedOptionForm(IndexedOptionMeta[Form], Form):
 
     @property
     def type(self):
-        if self.parameter("__array__") == "categorical":
-            parameters = dict(self._parameters)
-            del parameters["__array__"]
-            parameters["__categorical__"] = True
-        else:
-            parameters = self._parameters
-
         return ak.types.OptionType(
             self._content.type,
-            parameters=parameters,
+            parameters=self._parameters,
         ).simplify_option_union()
 
     def _columns(self, path, output, list_indicator):
@@ -137,28 +106,25 @@ class IndexedOptionForm(IndexedOptionMeta[Form], Form):
     def __setstate__(self, state):
         if isinstance(state, dict):
             # read data pickled in Awkward 2.x
-            self.__dict__.update(state)
+            Meta.__setstate__(self, state)
         else:
             # read data pickled in Awkward 1.x
 
-            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L324-L330
-            _has_identities, parameters, form_key, index, content = state
+            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L792-L797
+            _has_identities, parameters, form_key, content = state
 
             if form_key is not None:
                 form_key = "part0-" + form_key  # only the first partition
 
-            self.__init__(index, content, parameters=parameters, form_key=form_key)
+            self.__init__(content, parameters=parameters, form_key=form_key)
 
     def _expected_from_buffers(
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
-        yield (getkey(self, "index"), index_to_dtype[self._index])
         if recursive:
             yield from self._content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
-        return (
-            self._is_equal_to_generic(other, all_parameters, form_key)
-            and self._index == other._index
-            and self._content._is_equal_to(other._content, all_parameters, form_key)
-        )
+        return self._is_equal_to_generic(
+            other, all_parameters, form_key
+        ) and self._content._is_equal_to(other._content, all_parameters, form_key)

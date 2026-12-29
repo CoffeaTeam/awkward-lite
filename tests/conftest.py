@@ -35,7 +35,7 @@ def _strict_array_interface(self):
         # Record it too: callers such as np.array_equal swallow exceptions.
         _violations.append(message)
         raise AssertionError(message)
-    return _original_array_interface.fget(self)
+    return _original_array_interface.__get__(self)
 
 
 @pytest.fixture(autouse=True, scope="session")

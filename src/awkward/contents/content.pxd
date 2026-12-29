@@ -1,0 +1,25 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+from awkward._backends.backend cimport Backend
+from awkward._meta.meta cimport Meta
+
+
+cdef class Content(Meta):
+    cdef readonly Backend _backend
+
+    cdef int init(self, object parameters, object backend) except -1
+    # an int or unknown_length
+    cdef object length_(self)
+    # the same, but does not resolve the shape of virtual arrays
+    cdef object maybe_length(self)
+
+
+cdef class LazyLengthContent(Content):
+    """A content with a length of its own, which may have to be computed later."""
+
+    cdef readonly object _length
+    cdef object generator
+
+    cdef int init_length(self, object length, object generator) except -1
+    cdef object get_generator(self)
+    cdef object compute_length(self, object generator)

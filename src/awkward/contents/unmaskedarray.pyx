@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from awkward._meta.meta cimport IS_OPTION, IS_UNMASKED, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index
+
 import copy
 import math
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -9,7 +13,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.unmaskedmeta import UnmaskedMeta
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -33,7 +36,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -41,7 +43,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.unmaskedform import UnmaskedForm
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -51,8 +52,7 @@ np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-@final
-class UnmaskedArray(UnmaskedMeta[Content], Content):
+cdef class UnmaskedArray(Content):
     """
     UnmaskedArray implements an #ak.types.OptionType for which the values are
     never, in fact, missing. It exists to satisfy systems that formally require this
@@ -85,6 +85,26 @@ class UnmaskedArray(UnmaskedMeta[Content], Content):
                     return UnmaskedArray(self.content[where])
     """
 
+    is_option = True
+    is_unmasked = True
+    form_cls = UnmaskedForm
+    _state_names = {
+        "_content": "content",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_OPTION | IS_UNMASKED
+
+    cdef Meta child(self):
+        return self._content
+
+    cdef object length_(self):
+        return self._content.length_()
+
+    cdef object maybe_length(self):
+        return self._content.maybe_length()
+
     def __init__(self, content, *, parameters=None):
         if not isinstance(content, Content):
             raise TypeError(
@@ -97,9 +117,11 @@ class UnmaskedArray(UnmaskedMeta[Content], Content):
                 )
             )
         self._content = content
-        self._init(parameters, content.backend)
+        self.init(parameters, content.backend)
 
-    form_cls: Final = UnmaskedForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(self, content=UNSET, *, parameters=UNSET):
         return UnmaskedArray(
@@ -173,10 +195,6 @@ class UnmaskedArray(UnmaskedMeta[Content], Content):
     def _touch_shape(self, recursive: bool):
         if recursive:
             self._content._touch_shape(recursive)
-
-    @property
-    def length(self) -> ShapeItem:
-        return self._content.length
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -616,3 +634,6 @@ class UnmaskedArray(UnmaskedMeta[Content], Content):
         ) and self._content._is_equal_to(
             other.content, index_dtype, numpyarray, all_parameters
         )
+
+
+allow_patching(UnmaskedArray)

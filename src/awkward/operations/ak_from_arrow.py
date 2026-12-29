@@ -92,8 +92,7 @@ def _impl(array, generate_bitmasks, highlevel, behavior, attrs):
                 out = out._getitem_at(0)
 
     def remove_revertable(layout, **kwargs):
-        if hasattr(layout, "__pyarrow_original"):
-            del layout.__pyarrow_original
+        layout._pyarrow_original = None
 
     ak._do.recursively_apply(out, remove_revertable)
 

@@ -1,25 +1,5 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-from __future__ import annotations
-
-from collections.abc import Callable, Iterable, Iterator
-
-import awkward as ak
-from awkward._meta.numpymeta import NumpyMeta
-from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._nplikes.shape import unknown_length
-from awkward._typing import TYPE_CHECKING, Any, DType, JSONMapping, Self, final
-from awkward._util import UNSET
-from awkward.forms.form import Form, _SpecifierMatcher
-
-__all__ = ("NumpyForm",)
-
-if TYPE_CHECKING:
-    from awkward.forms.regularform import RegularForm
-
-np = NumpyMetadata.instance()
-
-
 def from_dtype(
     dtype,
     parameters: JSONMapping | None = None,
@@ -44,8 +24,25 @@ def from_dtype(
     )
 
 
-@final
-class NumpyForm(NumpyMeta, Form):
+cdef class NumpyForm(Form):
+    is_numpy = True
+    is_leaf = True
+    _state_names = {
+        "_primitive": "primitive",
+        "_inner_shape": "inner_shape",
+        "_parameters": "parameters",
+        "_form_key": "form_key",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_NUMPY
+
+    cdef Py_ssize_t leaf_ndim(self) except -1:
+        return len(self._inner_shape) + 1
+
+    cdef object leaf_dtype(self):
+        return ak.types.numpytype.primitive_to_dtype(self._primitive)
+
     def __init__(
         self,
         primitive,
@@ -64,7 +61,7 @@ class NumpyForm(NumpyMeta, Form):
 
         self._primitive = primitive
         self._inner_shape = tuple(inner_shape)
-        self._init(parameters=parameters, form_key=form_key)
+        self.init(parameters, form_key)
 
     @property
     def primitive(self):
@@ -99,10 +96,6 @@ class NumpyForm(NumpyMeta, Form):
         form_key=None,
     ):
         return cls(primitive, inner_shape, parameters=parameters, form_key=form_key)
-
-    @property
-    def _mergeable_dtype(self) -> DType:
-        return ak.types.numpytype.primitive_to_dtype(self._primitive)
 
     @property
     def itemsize(self):
@@ -151,7 +144,7 @@ class NumpyForm(NumpyMeta, Form):
         return out
 
     def to_RegularForm(self) -> RegularForm | NumpyForm:
-        out: RegularForm | NumpyForm = NumpyForm(
+        cdef Form out = NumpyForm(
             self._primitive, (), parameters=None, form_key=None
         )
         for x in self._inner_shape[::-1]:
@@ -174,7 +167,7 @@ class NumpyForm(NumpyMeta, Form):
     def __setstate__(self, state):
         if isinstance(state, dict):
             # read data pickled in Awkward 2.x
-            self.__dict__.update(state)
+            Meta.__setstate__(self, state)
         else:
             # read data pickled in Awkward 1.x
 
@@ -249,9 +242,10 @@ class NumpyForm(NumpyMeta, Form):
     def _expected_from_buffers(
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
-        from awkward.types.numpytype import primitive_to_dtype
-
-        yield (getkey(self, "data"), primitive_to_dtype(self.primitive))
+        yield (
+            getkey(self, "data"),
+            ak.types.numpytype.primitive_to_dtype(self._primitive),
+        )
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
         return (

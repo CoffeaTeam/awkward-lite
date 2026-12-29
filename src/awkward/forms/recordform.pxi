@@ -1,22 +1,23 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+cdef class RecordForm(Form):
+    is_record = True
+    _state_names = {
+        "_contents": "contents",
+        "_fields": "fields",
+        "_parameters": "parameters",
+        "_form_key": "form_key",
+    }
 
-from collections.abc import Callable, Iterable, Iterator
+    def __cinit__(self):
+        self.flags = IS_RECORD
 
-import awkward as ak
-from awkward._meta.recordmeta import RecordMeta
-from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._typing import Any, DType, Self, final
-from awkward._util import UNSET, contents_by_field
-from awkward.forms.form import Form, _SpecifierMatcher
+    cdef list children(self):
+        return self._contents
 
-__all__ = ("RecordForm",)
+    cdef list field_list(self):
+        return self._fields
 
-np = NumpyMetadata.instance()
-
-
-@final
-class RecordForm(RecordMeta[Form], Form):
     def __init__(
         self,
         contents,
@@ -43,18 +44,23 @@ class RecordForm(RecordMeta[Form], Form):
         self._contents = list(contents)
         if fields is not None:
             assert len(self._fields) == len(self._contents)
-        self._init(parameters=parameters, form_key=form_key)
+        self.init(parameters, form_key)
 
     @property
     def contents(self):
         return self._contents
 
-    @property
-    def fields(self) -> list[str]:
-        if self._fields is None:
-            return [str(i) for i in range(len(self._contents))]
-        else:
-            return self._fields
+    def index_to_field(self, index: int) -> str:
+        return index_to_field(self, index)
+
+    def field_to_index(self, field: str) -> int:
+        return field_to_index(self, field)
+
+    def has_field(self, field: str) -> bool:
+        return has_field(self, field)
+
+    def content(self, index_or_field: int | str) -> Form:
+        return select_content(self, index_or_field)
 
     def copy(
         self,
@@ -154,7 +160,7 @@ class RecordForm(RecordMeta[Form], Form):
     def __setstate__(self, state):
         if isinstance(state, dict):
             # read data pickled in Awkward 2.x
-            self.__dict__.update(state)
+            Meta.__setstate__(self, state)
         else:
             # read data pickled in Awkward 1.x
 

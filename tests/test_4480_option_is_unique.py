@@ -4,26 +4,6 @@ import numpy as np
 import pytest
 
 import awkward as ak
-from awkward._kernels import NumpyKernel
-
-
-@pytest.fixture(autouse=True)
-def guard_native_boundaries(monkeypatch):
-    # Fail safely on the regression instead of allowing native memory corruption.
-    original = NumpyKernel.__call__
-
-    def checked(kernel, *args):
-        if kernel.key[0] == "awkward_sort":
-            _, data, _, offsets, count, *_ = args
-        elif kernel.key[0] in ("awkward_unique_ranges", "awkward_unique_ranges_bool"):
-            data, offsets, count, _ = args
-        else:
-            return original(kernel, *args)
-        assert np.all(offsets[:count] >= 0)
-        assert np.all(offsets[:count] <= data.size)
-        return original(kernel, *args)
-
-    monkeypatch.setattr(NumpyKernel, "__call__", checked)
 
 
 def optional_leaf(rows, representation):

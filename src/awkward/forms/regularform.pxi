@@ -1,25 +1,20 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+cdef class RegularForm(Form):
+    is_list = True
+    is_regular = True
+    _state_names = {
+        "_content": "content",
+        "_size": "size",
+        "_parameters": "parameters",
+        "_form_key": "form_key",
+    }
 
-from collections.abc import Callable, Iterator
+    def __cinit__(self):
+        self.flags = IS_LIST | IS_REGULAR
 
-import awkward as ak
-from awkward._meta.regularmeta import RegularMeta
-from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._nplikes.shape import unknown_length
-from awkward._regularize import is_integer
-from awkward._typing import Any, DType, Self, final
-from awkward._util import UNSET
-from awkward.forms.form import Form, _SpecifierMatcher
-
-__all__ = ("RegularForm",)
-
-np = NumpyMetadata.instance()
-
-
-@final
-class RegularForm(RegularMeta[Form], Form):
-    _content: Form
+    cdef Meta child(self):
+        return self._content
 
     def __init__(self, content, size, *, parameters=None, form_key=None):
         if not isinstance(content, Form):
@@ -33,7 +28,7 @@ class RegularForm(RegularMeta[Form], Form):
 
         self._content = content
         self._size = size
-        self._init(parameters=parameters, form_key=form_key)
+        self.init(parameters, form_key)
 
     @property
     def content(self):
@@ -104,7 +99,7 @@ class RegularForm(RegularMeta[Form], Form):
     def __setstate__(self, state):
         if isinstance(state, dict):
             # read data pickled in Awkward 2.x
-            self.__dict__.update(state)
+            Meta.__setstate__(self, state)
         else:
             # read data pickled in Awkward 1.x
 

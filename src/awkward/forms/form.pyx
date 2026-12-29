@@ -2,6 +2,26 @@
 
 from __future__ import annotations
 
+cimport cython
+
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_LIST,
+    IS_NUMPY,
+    IS_OPTION,
+    IS_RECORD,
+    IS_REGULAR,
+    IS_UNION,
+    IS_UNKNOWN,
+    IS_UNMASKED,
+    Meta,
+    allow_patching,
+    field_to_index,
+    has_field,
+    index_to_field,
+    select_content,
+)
+
 import itertools
 import json
 import math
@@ -10,18 +30,19 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from fnmatch import fnmatchcase
 from glob import escape as escape_glob
+from itertools import permutations
 
 import awkward as ak
 from awkward._backends.dispatch import regularize_backend
 from awkward._backends.numpy import NumpyBackend
-from awkward._meta.meta import Meta
 from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._nplikes.shape import unknown_length
+from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._parameters import (
     parameters_are_equal,
     parameters_union,
     type_parameters_equal,
 )
+from awkward._regularize import is_integer
 from awkward._typing import (
     Any,
     DType,
@@ -31,6 +52,7 @@ from awkward._typing import (
     Self,
     TypeAlias,
 )
+from awkward._util import UNSET, Sentinel, contents_by_field
 
 __all__ = ("Form", "from_dict", "from_json", "from_type", "reserved_nominal_parameters")
 
@@ -381,8 +403,8 @@ index_to_dtype: Final[dict[str, DType]] = {
 }
 
 
-class Form(Meta):
-    def _init(self, *, parameters: JSONMapping | None, form_key: str | None):
+cdef class Form(Meta):
+    cdef int init(self, object parameters, object form_key) except -1:
         if parameters is not None and not isinstance(parameters, dict):
             raise TypeError(
                 f"{type(self).__name__} 'parameters' must be of type dict or None, not {parameters!r}"
@@ -394,16 +416,19 @@ class Form(Meta):
 
         self._parameters = parameters
         self._form_key = form_key
+        return 0
 
     @property
     def form_key(self):
-        return self._form_key
+        with cython.critical_section(self):
+            return self._form_key
 
     @form_key.setter
     def form_key(self, value):
         if value is not None and not isinstance(value, str):
             raise TypeError("form_key must be None or a string")
-        self._form_key = value
+        with cython.critical_section(self):
+            self._form_key = value
 
     def __str__(self):
         return json.dumps(self.to_dict(verbose=False), indent=4)
@@ -731,7 +756,8 @@ class Form(Meta):
     ) -> bool:
         return self._is_equal_to(other, all_parameters, form_key)
 
-    __eq__ = is_equal_to
+    def __eq__(self, other):
+        return self.is_equal_to(other)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
         raise NotImplementedError
@@ -782,3 +808,34 @@ def form_with_unique_keys(form: Form, key: tuple) -> Form:
     form = ak.forms.from_dict(form.to_dict())
     _set_unique_form_keys(form, key)
     return form
+
+
+include "numpyform.pxi"
+include "emptyform.pxi"
+include "regularform.pxi"
+include "listform.pxi"
+include "listoffsetform.pxi"
+include "indexedform.pxi"
+include "indexedoptionform.pxi"
+include "bytemaskedform.pxi"
+include "bitmaskedform.pxi"
+include "unmaskedform.pxi"
+include "recordform.pxi"
+include "unionform.pxi"
+
+for _cls in (
+    Form,
+    BitMaskedForm,
+    ByteMaskedForm,
+    EmptyForm,
+    IndexedForm,
+    IndexedOptionForm,
+    ListForm,
+    ListOffsetForm,
+    NumpyForm,
+    RecordForm,
+    RegularForm,
+    UnionForm,
+    UnmaskedForm,
+):
+    allow_patching(_cls)

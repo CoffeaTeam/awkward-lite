@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_RECORD, Meta, allow_patching, field_to_index, has_field, index_to_field, select_content
+from awkward.contents.content cimport Content, LazyLengthContent
+from awkward.index cimport Index
 
 import copy
 import json
@@ -14,7 +17,6 @@ from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
 from awkward._behavior import find_record_reducer
 from awkward._layout import maybe_posaxis, wrap_layout
-from awkward._meta.recordmeta import RecordMeta
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -36,7 +38,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -44,7 +45,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.recordform import RecordForm
-from awkward.index import Index
 from awkward.record import Record
 
 if TYPE_CHECKING:
@@ -110,8 +110,7 @@ def _calculate_recordarray_length(
     return length
 
 
-@final
-class RecordArray(RecordMeta[Content], Content):
+cdef class RecordArray(LazyLengthContent):
     """
     RecordArray represents an array of tuples or records, all with the
     same type. Its `contents` is an ordered list of arrays.
@@ -197,6 +196,25 @@ class RecordArray(RecordMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_record = True
+    form_cls = RecordForm
+    _state_names = {
+        "_contents": "contents",
+        "_fields": "fields",
+        "_length": "length",
+        "_backend": "backend",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_RECORD
+
+    cdef list children(self):
+        return self._contents
+
+    cdef list field_list(self):
+        return self._fields
+
     def __init__(
         self,
         contents: Iterable[Content],
@@ -219,7 +237,7 @@ class RecordArray(RecordMeta[Content], Content):
             raise TypeError(
                 f"{type(self).__name__} 'contents' must be iterable, not {contents!r}"
             )
-        if not isinstance(contents, list):
+        if type(contents) is not list:
             contents = list(contents)
 
         # Take backend from contents
@@ -242,7 +260,7 @@ class RecordArray(RecordMeta[Content], Content):
         length = _calculate_recordarray_length(contents, length, backend)
 
         if isinstance(fields, Iterable):
-            if not isinstance(fields, list):
+            if type(fields) is not list:
                 fields = list(fields)
             if not all(isinstance(x, str) for x in fields):
                 raise TypeError(
@@ -261,11 +279,25 @@ class RecordArray(RecordMeta[Content], Content):
         self._fields = fields
         # TODO: maybe need to store original `length` arg separately to the
         #       computed version (for typetracer conversions)
-        self._length = length
-        self._length_generator = length_generator
-        self._init(parameters, backend)
+        self.init_length(length, length_generator)
+        self.init(parameters, backend)
 
-    form_cls: Final = RecordForm
+    @property
+    def contents(self) -> list[Content]:
+        return self._contents
+
+    @property
+    def is_leaf(self) -> bool:
+        return len(self._contents) == 0
+
+    def index_to_field(self, index: int) -> str:
+        return index_to_field(self, index)
+
+    def field_to_index(self, field: str) -> int:
+        return field_to_index(self, field)
+
+    def has_field(self, field: str) -> bool:
+        return has_field(self, field)
 
     def copy(
         self,
@@ -295,12 +327,6 @@ class RecordArray(RecordMeta[Content], Content):
             fields=copy.deepcopy(self._fields, memo),
             parameters=copy.deepcopy(self._parameters, memo),
         )
-
-    def __getstate__(self):
-        # Calling .length resolves _length and clears _length_generator
-        # (a local closure from ak.from_buffers that can't be pickled).
-        _ = self.length
-        return self.__dict__
 
     @classmethod
     def simplified(
@@ -390,21 +416,15 @@ class RecordArray(RecordMeta[Content], Content):
             for x in self._contents:
                 x._touch_shape(recursive)
 
-    @property
-    def length(self) -> ShapeItem:
-        if self._backend.nplike.known_data and self._length is unknown_length:
-            gen_length = unknown_length
-            if self._length_generator:
-                gen_length = self._length_generator()
-            length = gen_length if gen_length is not unknown_length else None
-            self._length = _calculate_recordarray_length(
-                self._contents, length, self._backend
-            )
-            assert is_integer(self._length), (
-                f"RecordArray length must be an integer for an array with concrete data, not {type(self._length)}"
-            )
-        self._length_generator = None
-        return self._length
+    cdef object compute_length(self, object generator):
+        length = unknown_length if generator is None else generator()
+        length = _calculate_recordarray_length(
+            self._contents, length if length is not unknown_length else None, self._backend
+        )
+        assert is_integer(length), (
+            f"RecordArray length must be an integer for an array with concrete data, not {type(length)}"
+        )
+        return length
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -436,7 +456,7 @@ class RecordArray(RecordMeta[Content], Content):
         return "".join(out)
 
     def content(self, index_or_field: str | SupportsIndex) -> Content:
-        out = super().content(index_or_field)
+        out = select_content(self, index_or_field)
         if (
             self.length is unknown_length
             or out.length is unknown_length
@@ -1327,3 +1347,6 @@ class RecordArray(RecordMeta[Content], Content):
                 for field, content in zip(self.fields, self._contents, strict=True)
             )
         )
+
+
+allow_patching(RecordArray)

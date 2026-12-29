@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+cimport numpy as cnp
+
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_NUMPY, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -13,7 +18,6 @@ from awkward._backends.dispatch import backend_of_obj
 from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
 from awkward._layout import maybe_posaxis
-from awkward._meta.numpymeta import NumpyMeta
 from awkward._nplikes import to_nplike
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
@@ -39,7 +43,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -47,7 +50,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.numpyform import NumpyForm
-from awkward.index import Index
 from awkward.types.numpytype import dtype_to_primitive, primitive_to_dtype
 
 if TYPE_CHECKING:
@@ -125,8 +127,7 @@ cdef object _argsort(
         )
 
 
-@final
-class NumpyArray(NumpyMeta, Content):
+cdef class NumpyArray(Content):
     """
     A NumpyArray describes 1-dimensional or rectilinear data using a NumPy
     `np.ndarray` (or the array type of the backend, if not NumPy).
@@ -181,12 +182,43 @@ class NumpyArray(NumpyMeta, Content):
                     return result
     """
 
+    is_numpy = True
+    is_leaf = True
+    form_cls = NumpyForm
+    _state_names = {
+        "_data": "data",
+        "_backend": "backend",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_NUMPY
+
+    cdef Py_ssize_t leaf_ndim(self) except -1:
+        # ndim is known even when a virtual buffer's shape needs materialization.
+        if self.real:
+            return cnp.PyArray_NDIM(<cnp.ndarray>self._data)
+        else:
+            return self._data.ndim
+
+    cdef object leaf_dtype(self):
+        return self._data.dtype
+
+    cdef object length_(self):
+        if self.real:
+            return cnp.PyArray_DIM(<cnp.ndarray>self._data, 0)
+        else:
+            return self._data.shape[0]
+
+    cdef object maybe_length(self):
+        return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
+
     def __init__(self, data: ArrayLike, *, parameters=None, backend=None):
         if backend is None:
             backend = backend_of_obj(data, default=NumpyBackend.instance())
 
-        nplike = backend.nplike
-        self._data = nplike.asarray(data)
+        self._data = backend.nplike.asarray(data)
+        self.real = type(self._data) is cnp.ndarray
 
         dtype_to_primitive(self._data.dtype)
 
@@ -207,13 +239,11 @@ class NumpyArray(NumpyMeta, Content):
                     )
                 )
 
-        self._init(parameters, backend)
+        self.init(parameters, backend)
 
     @property
     def data(self) -> ArrayLike:
         return self._data
-
-    form_cls: Final = NumpyForm
 
     def copy(
         self,
@@ -252,15 +282,6 @@ class NumpyArray(NumpyMeta, Content):
         else:
             inner_shape = self._data.shape[1:]
         return inner_shape
-
-    @property
-    def _mergeable_dtype(self) -> np.dtype:
-        return self._data.dtype
-
-    @property
-    def _mergeable_ndim(self) -> int:
-        # ndim is known even when a virtual buffer's shape needs materialization.
-        return self._data.ndim
 
     @property
     def strides(self) -> tuple[ShapeItem, ...]:
@@ -320,10 +341,6 @@ class NumpyArray(NumpyMeta, Content):
         if not self._backend.nplike.known_data:
             self._data.touch_shape()
 
-    @property
-    def length(self) -> ShapeItem:
-        return self._data.shape[0]
-
     def __repr__(self):
         return self._repr("", "", "")
 
@@ -367,7 +384,7 @@ class NumpyArray(NumpyMeta, Content):
         for x in shape:
             zeroslen.append(zeroslen[-1] * x)
 
-        out = NumpyArray(
+        cdef Content out = NumpyArray(
             self._backend.nplike.reshape(self._data, (-1,)),
             parameters=None,
             backend=self._backend,
@@ -1381,3 +1398,6 @@ class NumpyArray(NumpyMeta, Content):
                 )
             )
         )
+
+
+allow_patching(NumpyArray)

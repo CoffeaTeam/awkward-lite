@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+cimport cython
+
+from awkward._backends.backend cimport Backend
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_INDEXED, IS_LIST, IS_NUMPY, IS_RECORD, Meta, allow_patching, publish
+from awkward.index cimport Index, Index64
 
 import copy
 import math
@@ -10,7 +15,6 @@ from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequenc
 from numbers import Complex, Real
 
 import awkward as ak
-from awkward._backends.backend import Backend
 from awkward._backends.dispatch import (
     backend_of,
     register_backend_lookup_factory,
@@ -19,7 +23,6 @@ from awkward._backends.dispatch import (
 from awkward._behavior import get_array_class, get_record_class
 from awkward._kernels import KernelError
 from awkward._layout import maybe_posaxis, wrap_layout
-from awkward._meta.meta import Meta
 from awkward._namedaxis import (
     NamedAxis,
     _add_named_axis,
@@ -59,7 +62,6 @@ from awkward._typing import (
 )
 from awkward._util import UNSET
 from awkward.forms.form import Form, FormKeyPathT
-from awkward.index import Index, Index64
 
 if TYPE_CHECKING:
     from awkward._nplikes.numpy import NumpyLike
@@ -135,8 +137,8 @@ class ToArrowOptions(TypedDict):
     record_is_scalar: bool
 
 
-class Content(Meta):
-    def _init(self, parameters: dict[str, Any] | None, backend: Backend):
+cdef class Content(Meta):
+    cdef int init(self, object parameters, object backend) except -1:
         if parameters is None:
             pass
         elif not isinstance(parameters, dict):
@@ -146,33 +148,15 @@ class Content(Meta):
         # Validate built-in `__array__`
         elif parameters.get("__array__") is not None:
             array_name = parameters["__array__"]
-            if not self.is_list and array_name in (
-                "string",
-                "bytestring",
+            if (
+                (not self.flags & IS_LIST and array_name in ("string", "bytestring"))
+                or (not self.flags & IS_NUMPY and array_name in ("char", "byte"))
+                or (not self.flags & IS_INDEXED and array_name == "categorical")
+                or (not self.flags & IS_RECORD and array_name == "sorted_map")
             ):
                 raise TypeError(
                     '{} is not allowed to have parameters["__array__"] = "{}"'.format(
-                        type(self).__name__, parameters["__array__"]
-                    )
-                )
-            if not isinstance(self, ak.contents.NumpyArray) and parameters.get(
-                "__array__"
-            ) in ("char", "byte"):
-                raise TypeError(
-                    '{} is not allowed to have parameters["__array__"] = "{}"'.format(
-                        type(self).__name__, parameters["__array__"]
-                    )
-                )
-            if not self.is_indexed and array_name == "categorical":
-                raise TypeError(
-                    '{} is not allowed to have parameters["__array__"] = "{}"'.format(
-                        type(self).__name__, parameters["__array__"]
-                    )
-                )
-            if not self.is_record and array_name == "sorted_map":
-                raise TypeError(
-                    '{} is not allowed to have parameters["__array__"] = "{}"'.format(
-                        type(self).__name__, parameters["__array__"]
+                        type(self).__name__, array_name
                     )
                 )
         # TODO: enable this once we can guarantee this doesn't happen during broadcasting
@@ -196,6 +180,17 @@ class Content(Meta):
 
         self._parameters = parameters
         self._backend = backend
+        return 0
+
+    cdef object length_(self):
+        raise NotImplementedError
+
+    cdef object maybe_length(self):
+        raise NotImplementedError
+
+    def _maybe_length(self):
+        """The length if it is known without resolving a virtual array's shape."""
+        return self.maybe_length()
 
     @property
     def backend(self) -> Backend:
@@ -266,7 +261,7 @@ class Content(Meta):
 
     @property
     def length(self) -> ShapeItem:
-        raise NotImplementedError
+        return self.length_()
 
     def _to_buffers(
         self,
@@ -279,7 +274,7 @@ class Content(Meta):
         raise NotImplementedError
 
     def __len__(self) -> int:
-        return int(self.length)
+        return int(self.length_())
 
     def _repr_extra(self, indent: str) -> list[str]:
         out = []
@@ -1001,26 +996,6 @@ class Content(Meta):
     def nbytes(self) -> int:
         return self._nbytes_part()
 
-    def purelist_parameter(self, key: str):
-        """
-        Return the value of the outermost parameter matching `key` in a sequence
-        of nested lists, stopping at the first record or tuple layer.
-
-        If a layer has #ak.types.UnionType, the value is only returned if all
-        possibilities have the same value.
-        """
-        return self.form_cls.purelist_parameter(self, key)
-
-    def purelist_parameters(self, *keys: str):
-        """
-        Return the value of the outermost parameter matching one of `keys` in a sequence
-        of nested lists, stopping at the first record or tuple layer.
-
-        If a layer has #ak.types.UnionType, the value is only returned if all
-        possibilities have the same value.
-        """
-        return self.form_cls.purelist_parameters(self, *keys)
-
     def _is_unique(
         self,
         negaxis: AxisMaybeNone,
@@ -1323,7 +1298,7 @@ class Content(Meta):
         raise NotImplementedError
 
     def with_parameter(self, key: str, value: Any) -> Self:
-        out = copy.copy(self)
+        cdef Content out = copy.copy(self)
 
         if self._parameters is None:
             parameters = {}
@@ -1384,6 +1359,48 @@ class Content(Meta):
     @classmethod
     def _arrow_needs_option_type(cls):
         return cls.is_option  # is_option is a class property of Meta
+
+
+allow_patching(Content)
+
+
+cdef class LazyLengthContent(Content):
+    cdef int init_length(self, object length, object generator) except -1:
+        self._length = length
+        # not needed if the length is known; it is often a closure, which holds
+        # buffers and cannot be pickled
+        self.generator = generator if length is unknown_length else None
+        return 0
+
+    cdef object get_generator(self):
+        with cython.critical_section(self):
+            return self.generator
+
+    @property
+    def _length_generator(self):
+        return self.get_generator()
+
+    cdef object compute_length(self, object generator):
+        raise NotImplementedError
+
+    cdef object maybe_length(self):
+        return self._length
+
+    cdef object length_(self):
+        if self._backend.known_data and self._length is unknown_length:
+            # the generator is any Python function, so do not hold a lock
+            length = self.compute_length(self.get_generator())
+            with cython.critical_section(self):
+                if self._length is unknown_length:
+                    publish()
+                    self._length = length
+                    self.generator = None
+        return self._length
+
+    def __reduce_ex__(self, protocol):
+        # the generator cannot be pickled
+        self.length_()
+        return Meta.__reduce_ex__(self, protocol)
 
 
 @register_backend_lookup_factory

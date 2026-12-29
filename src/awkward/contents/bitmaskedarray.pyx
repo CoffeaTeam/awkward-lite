@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_OPTION, Meta, allow_patching
+from awkward.contents.content cimport Content, LazyLengthContent
+from awkward.index cimport Index
 
 import copy
 import json
@@ -11,7 +14,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
-from awkward._meta.bitmaskedmeta import BitMaskedMeta
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -34,14 +36,12 @@ from awkward._util import UNSET
 from awkward.contents.bytemaskedarray import ByteMaskedArray
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
 )
 from awkward.forms.bitmaskedform import BitMaskedForm
 from awkward.forms.form import Form, FormKeyPathT
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -51,8 +51,7 @@ np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-@final
-class BitMaskedArray(BitMaskedMeta[Content], Content):
+cdef class BitMaskedArray(LazyLengthContent):
     """
     Like #ak.contents.ByteMaskedArray, BitMaskedArray implements an
     #ak.types.OptionType with two buffers, `mask` and `content`.
@@ -136,6 +135,23 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_option = True
+    form_cls = BitMaskedForm
+    _state_names = {
+        "_mask": "mask",
+        "_content": "content",
+        "_valid_when": "valid_when",
+        "_length": "length",
+        "_lsb_order": "lsb_order",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_OPTION
+
+    cdef Meta child(self):
+        return self._content
+
     def __init__(
         self,
         mask,
@@ -197,10 +213,9 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
-        self._length = length
-        self._length_generator = length_generator
         self._lsb_order = lsb_order
-        self._init(parameters, content.backend)
+        self.init_length(length, length_generator)
+        self.init(parameters, content.backend)
 
     @property
     def mask(self):
@@ -214,7 +229,9 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
     def lsb_order(self):
         return self._lsb_order
 
-    form_cls: Final = BitMaskedForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(
         self,
@@ -246,12 +263,6 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
             content=copy.deepcopy(self._content, memo),
             parameters=copy.deepcopy(self._parameters, memo),
         )
-
-    def __getstate__(self):
-        # Calling .length resolves _length and clears _length_generator
-        # (a local closure from ak.from_buffers that can't be pickled).
-        _ = self.length
-        return self.__dict__
 
     @classmethod
     def simplified(
@@ -352,16 +363,12 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
         if recursive:
             self._content._touch_shape(recursive)
 
-    @property
-    def length(self) -> ShapeItem:
-        if self._backend.nplike.known_data and self._length is unknown_length:
-            if self._length_generator:
-                self._length = self._length_generator()
-            assert is_integer(self._length), (
-                f"BitMaskedArray length must be an integer for an array with concrete data, not {type(self._length)}"
-            )
-        self._length_generator = None
-        return self._length
+    cdef object compute_length(self, object generator):
+        length = self._length if generator is None else generator()
+        assert is_integer(length), (
+            f"BitMaskedArray length must be an integer for an array with concrete data, not {type(length)}"
+        )
+        return length
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -890,3 +897,6 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
                 other.content, index_dtype, numpyarray, all_parameters
             )
         )
+
+
+allow_patching(BitMaskedArray)

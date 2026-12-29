@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_LIST, IS_REGULAR, Meta, allow_patching
+from awkward.contents.content cimport Content, LazyLengthContent
+from awkward.index cimport Index
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -10,7 +13,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.regularmeta import RegularMeta
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -33,7 +35,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -41,7 +42,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.regularform import RegularForm
-from awkward.index import Index
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -71,8 +71,7 @@ def _calculate_regulararray_length(
     return length
 
 
-@final
-class RegularArray(RegularMeta[Content], Content):
+cdef class RegularArray(LazyLengthContent):
     """
     RegularArray describes lists that all have the same length, the single
     integer `size`. Its underlying `content` is a flattened view of the data;
@@ -142,6 +141,22 @@ class RegularArray(RegularMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_list = True
+    is_regular = True
+    form_cls = RegularForm
+    _state_names = {
+        "_content": "content",
+        "_size": "size",
+        "_length": "zeros_length",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_LIST | IS_REGULAR
+
+    cdef Meta child(self):
+        return self._content
+
     def __init__(
         self,
         content,
@@ -185,15 +200,19 @@ class RegularArray(RegularMeta[Content], Content):
 
         self._content = content
         self._size = size
-        self._length = _calculate_regulararray_length(content, size, zeros_length)
-        self._zeros_length_generator = zeros_length_generator
-        self._init(parameters, content.backend)
+        self.init_length(
+            _calculate_regulararray_length(content, size, zeros_length),
+            zeros_length_generator,
+        )
+        self.init(parameters, content.backend)
 
     @property
     def size(self):
         return self._size
 
-    form_cls: Final = RegularForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(
         self,
@@ -222,12 +241,6 @@ class RegularArray(RegularMeta[Content], Content):
             content=copy.deepcopy(self._content, memo),
             parameters=copy.deepcopy(self._parameters, memo),
         )
-
-    def __getstate__(self):
-        # Calling .length resolves _length and clears _zeros_length_generator
-        # (a local closure from ak.from_buffers that can't be pickled).
-        _ = self.length
-        return self.__dict__
 
     @classmethod
     def simplified(
@@ -299,23 +312,21 @@ class RegularArray(RegularMeta[Content], Content):
         if recursive:
             self._content._touch_shape(recursive)
 
+    cdef object compute_length(self, object generator):
+        length = _calculate_regulararray_length(
+            self._content,
+            self._size,
+            unknown_length if generator is None else generator(),
+            materialize=True,
+        )
+        assert is_integer(length), (
+            f"RegularArray length must be an integer for an array with concrete data, not {type(length)}"
+        )
+        return length
+
     @property
-    def length(self) -> ShapeItem:
-        if self._backend.nplike.known_data and self._length is unknown_length:
-            zeros_length = unknown_length
-            if self._zeros_length_generator:
-                zeros_length = self._zeros_length_generator()
-            self._length = _calculate_regulararray_length(
-                self._content,
-                self._size,
-                zeros_length,
-                materialize=True,
-            )
-            assert is_integer(self._length), (
-                f"RegularArray length must be an integer for an array with concrete data, not {type(self._length)}"
-            )
-        self._zeros_length_generator = None
-        return self._length
+    def _zeros_length_generator(self):
+        return self.get_generator()
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1472,3 +1483,6 @@ class RegularArray(RegularMeta[Content], Content):
                 other._content, index_dtype, numpyarray, all_parameters
             )
         )
+
+
+allow_patching(RegularArray)

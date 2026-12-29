@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from awkward._cpp cimport kernels
+from awkward._meta.meta cimport IS_LIST, Meta, allow_patching
+from awkward.contents.content cimport Content
+from awkward.index cimport Index, Index64
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -10,7 +13,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
-from awkward._meta.listoffsetmeta import ListOffsetMeta
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
@@ -32,7 +34,6 @@ from awkward._typing import (
 from awkward._util import UNSET
 from awkward.contents.content import (
     ApplyActionOptions,
-    Content,
     ImplementsApplyAction,
     RemoveStructureOptions,
     ToArrowOptions,
@@ -40,7 +41,6 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.listoffsetform import ListOffsetForm
-from awkward.index import Index, Index64
 
 if TYPE_CHECKING:
     from awkward._slicing import SliceItem
@@ -49,8 +49,167 @@ np = NumpyMetadata.instance()
 numpy = Numpy.instance()
 
 
-@final
-class ListOffsetArray(ListOffsetMeta[Content], Content):
+# These two are for any kind of list, so `self` is not a ListOffsetArray.
+def list_combinations(self, n, replacement, recordlookup, parameters, axis, depth):
+    nplike = self._backend.nplike
+
+    posaxis = maybe_posaxis(self, axis, depth)
+    if posaxis is not None and posaxis + 1 == depth:
+        return self._combinations_axis0(n, replacement, recordlookup, parameters)
+    elif posaxis is not None and posaxis + 1 == depth + 1:
+        if (
+            self.parameter("__array__") == "string"
+            or self.parameter("__array__") == "bytestring"
+        ):
+            raise ValueError(
+                "ak.combinations does not compute combinations of the characters of a string; please split it into lists"
+            )
+
+        starts = self.starts
+        stops = self.stops
+
+        _totallen = Index64.empty(1, nplike, dtype=np.int64)
+        offsets = Index64.empty(
+            self.length + 1,
+            nplike,
+            dtype=np.int64,
+        )
+        assert (
+            offsets.nplike is nplike
+            and starts.nplike is nplike
+            and stops.nplike is nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ListArray_combinations_length(
+                self._backend,
+                _totallen.data,
+                offsets.data,
+                n,
+                replacement,
+                starts.data,
+                stops.data,
+                self.length,
+            )
+        )
+        totallen = self._backend.nplike.index_as_shape_item(_totallen[0])
+
+        tocarryraw = ak.index.Index.empty(n, dtype=np.intp, nplike=nplike)
+        tocarry = []
+
+        for i in range(n):
+            ptr = Index64.empty(
+                totallen,
+                nplike=nplike,
+                dtype=np.int64,
+            )
+            tocarry.append(ptr)
+            if self._backend.nplike.known_data:
+                tocarryraw[i] = ptr.ptr
+
+        toindex = Index64.empty(n, nplike, dtype=np.int64)
+        fromindex = Index64.empty(n, nplike, dtype=np.int64)
+        assert (
+            toindex.nplike is nplike
+            and fromindex.nplike is nplike
+            and starts.nplike is nplike
+            and stops.nplike is nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ListArray_combinations(
+                self._backend,
+                tocarryraw.data,
+                toindex.data,
+                fromindex.data,
+                n,
+                replacement,
+                starts.data,
+                stops.data,
+                self.length,
+            )
+        )
+        contents = []
+
+        for ptr in tocarry:
+            contents.append(self._content._carry(ptr, True))
+
+        recordarray = ak.contents.RecordArray(
+            contents,
+            recordlookup,
+            parameters=parameters,
+            backend=self._backend,
+        )
+        return ak.contents.ListOffsetArray(
+            offsets, recordarray, parameters=self._parameters
+        )
+    else:
+        compact = self.to_ListOffsetArray64(True)
+        next = compact._content._combinations(
+            n, replacement, recordlookup, parameters, axis, depth + 1
+        )
+        return ak.contents.ListOffsetArray(
+            compact.offsets, next, parameters=self._parameters
+        )
+
+
+def list_to_list(self, behavior, json_conversions):
+    if not self._backend.nplike.known_data:
+        raise TypeError("cannot convert typetracer arrays to Python lists")
+
+    starts, stops = self.starts, self.stops
+    (starts_data,) = maybe_materialize(starts.raw(numpy))
+    (stops_data,) = maybe_materialize(stops.raw(numpy)[: len(starts_data)])
+
+    nonempty = starts_data != stops_data
+    if numpy.count_nonzero(nonempty) == 0:
+        mini, maxi = 0, 0
+    else:
+        mini = self._backend.nplike.min(starts_data)
+        maxi = self._backend.nplike.max(stops_data)
+
+    starts_data = starts_data - mini
+    stops_data = stops_data - mini
+
+    nextcontent = self._content._getitem_range(mini, maxi)
+
+    if self.parameter("__array__") == "bytestring":
+        convert_bytes = (
+            None if json_conversions is None else json_conversions["convert_bytes"]
+        )
+        data = nextcontent.data
+        out = [None] * starts.length
+        if convert_bytes is None:
+            for i in range(starts.length):
+                out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]])
+        else:
+            for i in range(starts.length):
+                out[i] = convert_bytes(
+                    ak._util.tobytes(data[starts_data[i] : stops_data[i]])
+                )
+        return out
+
+    elif self.parameter("__array__") == "string":
+        data = nextcontent.data
+        out = [None] * starts.length
+        for i in range(starts.length):
+            out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]]).decode(
+                errors="surrogateescape"
+            )
+        return out
+
+    else:
+        out = self._to_list_custom(behavior, json_conversions)
+        if out is not None:
+            return out
+
+        content = nextcontent._to_list(behavior, json_conversions)
+        out = [None] * starts.length
+
+        for i in range(starts.length):
+            out[i] = content[starts_data[i] : stops_data[i]]
+        return out
+
+
+cdef class ListOffsetArray(Content):
     """
     ListOffsetArray describes unequal-length lists (often called a
     "jagged" or "ragged" array). Like #ak.contents.RegularArray, the
@@ -114,6 +273,26 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                     raise AssertionError(where)
     """
 
+    is_list = True
+    form_cls = ListOffsetForm
+    _state_names = {
+        "_offsets": "offsets",
+        "_content": "content",
+        "_parameters": "parameters",
+    }
+
+    def __cinit__(self):
+        self.flags = IS_LIST
+
+    cdef Meta child(self):
+        return self._content
+
+    cdef object length_(self):
+        return self._offsets.length_() - 1
+
+    cdef object maybe_length(self):
+        return self._offsets.maybe_length() - 1
+
     def __init__(self, offsets, content, *, parameters=None):
         if not (
             isinstance(offsets, Index)
@@ -156,13 +335,15 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
 
         self._offsets = offsets
         self._content = content
-        self._init(parameters, content.backend)
+        self.init(parameters, content.backend)
 
     @property
     def offsets(self) -> Index:
         return self._offsets
 
-    form_cls: Final = ListOffsetForm
+    @property
+    def content(self) -> Content:
+        return self._content
 
     def copy(self, offsets=UNSET, content=UNSET, *, parameters=UNSET):
         return ListOffsetArray(
@@ -242,10 +423,6 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
         self._offsets._touch_shape()
         if recursive:
             self._content._touch_shape(recursive)
-
-    @property
-    def length(self) -> ShapeItem:
-        return self._offsets.length - 1
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1048,104 +1225,9 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             )
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
-        nplike = self._backend.nplike
-
-        posaxis = maybe_posaxis(self, axis, depth)
-        if posaxis is not None and posaxis + 1 == depth:
-            return self._combinations_axis0(n, replacement, recordlookup, parameters)
-        elif posaxis is not None and posaxis + 1 == depth + 1:
-            if (
-                self.parameter("__array__") == "string"
-                or self.parameter("__array__") == "bytestring"
-            ):
-                raise ValueError(
-                    "ak.combinations does not compute combinations of the characters of a string; please split it into lists"
-                )
-
-            starts = self.starts
-            stops = self.stops
-
-            _totallen = Index64.empty(1, nplike, dtype=np.int64)
-            offsets = Index64.empty(
-                self.length + 1,
-                nplike,
-                dtype=np.int64,
-            )
-            assert (
-                offsets.nplike is nplike
-                and starts.nplike is nplike
-                and stops.nplike is nplike
-            )
-            self._backend.maybe_kernel_error(
-                kernels.awkward_ListArray_combinations_length(
-                    self._backend,
-                    _totallen.data,
-                    offsets.data,
-                    n,
-                    replacement,
-                    starts.data,
-                    stops.data,
-                    self.length,
-                )
-            )
-            totallen = self._backend.nplike.index_as_shape_item(_totallen[0])
-
-            tocarryraw = ak.index.Index.empty(n, dtype=np.intp, nplike=nplike)
-            tocarry = []
-
-            for i in range(n):
-                ptr = Index64.empty(
-                    totallen,
-                    nplike=nplike,
-                    dtype=np.int64,
-                )
-                tocarry.append(ptr)
-                if self._backend.nplike.known_data:
-                    tocarryraw[i] = ptr.ptr
-
-            toindex = Index64.empty(n, nplike, dtype=np.int64)
-            fromindex = Index64.empty(n, nplike, dtype=np.int64)
-            assert (
-                toindex.nplike is nplike
-                and fromindex.nplike is nplike
-                and starts.nplike is nplike
-                and stops.nplike is nplike
-            )
-            self._backend.maybe_kernel_error(
-                kernels.awkward_ListArray_combinations(
-                    self._backend,
-                    tocarryraw.data,
-                    toindex.data,
-                    fromindex.data,
-                    n,
-                    replacement,
-                    starts.data,
-                    stops.data,
-                    self.length,
-                )
-            )
-            contents = []
-
-            for ptr in tocarry:
-                contents.append(self._content._carry(ptr, True))
-
-            recordarray = ak.contents.RecordArray(
-                contents,
-                recordlookup,
-                parameters=parameters,
-                backend=self._backend,
-            )
-            return ak.contents.ListOffsetArray(
-                offsets, recordarray, parameters=self._parameters
-            )
-        else:
-            compact = self.to_ListOffsetArray64(True)
-            next = compact._content._combinations(
-                n, replacement, recordlookup, parameters, axis, depth + 1
-            )
-            return ak.contents.ListOffsetArray(
-                compact.offsets, next, parameters=self._parameters
-            )
+        return list_combinations(
+            self, n, replacement, recordlookup, parameters, axis, depth
+        )
 
     def _reduce_next(
         self,
@@ -1855,61 +1937,7 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
         )
 
     def _to_list(self, behavior, json_conversions):
-        if not self._backend.nplike.known_data:
-            raise TypeError("cannot convert typetracer arrays to Python lists")
-
-        starts, stops = self.starts, self.stops
-        (starts_data,) = maybe_materialize(starts.raw(numpy))
-        (stops_data,) = maybe_materialize(stops.raw(numpy)[: len(starts_data)])
-
-        nonempty = starts_data != stops_data
-        if numpy.count_nonzero(nonempty) == 0:
-            mini, maxi = 0, 0
-        else:
-            mini = self._backend.nplike.min(starts_data)
-            maxi = self._backend.nplike.max(stops_data)
-
-        starts_data = starts_data - mini
-        stops_data = stops_data - mini
-
-        nextcontent = self._content._getitem_range(mini, maxi)
-
-        if self.parameter("__array__") == "bytestring":
-            convert_bytes = (
-                None if json_conversions is None else json_conversions["convert_bytes"]
-            )
-            data = nextcontent.data
-            out = [None] * starts.length
-            if convert_bytes is None:
-                for i in range(starts.length):
-                    out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]])
-            else:
-                for i in range(starts.length):
-                    out[i] = convert_bytes(
-                        ak._util.tobytes(data[starts_data[i] : stops_data[i]])
-                    )
-            return out
-
-        elif self.parameter("__array__") == "string":
-            data = nextcontent.data
-            out = [None] * starts.length
-            for i in range(starts.length):
-                out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]]).decode(
-                    errors="surrogateescape"
-                )
-            return out
-
-        else:
-            out = self._to_list_custom(behavior, json_conversions)
-            if out is not None:
-                return out
-
-            content = nextcontent._to_list(behavior, json_conversions)
-            out = [None] * starts.length
-
-            for i in range(starts.length):
-                out[i] = content[starts_data[i] : stops_data[i]]
-            return out
+        return list_to_list(self, behavior, json_conversions)
 
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)
@@ -1974,3 +2002,6 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 other.content, index_dtype, numpyarray, all_parameters
             )
         )
+
+
+allow_patching(ListOffsetArray)

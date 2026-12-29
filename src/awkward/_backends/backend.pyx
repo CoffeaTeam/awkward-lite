@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import operator
+
 import awkward as ak
 from awkward._kernels import KernelError, KernelKeyType
 from awkward._nplikes.numpy import Numpy
@@ -38,7 +40,8 @@ cdef class Backend:
     _ensure_instance = instance
 
     def __reduce__(self):
-        return type(self)._ensure_instance, ()
+        # cloudpickle cannot pickle bound class methods of extension types
+        return operator.methodcaller("_ensure_instance"), (type(self),)
 
     def __getitem__(self, key: KernelKeyType) -> KernelType:
         # a kernel is immutable, and this lookup is on every operation's hot path

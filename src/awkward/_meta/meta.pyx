@@ -373,12 +373,19 @@ cdef class Meta:
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
 
+    def __reduce__(self):
+        return self.__reduce_ex__(2)
+
     def __setstate__(self, state):
         names = self._state_names
+        # the constructor may refuse parameters that were changed later
+        state = dict(state)
+        parameters = state.pop("_parameters", None)
         for cls in type(self).__mro__:
             if "_state_names" in cls.__dict__:
                 break
         cls.__init__(self, **{names[k]: v for k, v in state.items() if k in names})
+        self._parameters = parameters
         if hasattr(self, "__dict__"):
             self.__dict__.update({k: v for k, v in state.items() if k not in names})
 

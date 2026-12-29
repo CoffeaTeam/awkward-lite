@@ -269,6 +269,9 @@ cdef class Record:
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
 
+    def __reduce__(self):
+        return self.__reduce_ex__(2)
+
     def __setstate__(self, state):
         state = dict(state)
         Record.__init__(self, state.pop("_array"), state.pop("_at"))

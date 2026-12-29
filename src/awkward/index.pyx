@@ -26,7 +26,12 @@ from awkward._typing import Any, DType, Final, Self, cast
 np: Final = NumpyMetadata.instance()
 numpy: Final = Numpy.instance()
 typetracer: Final = TypeTracer.instance()
-_longlong_num: Final[int] = np.dtype(np.longlong).num
+# where `int64` is `longlong` (Windows, 32 bit) there is nothing to convert
+_longlong_num: Final[int] = (
+    -1
+    if np.dtype(np.longlong).num == np.dtype(np.int64).num
+    else np.dtype(np.longlong).num
+)
 
 
 _dtype_to_form: Final[dict[DType, str]] = {
@@ -240,7 +245,7 @@ cdef class Index:
             if data.ndim != 1:
                 raise TypeError("Index data must be one-dimensional")
 
-            if data.dtype.num == _longlong_num:
+            if data.dtype.num == _longlong_num and data.dtype.isnative:
                 assert np.dtype(np.longlong).itemsize == 8, (
                     "longlong is always 64-bit, right?"
                 )
@@ -465,6 +470,9 @@ cdef class Index:
         }
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
+
+    def __reduce__(self):
+        return self.__reduce_ex__(2)
 
     def __setstate__(self, state):
         state = dict(state)

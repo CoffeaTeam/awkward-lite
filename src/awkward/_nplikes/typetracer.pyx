@@ -8,6 +8,7 @@ cimport numpy as cnp
 from awkward._extension_types cimport allow_patching
 from awkward._nplikes.array_like cimport ArrayOperators
 
+import operator
 from collections.abc import Callable, Collection, Iterator, Sequence, Set
 from functools import lru_cache
 from numbers import Number
@@ -291,12 +292,11 @@ cdef class TypeTracerArray(ArrayOperators):
         )
 
     def __reduce__(self):
-        return TypeTracerArray._new, (
-            self._dtype,
-            self._shape,
-            self.form_key,
-            self.report,
+        # cloudpickle cannot pickle bound class methods of extension types
+        new = operator.methodcaller(
+            "_new", self._dtype, self._shape, self.form_key, self.report
         )
+        return new, (TypeTracerArray,)
 
     @classmethod
     def _new(
@@ -313,6 +313,8 @@ cdef class TypeTracerArray(ArrayOperators):
                 raise TypeError("typetracer shape must be integers or unknown-length")
             if not isinstance(dtype, np.dtype):
                 raise TypeError("typetracer dtype must be an instance of np.dtype")
+        elif not isinstance(dtype, np.dtype):
+            dtype = np.dtype(dtype)
         shape = tuple([dim if dim is unknown_length else int(dim) for dim in shape])
         self = new_tracer(dtype, shape)
         self.form_key = form_key
@@ -750,12 +752,17 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             else:
                 dtypes.append(self._get_nep_50_dtype(x))
         # Resolve these for the given ufunc
-        result_dtypes = resolve_ufunc(ufunc, dtypes)
-        for x in args:
+        resolved_dtypes = resolve_ufunc(ufunc, dtypes)
+        result_dtypes = resolved_dtypes[ufunc.nin :]
+        for x, dtype in zip(args, resolved_dtypes):
             if type(x) is float or type(x) is int:
                 shapes.append(())
             else:
-                shapes.append((<TypeTracerArray>self.asarray(x))._shape)
+                if not isinstance(x, TypeTracerArray):
+                    x = self.asarray(x, dtype=dtype)
+                (<TypeTracerArray>x).mark_shape()
+                (<TypeTracerArray>x).mark_data()
+                shapes.append((<TypeTracerArray>x)._shape)
         # Broadcast to ensure all-scalar or all-nd-array
         shape = broadcast_shapes(shapes)
 
@@ -1234,7 +1241,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
             return start, stop, step, self.index_as_shape_item(slice_length)
 
     def broadcast_shapes(self, *shapes: tuple[ShapeItem, ...]) -> tuple[ShapeItem, ...]:
-        return broadcast_shapes(list(shapes))
+        return broadcast_shapes([tuple(shape) for shape in shapes])
 
     def broadcast_arrays(self, *arrays: TypeTracerArray) -> list[TypeTracerArray]:
         for x in arrays:
@@ -1873,16 +1880,21 @@ cdef tuple broadcast_shapes(list shapes):
 @lru_cache(maxsize=1024)
 def _resolve_ufunc(ufunc, dtypes, numbers):
     # `numbers` tells apart dtypes that are equal, such as int64 and longlong
-    return ufunc.resolve_dtypes(dtypes + (None,) * ufunc.nout)[ufunc.nin :]
+    return ufunc.resolve_dtypes(dtypes + (None,) * ufunc.nout)
 
 
 cdef tuple resolve_ufunc(object ufunc, list dtypes):
-    """The dtypes of the results of a ufunc"""
-    return _resolve_ufunc(
-        ufunc,
-        tuple(dtypes),
-        tuple([getattr(dtype, "num", None) for dtype in dtypes]),
-    )
+    """The dtypes of the arguments and the results of a ufunc"""
+    cdef list numbers = []
+    for dtype in dtypes:
+        if not isinstance(dtype, cnp.dtype):
+            numbers.append(None)
+        elif (<cnp.dtype>dtype).kind in (c"m", c"M") or dtype.metadata is not None:
+            # equal dtypes can differ in the unit (1000ns, us) or the metadata
+            return ufunc.resolve_dtypes(tuple(dtypes) + (None,) * ufunc.nout)
+        else:
+            numbers.append((<cnp.dtype>dtype).type_num)
+    return _resolve_ufunc(ufunc, tuple(dtypes), tuple(numbers))
 
 
 tracer = TypeTracer.instance()

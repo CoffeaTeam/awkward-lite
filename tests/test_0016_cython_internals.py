@@ -7,17 +7,19 @@ import collections
 import copy
 import gc
 import inspect
+import io
 import pickle
+import sys
 import threading
 import warnings
 import weakref
 
 import numpy as np
 import pytest
-from awkward._namedaxis import NamedAxesWithDims
-from awkward._nplikes.numpy import Numpy
 
 import awkward as ak
+from awkward._namedaxis import NamedAxesWithDims
+from awkward._nplikes.numpy import Numpy
 
 DTYPES = [np.dtype(x) for x in "?bBhHiIlLqQefdgFDG"]
 UFUNCS = [x for x in vars(np).values() if type(x) is np.ufunc and x.signature is None]
@@ -272,11 +274,11 @@ def test_kernels_do_not_truncate_floats():
             function()
 
 
-def test_contents_refuse_an_index_with_swapped_bytes():
+@pytest.mark.parametrize("dtype", [np.int64, np.longlong, np.int32])
+def test_contents_refuse_an_index_with_swapped_bytes(dtype):
     # kernels would read it as other numbers
-    index = ak.index.Index(
-        np.array([0, 2, 3]).astype(np.dtype(np.int64).newbyteorder())
-    )
+    index = ak.index.Index(np.array([0, 2, 3]).astype(np.dtype(dtype).newbyteorder()))
+    assert index.data.tolist() == [0, 2, 3]
     content = ak.contents.NumpyArray(np.arange(3))
     with pytest.raises(TypeError, match="must be an Index with dtype in"):
         ak.contents.ListOffsetArray(index, content)
@@ -375,6 +377,7 @@ def test_no_reference_cycles():
 
 
 @pytest.mark.thread_unsafe(reason="starts its own threads")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
 def test_values_that_are_set_later_from_many_threads():
     # without the GIL, a field that changes must not be read without a lock
     num_threads = 6
@@ -422,6 +425,7 @@ def test_values_that_are_set_later_from_many_threads():
 
 
 @pytest.mark.thread_unsafe(reason="starts its own threads")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
 def test_virtual_arrays_are_loaded_from_many_threads():
     # a thread must not find that the array is missing, and then a generator that
     # another thread has already replaced
@@ -460,3 +464,76 @@ def test_virtual_arrays_are_loaded_from_many_threads():
     assert errors == []
     for loaded in zip(*results, strict=True):
         assert all(x is loaded[0] for x in loaded)
+
+
+@pytest.mark.parametrize("protocol", range(2, pickle.HIGHEST_PROTOCOL + 1))
+def test_nothing_is_pickled_as_a_bound_method(protocol):
+    # cloudpickle, which dask uses, cannot pickle bound class methods of extension types
+    layout = ak.Array([[{"x": 1}], []]).layout
+    tracer = layout.to_typetracer(forget_length=True)
+    objects = [layout, layout.backend, layout.form, layout.offsets, layout[0][0]]
+    objects += [tracer, tracer.backend, tracer.offsets.data]
+
+    class Pickler(pickle.Pickler):
+        def reducer_override(self, obj):
+            assert not inspect.ismethod(obj) or inspect.isfunction(obj.__func__)
+            return NotImplemented
+
+    for x in objects:
+        file = io.BytesIO()
+        Pickler(file, protocol).dump(x)
+        assert type(pickle.loads(file.getvalue())) is type(x)
+        assert type(x.__reduce__()) is tuple
+
+
+def test_cloudpickle():
+    cloudpickle = pytest.importorskip("cloudpickle")
+    layout = ak.Array([[1], [2, 3]]).layout
+    for x in (layout, layout.to_typetracer(forget_length=True)):
+        assert pickle.loads(cloudpickle.dumps(x)).form == x.form
+    assert pickle.loads(cloudpickle.dumps(layout.to_list))() == [[1], [2, 3]]
+
+
+def test_changed_parameters_are_pickled():
+    # the constructors refuse these parameters
+    empty = ak.contents.EmptyArray()
+    form = ak.forms.EmptyForm()
+    lists = ak.Array([[1], [2, 3]]).layout
+    empty.parameters["x"] = form.parameters["x"] = 1
+    lists.parameters["__array__"] = "string"
+    for x in (empty, form, lists):
+        assert pickle.loads(pickle.dumps(x)).parameters == x.parameters
+    assert copy.copy(form).parameters == copy.deepcopy(form).parameters == {"x": 1}
+
+
+def test_ufunc_on_typetracer_touches_all_operands():
+    tracer = ak._nplikes.typetracer.TypeTracer.instance()
+    for wrap in (
+        lambda x: x.offsets,
+        lambda x: x.offsets.data,
+        lambda x: ak._nplikes.typetracer.MaybeNone(x.offsets.data),
+    ):
+        layout, report = ak.typetracer.typetracer_with_report(
+            ak.Array([[1.5], [2.5]]).layout.form_with_key("n{id}")
+        )
+        tracer.apply_ufunc(np.add, "__call__", (wrap(layout), 1))
+        assert report.data_touched == report.shape_touched == ["n0"]
+    zeros = tracer.zeros(3, dtype=np.int64)
+    assert tracer.apply_ufunc(np.add, "__call__", (zeros, ["a"])).dtype == object
+
+
+def test_dtypes_of_ufuncs_on_typetracer_do_not_depend_on_earlier_calls():
+    def negative(dtype):
+        layout = ak.Array(np.zeros(1, dtype)).layout.to_typetracer(forget_length=True)
+        return (-ak.Array(layout)).layout.dtype
+
+    # these are equal
+    for unit in ("1000ns", "us", "1000ns"):
+        assert str(negative(f"m8[{unit}]")) == f"timedelta64[{unit}]"
+    for metadata in (None, {"x": 1}, None):
+        dtype = (
+            np.dtype(np.int64, metadata=metadata) if metadata else np.dtype(np.int64)
+        )
+        assert (
+            negative(dtype).metadata == np.negative(np.zeros(1, dtype)).dtype.metadata
+        )

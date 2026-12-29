@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from awkward._nplikes.numpy import Numpy
 
 import awkward as ak
+from awkward._nplikes.numpy import Numpy
 from tests import conftest
 
 numpy = Numpy.instance()

@@ -77,7 +77,7 @@ If you use [uv](https://docs.astral.sh/uv/), one command sets up everything: it 
 uv sync
 ```
 
-Any `uv run` command (for example `uv run pytest tests`) performs the same setup on demand, and the C++ code is rebuilt when its sources or the kernel specification change. Changes to the Python code need no rebuild. The sections below describe the manual, `pip`-based procedure.
+Any `uv run` command (for example `uv run pytest tests`) performs the same setup on demand, and the C++ and Cython code is rebuilt when the sources or the kernel specification change. Changes to `.py` files need no rebuild. The sections below describe the manual, `pip`-based procedure.
 
 <details>
 
@@ -114,7 +114,7 @@ The CMake build directory is kept in `build/`, so reinstalling after a C++ chang
 If you are working on the C++ components of Awkward Array, it might be more convenient to skip the build isolation step, which involves creating an isolated build environment. First, you must install the build requirements:
 
 ```bash
-python -m pip install "scikit-build-core>=1.1" pybind11 ninja cmake pyyaml numpy hatch-fancy-pypi-readme
+python -m pip install "scikit-build-core>=1.1" pybind11 cython ninja cmake pyyaml numpy hatch-fancy-pypi-readme
 ```
 
 Then the installation can be performed without build isolation:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+
+import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
@@ -14,8 +16,6 @@ from awkward._nplikes.placeholder import PlaceholderArray
 from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import TypeTracer, TypeTracerArray
 from awkward._nplikes.virtual import VirtualNDArray
-
-import awkward as ak
 from awkward._typing import NominalMeta
 
 # Every class that opts into the nominal metaclass.

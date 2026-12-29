@@ -6,12 +6,12 @@ import ctypes
 
 import numpy as np
 import pytest
-from awkward._backends.numpy import NumpyBackend
-from awkward._backends.typetracer import TypeTracerBackend
-from awkward._kernels import CTypesKernel, NumpyKernel
 
 import awkward as ak
 import awkward._cpp
+from awkward._backends.numpy import NumpyBackend
+from awkward._backends.typetracer import TypeTracerBackend
+from awkward._kernels import CTypesKernel, NumpyKernel
 
 KEY = ("awkward_ByteMaskedArray_numnull", np.int64, np.int8)
 MISSING_KEY = ("awkward_not_a_kernel", np.int64)

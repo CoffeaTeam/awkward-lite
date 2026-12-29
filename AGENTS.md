@@ -20,14 +20,14 @@ git clone --recursive https://github.com/CoffeaTeam/awkward-lite.git  # rapidjso
 uv sync   # builds the C++ code (generating headers, kernel signatures, and kernel tests) and installs the package editable
 ```
 
-Any `uv run ...` command does the same setup on demand and rebuilds the C++ code when its sources or the kernel spec change (see `cache-keys` in `pyproject.toml`). The `dev` dependency group holds the test dependencies. Without uv:
+Any `uv run ...` command does the same setup on demand and rebuilds the C++ and Cython code when the sources or the kernel spec change (see `cache-keys` in `pyproject.toml`). The `dev` dependency group holds the test dependencies. Without uv:
 
 ```bash
 python -m pip install -v -e .
 ```
 
 - `nox -s prepare` runs the generation scripts without building; it accepts `--headers --signatures --tests --docs` to select targets (`--docs` data is the only target the build doesn't cover). `noxfile.py` is a uv script (`./noxfile.py -s prepare` also works without nox installed); `nox -R -s ...` reuses the session venv.
-- Python-only changes need no rebuild (editable install). Rebuilding is only needed when C++ or the kernel spec changes; the CMake build directory is kept in `build/`, so rebuilds are incremental. For fast iteration install the build deps (including `pyyaml` and `numpy`) and use `pip install --no-build-isolation --check-build-dependencies -e .`.
+- Changes to `.py` files need no rebuild (editable install). Rebuilding is only needed when C++, Cython (`.pyx`, `.pxd`, `.pxi`) or the kernel spec changes; the CMake build directory is kept in `build/`, so rebuilds are incremental. For fast iteration install the build deps (including `cython`, `pyyaml` and `numpy`) and use `pip install --no-build-isolation --check-build-dependencies -e .`.
 
 ## Testing
 

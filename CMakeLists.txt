@@ -84,12 +84,12 @@ automatically for isolated builds. Pass \
 endif()
 
 # Check for generated artefacts (created above, or by `nox -s prepare` when AWKWARD_PREPARE is OFF)
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/awkward/kernels.h")
-  message(
-    FATAL_ERROR
-      "include/awkward/kernels.h is missing. It is generated from kernel-specification.yml; \
+foreach(artefact IN ITEMS "include/awkward/kernels.h" "src/awkward/_cpp/kernels.pyx")
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${artefact}")
+    message(FATAL_ERROR "${artefact} is missing. It is generated from kernel-specification.yml; \
 build with -DAWKWARD_PREPARE=ON or run `nox -s prepare -- --headers --signatures` first.")
-endif()
+  endif()
+endforeach()
 
 # Setup the RPATH for built libraries
 if(APPLE)
@@ -245,6 +245,10 @@ else()
 endif()
 target_link_libraries(awkward._cpp.kernels PRIVATE awkward-cpu-kernels)
 set_target_properties(awkward._cpp.kernels PROPERTIES INSTALL_RPATH "${kernels_rpath}")
+if(CMAKE_SYSTEM_NAME MATCHES Emscripten)
+  # Pyodide needs it explicitly, as for _ext
+  target_link_options(awkward._cpp.kernels PRIVATE "-Wl,-rpath=${kernels_rpath}")
+endif()
 
 # The compiled libraries are installed into the awkward._cpp package, which loads them; the Python
 # package is added to the wheel by scikit-build-core.

@@ -88,7 +88,6 @@ The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file;
 - A comprehension variable that is also declared with `cdef` in the same function has that C type.
 - No nested functions that refer to each other: Cython puts them into one scope object, which makes a reference cycle.
 - The API reference is built from stubs of the Cython files, see `docs/cython_stubs.py`.
-- `benchmarks/cython/record_behavior.py` compares results, errors and touched buffers between two environments.
 
 ### Kernels are spec-driven
 

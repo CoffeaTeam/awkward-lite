@@ -320,7 +320,6 @@ mccabe.max-complexity = 100
 known-first-party = ["awkward"]
 
 [tool.ruff.lint.per-file-ignores]
-"benchmarks/*" = ["E731", "PLW0108", "T20", "TID251"]
 "dev/*" = ["T20", "TID251"]
 "src/awkward/numba/*" = ["TID251"]
 "src/awkward/_typing.py" = ["TID251"]

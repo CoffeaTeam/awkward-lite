@@ -15,7 +15,7 @@ from awkward._backends.dispatch import (
     register_backend_lookup_factory,
     regularize_backend,
 )
-from awkward._behavior import get_record_class
+from awkward._behavior import get_record_class, highlevel_types
 from awkward._layout import wrap_layout
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.shape import unknown_length
@@ -219,7 +219,7 @@ cdef class Record:
             contents = []
             for field in self._array.fields:
                 contents.append(record[field])
-                if isinstance(contents[-1], (ak.highlevel.Array, ak.highlevel.Record)):
+                if isinstance(contents[-1], highlevel_types()[:2]):
                     contents[-1] = contents[-1]._layout._to_list(
                         behavior, json_conversions
                     )

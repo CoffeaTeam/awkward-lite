@@ -42,7 +42,7 @@ from awkward._backends.dispatch import (
     register_backend_lookup_factory,
     regularize_backend,
 )
-from awkward._behavior import get_array_class, get_record_class
+from awkward._behavior import get_array_class, get_record_class, highlevel_types
 from awkward._kernels import KernelError
 from awkward._layout import maybe_posaxis, wrap_layout
 from awkward._namedaxis import (
@@ -656,8 +656,9 @@ cdef class Content(Meta):
         if isinstance(where, str):
             return self._getitem_field(where)
 
-        elif not isinstance(
-            where, (tuple, Content, ak.highlevel.Array)
+        elif not (
+            isinstance(where, (tuple, Content))
+            or isinstance(where, ak.highlevel.Array)
         ) and is_integer_like(where):
             # propagate named_axis to output
             named_axis.mapping = _remove_named_axis(
@@ -1329,7 +1330,7 @@ cdef class Content(Meta):
             out = [None] * self.length_()
             for i in range(self.length_()):
                 out[i] = array[i]
-                if isinstance(out[i], (ak.highlevel.Array, ak.highlevel.Record)):
+                if isinstance(out[i], highlevel_types()[:2]):
                     out[i] = out[i]._layout._to_list(behavior, json_conversions)
                 elif hasattr(out[i], "tolist"):
                     out[i] = out[i].tolist()

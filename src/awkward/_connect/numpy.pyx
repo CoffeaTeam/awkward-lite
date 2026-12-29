@@ -25,6 +25,7 @@ from awkward._behavior import (
     find_custom_cast,
     find_ufunc,
     find_ufunc_generic,
+    highlevel_types,
 )
 from awkward._categorical import as_hashable
 from awkward._layout import wrap_layout
@@ -171,6 +172,11 @@ def implements(numpy_function):
     return decorator
 
 
+cdef tuple unwrap_all(tuple out):
+    cdef tuple classes = highlevel_types()[:2]
+    return tuple([x.layout if isinstance(x, classes) else x for x in out])
+
+
 cdef list _array_ufunc_custom_cast(object inputs, object behavior, Backend backend):
     cdef list nextinputs = []
     for x in inputs:
@@ -215,10 +221,7 @@ def _array_ufunc_adjust(
     if not isinstance(out, tuple):
         out = (out,)
 
-    return tuple(
-        x.layout if isinstance(x, (ak.highlevel.Array, ak.highlevel.Record)) else x
-        for x in out
-    )
+    return unwrap_all(out)
 
 
 def _array_ufunc_adjust_apply(
@@ -232,10 +235,7 @@ def _array_ufunc_adjust_apply(
     else:
         if not isinstance(out, tuple):
             out = (out,)
-        return tuple(
-            x.layout if isinstance(x, (ak.highlevel.Array, ak.highlevel.Record)) else x
-            for x in out
-        )
+        return unwrap_all(out)
 
 
 def _array_ufunc_signature(ufunc, inputs) -> tuple[Any, ...] | None:

@@ -889,7 +889,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
                     out_dtype = obj.dtype if dtype is None else dtype
                     return make_tracer(out_dtype, ak._util.maybe_shape_of(obj))
             # Python objects
-            elif isinstance(obj, (Number, bool)):
+            elif isinstance(obj, bool) or isinstance(obj, Number):
                 as_array = numpy.asarray(obj)
                 return make_tracer(as_array.dtype, ())
 

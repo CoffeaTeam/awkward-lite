@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+cimport cython
 cimport numpy as cnp
 
 from abc import abstractmethod
@@ -154,6 +155,9 @@ cdef object binary(object ufunc, ArrayOperators self, object one, object two, ob
     return self.call_ufunc(ufunc, one, two)
 
 
+# the subclasses pickle themselves; the generated `__setstate__` crashes if it does not
+# get a tuple
+@cython.auto_pickle(False)
 cdef class ArrayOperators:
     cdef object call_ufunc(self, object ufunc, object one, object two):
         return ufunc(one, two)
@@ -312,6 +316,7 @@ cdef class ArrayOperators:
         return unary(numpy.invert, self)
 
 
+@cython.auto_pickle(False)
 cdef class MaterializableArray(ArrayOperators):
     """An array whose data can be loaded, or created, when it is needed."""
 

@@ -221,7 +221,17 @@ cdef class PlaceholderArray(MaterializableArray):
         self.materialize()
 
     def __reduce__(self):
-        return type(self), (self._nplike, self._shape, self._dtype, self._buffer_key)
+        args = (self._nplike, self._shape, self._dtype, self._buffer_key)
+        return type(self), args, getattr(self, "__dict__", None) or None
+
+    def __setstate__(self, state):
+        state = dict(state)
+        if "_shape" in state:
+            # from an older version
+            names = ("_nplike", "_shape", "_dtype", "_buffer_key")
+            self.__init__(*[state.pop(name) for name in names])
+        if state:
+            self.__dict__.update(state)
 
 
 allow_patching(PlaceholderArray)

@@ -249,17 +249,8 @@ def maybe_highlevel_to_lowlevel(obj):
 
     This function should be removed once scalars are properly handled by `to_layout`.
     """
-    import awkward.highlevel
-
-    if isinstance(
-        obj,
-        (
-            awkward.highlevel.Array,
-            awkward.highlevel.Record,
-            awkward.highlevel.ArrayBuilder,
-        ),
-    ):
-        return awkward.to_layout(obj)
+    if isinstance(obj, highlevel_types()):
+        return ak.operations.to_layout(obj)
     else:
         return obj
 
@@ -379,6 +370,9 @@ def from_arraylib(
             mask = mask.reshape(-1)
     else:
         mask = None
+        if isinstance(array, numpy.ndarray):
+            # a reshaped `np.matrix` still has two dimensions
+            array = numpy.asarray(array)
 
     if not recordarray or array.dtype.names is None:
         layout = _from_arraylib_layout(array, mask, nplike, regulararray)

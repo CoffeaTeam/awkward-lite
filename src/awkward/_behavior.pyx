@@ -40,7 +40,7 @@ cdef object class_from_behavior(object key, object behavior, object base):
 
 
 def get_array_class(layout: Content, behavior: Mapping | None) -> type[Array]:
-    cdef Meta meta = layout
+    cdef Meta meta = layout if isinstance(layout, Meta) else layout.array
     Array = highlevel_types()[0]
 
     list_name = meta.get_parameter("__list__")

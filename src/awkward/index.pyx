@@ -182,12 +182,13 @@ cdef object last_of(Index self):
 cdef Index new_like(Index self, object data):
     """An Index of the same type, for a contiguous part of the data."""
     cls = type(self)
-    cdef Index out = cls.__new__(cls)
+    if cls is not class_of(self.tag):
+        # a Python subclass can have an `__init__`
+        return cls(data, metadata=self._metadata, nplike=self._nplike)
+    cdef Index out = <Index>cls.__new__(cls)
     out._data = data
     out._nplike = self._nplike
     out._metadata = self._metadata
-    # not set by a Python subclass of Index
-    out.tag = self.tag
     out.real = True
     return out
 
@@ -225,7 +226,12 @@ cdef class Index:
             tag = tag_of_array(<cnp.ndarray>data)
         elif type(data) is TypeTracerArray and self._nplike is typetracer:
             tag = tag_of_tracer(<TypeTracerArray>data)
-        if tag != 0 and (self.tag == 0 or self.tag == tag):
+        self.real = False
+        if tag != 0 and (
+            self.tag == tag
+            or (type(self) is Index or self._expected_dtype is None)
+            and self.tag == 0
+        ):
             if type(data) is cnp.ndarray:
                 self._data = data
                 self.real = True

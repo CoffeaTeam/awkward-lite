@@ -200,4 +200,6 @@ def maybe_length_of(
     Useful for example in `__init__` methods and `__repr__` where we don't want to
     materialize the virtual array shapes.
     """
+    if not (isinstance(obj, ak.contents.Content) or isinstance(obj, ak.index.Index)):
+        raise TypeError(f"Invalid type {type(obj)} for length calculation")
     return obj._maybe_length()

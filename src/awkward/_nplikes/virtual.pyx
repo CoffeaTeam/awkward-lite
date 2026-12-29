@@ -50,6 +50,8 @@ def _lazy_asarray(
     return wrapped_generator
 
 
+# slices of slices are a chain of objects
+@cython.trashcan(True)
 cdef class VirtualNDArray(MaterializableArray):
     """VirtualNDArray(nplike, shape, dtype, generator, shape_generator=None, buffer_key=None, *, __wrap_generator_asarray__=False, __enable_caching__=True)
 --
@@ -184,7 +186,7 @@ cdef class VirtualNDArray(MaterializableArray):
                 return self.known_shape
             generator = self.shape_generator
         if generator is None:
-            self.get_array()
+            self.materialize()
             return self.known_shape
 
         shape = generator()

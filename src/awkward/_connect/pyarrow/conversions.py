@@ -827,13 +827,15 @@ def is_revertable(akarray):
 
 
 def remove_optiontype(akarray):
-    if callable(akarray._pyarrow_original):
-        return akarray._pyarrow_original()
-    else:
-        return akarray._pyarrow_original
+    original = form_remove_optiontype(akarray)
+    return original() if callable(original) else original
 
 
 def form_remove_optiontype(akform):
+    if akform._pyarrow_original is None:
+        raise AttributeError(
+            f"{type(akform).__name__!r} object has no attribute '_pyarrow_original'"
+        )
     return akform._pyarrow_original
 
 

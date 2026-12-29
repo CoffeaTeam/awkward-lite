@@ -29,6 +29,11 @@ cdef class Backend:
     def __cinit__(self):
         self._kernels = {}
 
+    def __init__(self):
+        raise TypeError(
+            f"internal_error: {type(self).__name__} class should never be directly instantiated."
+        )
+
     @classmethod
     def instance(cls) -> Backend:
         try:

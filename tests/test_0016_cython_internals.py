@@ -537,3 +537,101 @@ def test_dtypes_of_ufuncs_on_typetracer_do_not_depend_on_earlier_calls():
         assert (
             negative(dtype).metadata == np.negative(np.zeros(1, dtype)).dtype.metadata
         )
+
+
+def test_interrupts_are_not_swallowed():
+    # a signal handler can run in the `__instancecheck__` of the high-level classes
+    layout = ak.Array([[1, 2], [3]]).layout
+
+    def interrupt(frame, event, arg):
+        if frame.f_code.co_name == "__instancecheck__":
+            raise KeyboardInterrupt
+
+    for function in (
+        lambda: layout[1],
+        lambda: layout[0:1],
+        lambda: ak._layout.maybe_highlevel_to_lowlevel(3),
+        lambda: ak._nplikes.typetracer.TypeTracer.instance().asarray(3),
+    ):
+        trace = sys.gettrace()
+        sys.settrace(interrupt)
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                function()
+        finally:
+            sys.settrace(trace)
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
+def test_numpy_matrix():
+    matrix = np.asmatrix([[1, 2], [3, 4]])
+    assert ak.to_layout(matrix).to_list() == [[1, 2], [3, 4]]
+    assert ak.from_numpy(matrix, regulararray=True).to_list() == [[1, 2], [3, 4]]
+    assert ak.sum(matrix) == 10
+
+
+def test_backends_are_singletons():
+    for cls in (
+        ak._backends.numpy.NumpyBackend,
+        ak._backends.typetracer.TypeTracerBackend,
+    ):
+        assert cls.instance() is cls.instance()
+        with pytest.raises(TypeError, match="should never be directly instantiated"):
+            cls()
+
+
+def test_placeholder_state_of_older_versions():
+    cls = ak._nplikes.placeholder.PlaceholderArray
+    state = {
+        "_nplike": Numpy.instance(),
+        "_shape": (4,),
+        "_dtype": np.dtype(np.int64),
+        "_buffer_key": "x",
+    }
+    old = cls.__new__(cls)
+    old.__setstate__(state)
+    assert (old.shape, old.dtype, old.buffer_key) == ((4,), np.dtype(np.int64), "x")
+
+    class Subclass(cls):
+        pass
+
+    x = Subclass(Numpy.instance(), (4,), np.int64)
+    x.name = "x"
+    assert copy.copy(x).name == copy.deepcopy(x).name == "x"
+
+
+def test_index_initialized_twice():
+    index = ak.index.Index64(np.arange(3))
+    tracer = ak._nplikes.typetracer.TypeTracer.instance()
+    index.__init__(tracer.zeros(5, dtype=np.int64))
+    assert index.length == 5
+
+
+def test_python_subclass_of_index_with_dtype_and_constructor():
+    class Subclass(ak.index.Index):
+        _expected_dtype = np.dtype(np.int32)
+
+        def __init__(self, data, **kwargs):
+            super().__init__(data, **kwargs)
+            self.name = "x"
+
+    index = Subclass(np.arange(3))
+    assert index.dtype == np.dtype(np.int32)
+    assert index[1:].name == "x"
+    assert index[1:].data.tolist() == [1, 2]
+
+
+def test_patched_materialize(monkeypatch):
+    cls = ak._nplikes.virtual.VirtualNDArray
+    calls = []
+    materialize = cls.materialize
+
+    def spy(self):
+        calls.append(self)
+        return materialize(self)
+
+    monkeypatch.setattr(cls, "materialize", spy)
+    unknown = ak._nplikes.shape.unknown_length
+    array = cls(Numpy.instance(), (unknown,), np.int64, lambda: np.arange(3))
+    assert array.shape == (3,)
+    assert calls == [array] or calls[0] is array

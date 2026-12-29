@@ -1068,7 +1068,8 @@ cdef class IndexedOptionArray(Content):
             )
 
         if isinstance(out, ListOffsetArray):
-            newnulls = Index64.empty(self._index.length_(), self._backend.nplike)
+            # `unique_next_index_and_offsets` looks at one more than there are
+            newnulls = Index64.zeros(self._index.length_() + 1, self._backend.nplike)
             _len_newnulls = Index64.empty(1, self._backend.nplike)
             assert (
                 newnulls._nplike is self._backend.nplike
@@ -1086,9 +1087,11 @@ cdef class IndexedOptionArray(Content):
             )
             len_newnulls = self._backend.nplike.index_as_shape_item(_len_newnulls[0])
 
+            # and it always writes the first item of the index
             newindex = Index64.empty(
                 self._backend.nplike.index_as_shape_item(out._offsets[-1])
-                + len_newnulls,
+                + len_newnulls
+                + 1,
                 self._backend.nplike,
             )
             newoffsets = Index64.empty(

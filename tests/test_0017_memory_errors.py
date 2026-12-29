@@ -82,3 +82,22 @@ def test_virtual_array_that_is_not_cached(dtype):
         assert out.tolist() == expected.tolist()
         assert out.dtype == expected.dtype
         del others
+
+
+def test_unique_of_lists_with_missing_values():
+    # the buffers are as short as possible, so that sanitizers see a read beyond them
+    for lists, expected in (
+        ([[1, 2], [3]], [[1, 2], [3]]),
+        ([[1, None], [2]], [[1, None], [2]]),
+        ([[], []], [[], []]),
+    ):
+        content = [x for xs in lists for x in xs]
+        index = np.array([-1 if x is None else i for i, x in enumerate(content)], int)
+        data = np.array([0 if x is None else x for x in content], np.int64)
+        layout = ak.contents.ListOffsetArray(
+            ak.index.Index64(np.cumsum([0, *[len(xs) for xs in lists]])),
+            ak.contents.IndexedOptionArray(
+                ak.index.Index64(index), ak.contents.NumpyArray(data)
+            ),
+        )
+        assert ak._do.unique(layout, axis=-1).to_list() == expected

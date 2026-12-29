@@ -7,7 +7,7 @@ from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bitmaskedarray cimport BitMaskedArray
-from awkward.contents.content cimport Content
+from awkward.contents.content cimport Content, Continuation
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
@@ -1029,66 +1029,25 @@ cdef class ByteMaskedArray(Content):
     def _drop_none(self) -> Content:
         return self.project()
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
+    cdef int split(self, Continuation next) except -1:
         if self._backend.known_data:
-            content = self._content[0 : self._mask.length_()]
+            next.contents = [self._content[0 : self._mask.length_()]]
         else:
-            content = self._content
+            next.contents = [self._content]
+        return 0
 
-        if options["return_array"]:
-            if options["return_simplified"]:
-                make = ByteMaskedArray.simplified
-            else:
-                make = ByteMaskedArray
-
-            def continuation():
-                return make(
-                    self._mask,
-                    content._recursively_apply(
-                        action,
-                        depth,
-                        copy.copy(depth_context),
-                        lateral_context,
-                        options,
-                    ),
-                    self._valid_when,
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                )
-
-        else:
-
-            def continuation():
-                content._recursively_apply(
-                    action,
-                    depth,
-                    copy.copy(depth_context),
-                    lateral_context,
-                    options,
-                )
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
+    cdef object join(self, Continuation next, list contents):
+        make = (
+            ByteMaskedArray.simplified
+            if next.options["return_simplified"]
+            else ByteMaskedArray
         )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
+        return make(
+            self._mask,
+            contents[0],
+            self._valid_when,
+            parameters=next.parameters_of(self),
+        )
 
     def _to_packed(self, recursive: bool = True) -> Self:
         if self._content.is_record:

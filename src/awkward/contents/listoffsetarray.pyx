@@ -6,7 +6,7 @@ from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
-from awkward.contents.content cimport Content, check_string_content
+from awkward.contents.content cimport Content, Continuation, check_string_content
 from awkward._backends.backend cimport Backend
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
@@ -21,6 +21,7 @@ from awkward.index cimport (
     Index8,
     empty_index64,
     first_of,
+    last_of,
 )
 
 import copy
@@ -1885,66 +1886,29 @@ cdef class ListOffsetArray(Content):
         )
         return ListOffsetArray(new_offsets, new_content)
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
+    cdef int split(self, Continuation next) except -1:
+        next.depth += 1
         if self._backend.known_data:
-            offsetsmin = self._offsets[0]
-            offsets = Index(
-                self._offsets._data - offsetsmin, nplike=self._backend.nplike
+            offsetsmin = first_of(self._offsets)
+            offsets = (
+                self._offsets
+                if offsetsmin == 0
+                else Index(
+                    self._offsets._data - offsetsmin, nplike=self._backend.nplike
+                )
             )
-            content = self._content[offsetsmin : self._offsets[-1]]
+            content = self._content[offsetsmin : last_of(self._offsets)]
         else:
             self._touch_data(recursive=False)
             offsets, content = self._offsets, self._content
+        next.buffers = (offsets,)
+        next.contents = [content]
+        return 0
 
-        if options["return_array"]:
-
-            def continuation():
-                return ListOffsetArray(
-                    offsets,
-                    content._recursively_apply(
-                        action,
-                        depth + 1,
-                        copy.copy(depth_context),
-                        lateral_context,
-                        options,
-                    ),
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                )
-
-        else:
-
-            def continuation():
-                content._recursively_apply(
-                    action,
-                    depth + 1,
-                    copy.copy(depth_context),
-                    lateral_context,
-                    options,
-                )
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
+    cdef object join(self, Continuation next, list contents):
+        return new_listoffsetarray(
+            next.buffers[0], contents[0], next.parameters_of(self)
         )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         next = self.to_ListOffsetArray64(True)

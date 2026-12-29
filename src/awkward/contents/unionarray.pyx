@@ -7,7 +7,7 @@ from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
-from awkward.contents.content cimport Content
+from awkward.contents.content cimport Content, Continuation
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedarray cimport IndexedArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
@@ -1534,65 +1534,20 @@ cdef class UnionArray(Content):
             out.extend(content)
         return out
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
-        if options["return_array"]:
-            if options["return_simplified"]:
-                make = UnionArray.simplified
-            else:
-                make = UnionArray
+    cdef int split(self, Continuation next) except -1:
+        next.contents = self._contents
+        return 0
 
-            def continuation():
-                return make(
-                    self._tags,
-                    self._index,
-                    [
-                        content._recursively_apply(
-                            action,
-                            depth,
-                            copy.copy(depth_context),
-                            lateral_context,
-                            options,
-                        )
-                        for content in self._contents
-                    ],
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                )
-
-        else:
-
-            def continuation():
-                for content in self._contents:
-                    content._recursively_apply(
-                        action,
-                        depth,
-                        copy.copy(depth_context),
-                        lateral_context,
-                        options,
-                    )
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
+    cdef object join(self, Continuation next, list contents):
+        make = (
+            UnionArray.simplified if next.options["return_simplified"] else UnionArray
         )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
+        return make(
+            self._tags,
+            self._index,
+            contents,
+            parameters=next.parameters_of(self),
+        )
 
     def _to_packed(self, recursive: bool = True) -> Self:
         nplike = self._backend.nplike

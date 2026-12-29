@@ -155,6 +155,82 @@ class ToArrowOptions(TypedDict):
     record_is_scalar: bool
 
 
+cdef object copy_context(object context):
+    return (<dict>context).copy() if type(context) is dict else copy.copy(context)
+
+
+@cython.freelist(8)
+cdef class Continuation:
+    """
+    What is below one level of `_recursively_apply`. Calling it goes on there, so it
+    is the `continuation` that actions get.
+    """
+
+    cdef object parameters_of(self, Content layout):
+        return layout._parameters if self.options["keep_parameters"] else None
+
+    def __call__(self):
+        return self.descend()
+
+    cdef object descend(self):
+        cdef bint return_array = self.options["return_array"]
+        if return_array:
+            self.layout.check_apply(self.options)
+        cdef list contents = [
+            apply_recursively(
+                <Content>content,
+                self.action,
+                self.depth,
+                copy_context(self.depth_context),
+                self.lateral_context,
+                self.options,
+            )
+            for content in self.contents
+        ]
+        return self.layout.join(self, contents) if return_array else None
+
+
+cdef object apply_recursively(
+    Content layout,
+    object action,
+    int depth,
+    object depth_context,
+    object lateral_context,
+    object options,
+):
+    # more than one option may apply: from NumpyArray to RegularArray to ListOffsetArray
+    cdef Content prepared = layout.prepare_apply(options)
+    while prepared is not layout:
+        layout = prepared
+        prepared = layout.prepare_apply(options)
+
+    cdef Continuation next = Continuation.__new__(Continuation)
+    next.layout = layout
+    next.action = action
+    next.depth = depth
+    next.depth_context = depth_context
+    next.lateral_context = lateral_context
+    next.options = options
+    layout.split(next)
+
+    result = action(
+        layout,
+        depth=depth,
+        depth_context=depth_context,
+        lateral_context=lateral_context,
+        continuation=next,
+        backend=layout._backend,
+        options=options,
+    )
+
+    if isinstance(result, Content):
+        return result
+    elif result is None:
+        return next.descend()
+    else:
+        raise AssertionError(result)
+
+
 cdef int check_string_content(Content self, object parameters, Content content) except -1:
     array_name = parameters.get("__array__")
     if array_name == "string":
@@ -574,7 +650,9 @@ cdef class Content(Meta):
         if isinstance(where, str):
             return self._getitem_field(where)
 
-        elif is_integer_like(where):
+        elif not isinstance(
+            where, (tuple, Content, ak.highlevel.Array)
+        ) and is_integer_like(where):
             # propagate named_axis to output
             named_axis.mapping = _remove_named_axis(
                 named_axis.mapping, 0, self.purelist_depth
@@ -631,7 +709,7 @@ cdef class Content(Meta):
             if n_ellipsis == 1:
                 # collect the ellipsis index
                 # same little trick as above for `nextwhere.index(...)`
-                (ellipsis_at,) = tuple(i for i, x in enumerate(nextwhere) if x is ...)
+                (ellipsis_at,) = [i for i, x in enumerate(nextwhere) if x is ...]
                 # calculate how many slice(None) we need to add
                 # same little trick as above for `nextwhere.count(None)`
                 n_newaxis = 0
@@ -803,7 +881,7 @@ cdef class Content(Meta):
             # as sized iterables instead of arrays. However, the first two cases
             # here will only iterate over the entire array if it contains strings,
             # at which point we need to visit each item anyway
-            elif all(isinstance(x, str) for x in where):
+            elif all([isinstance(x, str) for x in where]):
                 return self._getitem_fields(list(where))
 
             else:
@@ -1148,6 +1226,21 @@ cdef class Content(Meta):
     ) -> list[Content]:
         raise NotImplementedError
 
+    cdef Content prepare_apply(self, object options):
+        """Another layout to apply the action to, if the options ask for it."""
+        return self
+
+    cdef int check_apply(self, object options) except -1:
+        return 0
+
+    cdef int split(self, Continuation next) except -1:
+        """Set the trimmed contents and buffers, and the depth of the contents."""
+        raise NotImplementedError
+
+    cdef object join(self, Continuation next, list contents):
+        """Make a layout like this one with the new contents."""
+        raise NotImplementedError
+
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
@@ -1156,7 +1249,9 @@ cdef class Content(Meta):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        raise NotImplementedError
+        return apply_recursively(
+            self, action, depth, depth_context, lateral_context, options
+        )
 
     def to_json(
         self,

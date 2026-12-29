@@ -13,8 +13,10 @@ from awkward._slicing cimport (
 )
 from awkward.contents.content cimport (
     Content,
+    Continuation,
     LazyLengthContent,
     check_string_content,
+    first,
 )
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
@@ -1331,68 +1333,24 @@ cdef class RegularArray(LazyLengthContent):
     def _drop_none(self) -> Content:
         return self.to_ListOffsetArray64()._drop_none()
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
+    cdef Content prepare_apply(self, object options):
         if options["regular_to_jagged"]:
-            return self.to_ListOffsetArray64(False)._recursively_apply(
-                action, depth, depth_context, lateral_context, options
-            )
+            return self.to_ListOffsetArray64(False)
+        return self
 
+    cdef int split(self, Continuation next) except -1:
+        next.depth += 1
         if self._backend.known_data:
-            content = self._content[: self.length_() * self._size]
+            next.contents = [first(self._content, self.length_() * self._size)]
         else:
             self._touch_data(recursive=False)
-            content = self._content
+            next.contents = [self._content]
+        return 0
 
-        if options["return_array"]:
-
-            def continuation():
-                return RegularArray(
-                    content._recursively_apply(
-                        action,
-                        depth + 1,
-                        copy.copy(depth_context),
-                        lateral_context,
-                        options,
-                    ),
-                    self._size,
-                    self.length_(),
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                )
-
-        else:
-
-            def continuation():
-                content._recursively_apply(
-                    action,
-                    depth + 1,
-                    copy.copy(depth_context),
-                    lateral_context,
-                    options,
-                )
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
+    cdef object join(self, Continuation next, list contents):
+        return new_regulararray(
+            contents[0], self._size, self.length_(), next.parameters_of(self)
         )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         nplike = self._backend.nplike

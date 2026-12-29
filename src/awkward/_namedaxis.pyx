@@ -1,6 +1,9 @@
+from awkward._layout cimport HighLevelContext
+
 import json
 import threading
 
+import awkward as ak
 import awkward._typing as tp
 from awkward._behavior import highlevel_types
 from awkward._layout import _neg2pos_axis
@@ -102,20 +105,20 @@ def _get_named_axis(ctx: tp.Any, allow_any: bool = False) -> AxisMapping:
         >>> _get_named_axis({"other_key": "other_value"})
         {}
     """
-    if isinstance(ctx, highlevel_types()):
-        attrs = getattr(ctx, "_attrs", None)
-        if attrs is None or NAMED_AXIS_KEY not in attrs:
+    if isinstance(ctx, HighLevelContext):
+        attrs = ctx.attrs
+    elif isinstance(ctx, highlevel_types()):
+        if isinstance(ctx, ak.highlevel.ArrayBuilder) and not allow_any:
             return {}
-
-    from awkward._layout import HighLevelContext
-    from awkward.highlevel import Array, Record
-
-    if hasattr(ctx, "attrs") and (
-        isinstance(ctx, (HighLevelContext, Array, Record)) or allow_any
-    ):
-        return _get_named_axis(ctx.attrs, allow_any=True)
-    elif allow_any and isinstance(ctx, tp.Mapping) and NAMED_AXIS_KEY in ctx:
-        return dict(ctx[NAMED_AXIS_KEY])
+        attrs = ctx._attrs
+    elif allow_any:
+        attrs = ctx.attrs if hasattr(ctx, "attrs") else ctx
+        if not isinstance(attrs, tp.Mapping):
+            return {}
+    else:
+        return {}
+    if attrs is not None and NAMED_AXIS_KEY in attrs:
+        return dict(attrs[NAMED_AXIS_KEY])
     else:
         return {}
 
@@ -693,8 +696,6 @@ cdef class NamedAxesWithDims:
         _ndims = [None] * len(arrays)
         # the dimensions are only used to move named axes
         if any(_named_axes):
-            from awkward._layout import HighLevelContext
-
             for i, array in enumerate(arrays):
                 with HighLevelContext() as ctx:
                     layout = ctx.unwrap(array, **_unwrap_kwargs)

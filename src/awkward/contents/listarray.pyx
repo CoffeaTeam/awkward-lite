@@ -12,10 +12,7 @@ from awkward._slicing cimport (
     head_tail,
     normalize_integer_like,
 )
-from awkward.contents.content cimport (
-    Content,
-    check_string_content,
-)
+from awkward.contents.content cimport Content, Continuation, check_string_content
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport (
@@ -1486,72 +1483,30 @@ cdef class ListArray(Content):
             none_indexes, new_content
         )
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
+    cdef int split(self, Continuation next) except -1:
+        next.depth += 1
         if self._backend.known_data and self._starts.length_() != 0:
             startsmin = self._backend.nplike.min(self._starts._data)
-            starts = Index(
-                self._starts._data - startsmin, nplike=self._backend.nplike
+            next.buffers = (
+                Index(self._starts._data - startsmin, nplike=self._backend.nplike),
+                Index(self._stops._data - startsmin, nplike=self._backend.nplike),
             )
-            stops = Index(
-                self._stops._data - startsmin, nplike=self._backend.nplike
-            )
-            content = self._content[
-                startsmin : self._backend.nplike.max(self._stops._data)
+            next.contents = [
+                self._content[
+                    startsmin : self._backend.nplike.max(self._stops._data)
+                ]
             ]
         else:
             self._touch_data(recursive=False)
-            starts, stops, content = self._starts, self._stops, self._content
+            next.buffers = (self._starts, self._stops)
+            next.contents = [self._content]
+        return 0
 
-        if options["return_array"]:
-
-            def continuation():
-                return ListArray(
-                    starts,
-                    stops,
-                    content._recursively_apply(
-                        action,
-                        depth + 1,
-                        copy.copy(depth_context),
-                        lateral_context,
-                        options,
-                    ),
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                )
-
-        else:
-
-            def continuation():
-                content._recursively_apply(
-                    action,
-                    depth + 1,
-                    copy.copy(depth_context),
-                    lateral_context,
-                    options,
-                )
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
+    cdef object join(self, Continuation next, list contents):
+        starts, stops = next.buffers
+        return ListArray(
+            starts, stops, contents[0], parameters=next.parameters_of(self)
         )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         return self.to_ListOffsetArray64(True).to_packed(recursive)

@@ -17,7 +17,7 @@ from awkward._meta.meta cimport (
     IS_UNMASKED,
 )
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content, first
+from awkward.contents.content cimport Content, copy_context, first
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray, new_listoffsetarray
@@ -28,7 +28,6 @@ from awkward.contents.unionarray cimport UnionArray
 from awkward.contents.unmaskedarray cimport UnmaskedArray
 from awkward.index cimport Index, Index8, Index64, last_of, same_index
 
-import copy
 import enum
 import functools
 import itertools
@@ -436,10 +435,6 @@ cdef class Step:
 cdef class Action:
     cdef tuple run(self, Step step):
         raise NotImplementedError
-
-
-cdef object copy_context(object context):
-    return (<dict>context).copy() if type(context) is dict else copy.copy(context)
 
 
 def apply_step(

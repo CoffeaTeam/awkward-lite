@@ -106,8 +106,22 @@ def backend_of(
     suitable backend is found, return the `default` value, or raise a `ValueError` if
     no default is given.
     """
+    first = None
+    for obj in objects:
+        backend = backend_of_obj(obj, None)
+        if backend is None or backend is first:
+            continue
+        elif first is None:
+            first = backend
+        else:
+            break
+    else:
+        # the usual case: one backend
+        if first is not None:
+            return first
+
     unique_backends = frozenset(
-        b for b in (backend_of_obj(o, default=None) for o in objects) if b is not None
+        [b for b in [backend_of_obj(o, None) for o in objects] if b is not None]
     )
 
     if len(unique_backends) == 0:
@@ -115,14 +129,12 @@ def backend_of(
             raise ValueError("could not find backend for", objects)
         else:
             return cast(D, default)
-    elif len(unique_backends) == 1:
-        return next(iter(unique_backends))
     elif coerce_to_common:
         return common_backend(unique_backends)
     else:
         raise ValueError(
             f"could not find singular backend for "
-            f"{', '.join(type(t).__name__ for t in objects)} "
+            f"{', '.join([type(t).__name__ for t in objects])} "
             f"and coercion is not permitted",
         )
 

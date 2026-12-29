@@ -8,7 +8,7 @@ from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
 from awkward.contents.bitmaskedarray cimport BitMaskedArray
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content
+from awkward.contents.content cimport Content, Continuation
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedarray cimport IndexedArray
 from awkward.contents.listarray cimport ListArray
@@ -1594,14 +1594,8 @@ cdef class IndexedOptionArray(Content):
     def _drop_none(self) -> Content:
         return self.project()
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
+    cdef int split(self, Continuation next) except -1:
+        index, content = self._index, self._content
         if self._backend.known_data and self._index.length_() != 0:
             npindex = self._index._data
             npselect = npindex >= 0
@@ -1610,59 +1604,19 @@ cdef class IndexedOptionArray(Content):
                 indexmax = self._backend.nplike.max(npindex)
                 index = Index(npindex - indexmin, nplike=self._backend.nplike)
                 content = self._content[indexmin : indexmax + 1]
-            else:
-                index, content = self._index, self._content
-        else:
-            if not self._backend.known_data:
-                self._touch_data(recursive=False)
-            index, content = self._index, self._content
+        elif not self._backend.known_data:
+            self._touch_data(recursive=False)
+        next.buffers = (index,)
+        next.contents = [content]
+        return 0
 
-        if options["return_array"]:
-            if options["return_simplified"]:
-                make = IndexedOptionArray.simplified
-            else:
-                make = IndexedOptionArray
-
-            def continuation():
-                return make(
-                    index,
-                    content._recursively_apply(
-                        action,
-                        depth,
-                        copy.copy(depth_context),
-                        lateral_context,
-                        options,
-                    ),
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                )
-
-        else:
-
-            def continuation():
-                content._recursively_apply(
-                    action,
-                    depth,
-                    copy.copy(depth_context),
-                    lateral_context,
-                    options,
-                )
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
+    cdef object join(self, Continuation next, list contents):
+        make = (
+            IndexedOptionArray.simplified
+            if next.options["return_simplified"]
+            else IndexedOptionArray
         )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
+        return make(next.buffers[0], contents[0], parameters=next.parameters_of(self))
 
     def _to_packed(self, recursive: bool = True) -> Self:
         if self.parameter("__array__") == "categorical":

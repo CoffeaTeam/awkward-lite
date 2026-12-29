@@ -10,7 +10,7 @@ from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_NUMPY, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content
+from awkward.contents.content cimport Content, Continuation
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
@@ -1265,50 +1265,20 @@ cdef class NumpyArray(Content):
             )
         ]
 
-    def _recursively_apply(
-        self,
-        action: ImplementsApplyAction,
-        depth: int,
-        depth_context: Mapping[str, Any] | None,
-        lateral_context: Mapping[str, Any] | None,
-        options: ApplyActionOptions,
-    ) -> Content | None:
-        if self._data.ndim != 1 and options["numpy_to_regular"]:
-            return self.to_RegularArray()._recursively_apply(
-                action, depth, depth_context, lateral_context, options
-            )
+    cdef Content prepare_apply(self, object options):
+        if self.leaf_ndim() != 1 and options["numpy_to_regular"]:
+            return self.to_RegularArray()
+        return self
 
-        if options["return_array"]:
+    cdef int split(self, Continuation next) except -1:
+        next.contents = []
+        return 0
 
-            def continuation():
-                if options["keep_parameters"]:
-                    return self
-                else:
-                    return NumpyArray(
-                        self._data, parameters=None, backend=self._backend
-                    )
-
+    cdef object join(self, Continuation next, list contents):
+        if next.options["keep_parameters"]:
+            return self
         else:
-
-            def continuation():
-                pass
-
-        result = action(
-            self,
-            depth=depth,
-            depth_context=depth_context,
-            lateral_context=lateral_context,
-            continuation=continuation,
-            backend=self._backend,
-            options=options,
-        )
-
-        if isinstance(result, Content):
-            return result
-        elif result is None:
-            return continuation()
-        else:
-            raise AssertionError(result)
+            return trusted_numpyarray(self._data, None, self._backend)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         return self.to_contiguous().to_RegularArray()

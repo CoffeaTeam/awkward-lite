@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from awkward.contents.content cimport Content
+
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
@@ -12,15 +14,12 @@ from awkward._backends.dispatch import (
     regularize_backend,
 )
 from awkward._backends.numpy import NumpyBackend
-from awkward._behavior import behavior_of
+from awkward._behavior import behavior_of, highlevel_types
 from awkward._nplikes.dispatch import nplike_of_obj
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._typing import TYPE_CHECKING, Any, NamedTuple, Self, TypeVar
 from awkward.errors import AxisError
-
-if TYPE_CHECKING:
-    from awkward.contents import Content
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
@@ -50,14 +49,14 @@ def merge_mappings(
     if len(mappings) == 0:
         return default
     first = mappings[0]
-    if all(mapping is first for mapping in mappings):
-        # the common case: all inputs carry the same behavior or attrs object
-        return first
-    else:
-        return {k: v for mapping in mappings for k, v in mapping.items()}
+    for mapping in mappings:
+        if mapping is not first:
+            return {k: v for mapping in mappings for k, v in mapping.items()}
+    # the common case: all inputs carry the same behavior or attrs object
+    return first
 
 
-class HighLevelContext:
+cdef class HighLevelContext:
     def __init__(self, behavior: Mapping | None = None, attrs: Mapping | None = None):
         self._behavior = behavior
         self._attrs = attrs
@@ -129,11 +128,9 @@ class HighLevelContext:
         return self
 
     def update(self, obj: T) -> T:
-        from awkward.highlevel import Array, ArrayBuilder, Record
-
         self._ensure_not_finalized()
 
-        if isinstance(obj, (Array, Record, ArrayBuilder)):
+        if isinstance(obj, highlevel_types()):
             if obj._attrs is not None:
                 self._attrs_from_objects.append(obj._attrs)
 
@@ -156,11 +153,15 @@ class HighLevelContext:
         use_from_iter: bool = True,
         regulararray: bool = True,
     ) -> Any:
-        from awkward.operations.ak_to_layout import _impl as to_layout_impl
-
         self.update(obj)
 
-        return to_layout_impl(
+        # this is what the function does first, too
+        if isinstance(obj, Content):
+            return obj
+        elif isinstance(obj, ak.highlevel.Array):
+            return obj._layout
+
+        return ak.operations.ak_to_layout._impl(
             obj,
             allow_record=allow_record,
             allow_unknown=allow_unknown,
@@ -221,29 +222,21 @@ def wrap_layout(
     allow_other: bool = False,
     attrs: Mapping | None = None,
 ) -> T | Array | HighLevelRecord:
-    Content = ak.contents.Content
     Record = ak.record.Record
+    cdef bint is_layout = isinstance(content, Content)
 
-    assert isinstance(content, (Content, Record)) or allow_other
-    assert behavior is None or isinstance(behavior, Mapping)
+    assert is_layout or isinstance(content, Record) or allow_other
+    assert behavior is None or type(behavior) is dict or isinstance(behavior, Mapping)
     assert isinstance(highlevel, bool)
     if highlevel:
         if like is not None and behavior is None:
             behavior = behavior_of(like)
 
-        if isinstance(content, Content):
+        if is_layout:
             return ak.highlevel.Array(content, behavior=behavior, attrs=attrs)
         elif isinstance(content, Record):
             return ak.highlevel.Record(content, behavior=behavior, attrs=attrs)
-        elif allow_other:
-            return content
-        else:
-            raise AssertionError
-
-    elif isinstance(content, (Content, Record)) or allow_other:
-        return content
-    else:
-        raise AssertionError
+    return content
 
 
 def maybe_highlevel_to_lowlevel(obj):
@@ -430,9 +423,7 @@ def _neg2pos_axis(
 
 
 def maybe_posaxis(layout: Content, axis: int, depth: int) -> int | None:
-    from awkward.record import Record
-
-    if isinstance(layout, Record):
+    if not isinstance(layout, Content) and isinstance(layout, ak.record.Record):
         if axis == 0:
             raise AxisError("Record type at axis=0 is a scalar, not an array")
         return maybe_posaxis(layout._array, axis, depth)

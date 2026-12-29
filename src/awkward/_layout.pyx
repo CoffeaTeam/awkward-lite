@@ -377,9 +377,8 @@ def from_arraylib(
             mask = mask.reshape(-1)
     else:
         mask = None
-        if isinstance(array, numpy.ndarray):
-            # a reshaped `np.matrix` still has two dimensions
-            array = numpy.asarray(array)
+        # `np.matrix` stays two-dimensional when it is reshaped
+        array = nplike.asarray(array)
 
     if not recordarray or array.dtype.names is None:
         layout = _from_arraylib_layout(array, mask, nplike, regulararray)

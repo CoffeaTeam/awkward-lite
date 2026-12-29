@@ -1021,11 +1021,11 @@ cdef class IndexedArray(Content):
         if not nplike.known_data or self._index.length_() == 0:
             return self
 
-        idx_buf = self._index._data
+        idx_buf = nplike.asarray(self._index._data, copy=True)
         min_idx = nplike.min(idx_buf)
         max_idx = nplike.max(idx_buf)
-        # not in place: it can be a virtual array
-        index = Index(idx_buf - min_idx)
+        idx_buf -= min_idx
+        index = Index(idx_buf)
 
         # left and right trim
         content = self._content._getitem_range(min_idx, max_idx + 1)

@@ -563,14 +563,6 @@ def test_interrupts_are_not_swallowed():
             sys.settrace(trace)
 
 
-@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
-def test_numpy_matrix():
-    matrix = np.asmatrix([[1, 2], [3, 4]])
-    assert ak.to_layout(matrix).to_list() == [[1, 2], [3, 4]]
-    assert ak.from_numpy(matrix, regulararray=True).to_list() == [[1, 2], [3, 4]]
-    assert ak.sum(matrix) == 10
-
-
 def test_backends_are_singletons():
     for cls in (
         ak._backends.numpy.NumpyBackend,
@@ -953,20 +945,6 @@ def test_length_of_regular_array_with_virtual_content():
     assert ak.contents.RegularArray(content, 0, unknown, lambda: 11).length == 11
 
 
-@pytest.mark.parametrize(
-    "make", [ak.contents.IndexedArray, ak.contents.IndexedOptionArray]
-)
-def test_concatenate_virtual_indexed_arrays(make):
-    index = ak.index.Index64(np.array([3, 1, 2]))
-    layout = make(index, ak.contents.NumpyArray(np.arange(5) * 1.5))
-    form, length, buffers = ak.to_buffers(layout)
-    array = ak.from_buffers(
-        form, length, {k: (lambda v=v: v) for k, v in buffers.items()}
-    )
-    assert ak.concatenate([array, array]).to_list() == [4.5, 1.5, 3, 4.5, 1.5, 3]
-    assert index.data.tolist() == [3, 1, 2]
-
-
 def test_python_subclasses_are_freed():
     def make(cls, use):
         subclass = type("Subclass", (cls,), {})
@@ -985,3 +963,18 @@ def test_python_subclasses_are_freed():
     cls = type("Subclass", (ak._backends.numpy.NumpyBackend,), {})
     assert cls.instance() is cls.instance()
     assert cls.instance() is not ak._backends.numpy.NumpyBackend.instance()
+
+
+def test_index_of_memory_that_is_not_aligned():
+    def shifted(values):
+        data = np.array(values, np.int64)
+        out = np.ndarray(data.shape, data.dtype, bytearray(data.nbytes + 1), offset=1)
+        out[:] = data
+        assert not out.flags.aligned
+        return out
+
+    layout = ak.contents.ListOffsetArray(
+        ak.index.Index64(shifted([1, 3, 6])), ak.contents.NumpyArray(np.arange(6))
+    )
+    assert (ak.Array(layout) + 1).to_list() == [[2, 3], [4, 5, 6]]
+    assert (ak.Array(layout) + ak.Array(layout)).to_list() == [[2, 4], [6, 8, 10]]

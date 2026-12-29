@@ -1338,7 +1338,15 @@ cdef class ListArray(Content):
                     f"axis={axis} exceeds the depth of this array ({depth})"
                 )
             elif posaxis is not None and posaxis + 1 == depth + 1:
-                _min = Index64.zeros(1, self._backend.nplike)
+                if (
+                    self._starts.length_() is not unknown_length
+                    and self._starts.length_() == 0
+                ):
+                    # awkward_ListArray_min_range always reads the first list
+                    return self.to_ListOffsetArray64(True)._pad_none(
+                        target, axis, depth, clip
+                    )
+                _min = Index64.empty(1, self._backend.nplike)
                 assert (
                     _min._nplike is self._backend.nplike
                     and self._starts._nplike is self._backend.nplike

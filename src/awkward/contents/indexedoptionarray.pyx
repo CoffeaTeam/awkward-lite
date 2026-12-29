@@ -1021,7 +1021,6 @@ cdef class IndexedOptionArray(Content):
     def _unique(self, negaxis, starts, offsets, outlength):
         cdef Index nextoutindex
         cdef Index newnulls
-        cdef Index _len_newnulls
         cdef Index newindex
         cdef Index newoffsets
         branch, depth = self.branch_depth
@@ -1032,13 +1031,13 @@ cdef class IndexedOptionArray(Content):
 
         index_length = self._index.length_()
 
-        next, nextoffsets, _numnull, _outindex = self._rearrange_prepare_next(
+        next, nextoffsets, numnull, _outindex = self._rearrange_prepare_next(
             offsets, outlength
         )
 
+        # The rows start at different positions once missing values are dropped.
         out = next._unique(
             negaxis,
-            # a list of missing values only is empty in `next`
             nextoffsets[:-1],
             nextoffsets,
             outlength,
@@ -1068,33 +1067,38 @@ cdef class IndexedOptionArray(Content):
                 nextoutindex, out, parameters=self._parameters
             )
 
-        # the offsets of strings are those of their characters
-        if isinstance(out, ListOffsetArray) and not (<Content>out).is_string_like():
-            # `unique_next_index_and_offsets` looks at one more than there are
-            newnulls = Index64.zeros(self._index.length_() + 1, self._backend.nplike)
-            _len_newnulls = Index64.empty(1, self._backend.nplike)
-            assert (
-                newnulls._nplike is self._backend.nplike
-                and _len_newnulls._nplike is self._backend.nplike
-                and self._index._nplike is self._backend.nplike
+        if (
+            negaxis is not None
+            and isinstance(out, (NumpyArray, EmptyArray))
+            and out.length is not unknown_length
+            and out.length == 0
+        ):
+            # Without any values, the content returns itself instead of a list
+            # per row. Restore the rows, so that each can get its missing value.
+            out = ListOffsetArray(
+                Index64.zeros(outlength + 1, self._backend.nplike), out
             )
-            self._backend.maybe_kernel_error(
-                kernels.awkward_IndexedArray_numnull_parents(
-                    self._backend,
-                    newnulls._data,
-                    _len_newnulls._data,
-                    self._index._data,
-                    index_length,
-                )
-            )
-            len_newnulls = self._backend.nplike.index_as_shape_item(_len_newnulls[0])
 
-            # and it always writes the first item of the index
+        out_is_string = out.is_list and out.parameter("__array__") in (
+            "string",
+            "bytestring",
+        )
+
+        if isinstance(out, ListOffsetArray) and not out_is_string:
+            nplike = self._backend.nplike
+            # A row has a missing value if it lost entries when they were dropped.
+            newnulls = Index64(
+                nplike.astype(
+                    offsets.data[1:] - offsets.data[:-1]
+                    != nextoffsets.data[1:] - nextoffsets.data[:-1],
+                    np.int64,
+                ),
+                nplike=nplike,
+            )
+
+            # Each row gets at most one missing value.
             newindex = Index64.empty(
-                self._backend.nplike.index_as_shape_item(out._offsets[-1])
-                + len_newnulls
-                + 1,
-                self._backend.nplike,
+                nplike.index_as_shape_item(out._offsets[-1]) + outlength, nplike
             )
             newoffsets = Index64.empty(
                 out._offsets.length, self._backend.nplike
@@ -1112,7 +1116,7 @@ cdef class IndexedOptionArray(Content):
                     newoffsets._data,
                     out._offsets.data,
                     newnulls._data,
-                    starts.length,
+                    outlength,
                 )
             )
 
@@ -1123,7 +1127,7 @@ cdef class IndexedOptionArray(Content):
                 newoffsets, out, parameters=self._parameters
             )
 
-        if isinstance(out, (NumpyArray, ListOffsetArray)):
+        if isinstance(out, NumpyArray) or out_is_string:
             nextoutindex = Index64.empty(
                 out.length + 1,
                 self._backend.nplike,
@@ -1136,6 +1140,8 @@ cdef class IndexedOptionArray(Content):
                     out.length,
                 )
             )
+            if numnull is not unknown_length and numnull == 0:
+                nextoutindex = nextoutindex[:-1]
 
             return IndexedOptionArray.simplified(
                 nextoutindex, out, parameters=self._parameters

@@ -9,8 +9,6 @@ from awkward._nplikes.array_like cimport MaterializableArray
 
 import copy
 
-import numpy
-
 import awkward as ak
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy_like import NumpyLike, NumpyMetadata
@@ -442,12 +440,11 @@ cdef class VirtualNDArray(MaterializableArray):
     @property
     def __array_interface__(self) -> dict[str, Any]:
         array = self.materialize()
-        if self.array is not None:
+        if self.is_materialized:
             return array.__array_interface__  # type: ignore[attr-defined]
-        # This object does not keep the array, so a pointer is not enough: with an array
-        # in place of it, NumPy holds on to that
-        array = numpy.ascontiguousarray(array)
-        return {**array.__array_interface__, "data": array.view(numpy.uint8)}
+        # nothing else keeps the array alive, so pass it on instead of its pointer
+        array = self._nplike.ascontiguousarray(array)
+        return {**array.__array_interface__, "data": array.view(np.uint8)}  # type: ignore[attr-defined]
 
     def __dlpack_device__(self) -> tuple[int, int]:
         return self.materialize().__dlpack_device__()  # type: ignore[attr-defined]

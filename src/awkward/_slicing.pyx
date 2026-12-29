@@ -130,6 +130,20 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     Raises a ValueError if an invalid-style index is used, and a TypeError if an invalid
     index item type is given.
     """
+    # NumPy broadcasts the positions that a boolean array selects, not the array
+    nplike = backend.nplike
+    expanded = []
+    for item in items:
+        if (
+            nplike.is_own_array(item)
+            and np.issubdtype(item.dtype, np.bool_)
+            and item.ndim != 0
+        ):
+            expanded.extend(nplike.nonzero(item))
+        else:
+            expanded.append(item)
+    items = expanded
+
     # First identify which items need to be broadcast
     broadcastable_index = []
     broadcastable = []
@@ -169,32 +183,19 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     if len(broadcastable) == 0:
         return tuple(items)
 
-    # NumPy broadcasts the positions that a mask selects, not the mask
-    nplike = backend.nplike
-    positions = []
-    for x in [nplike.asarray(x) for x in broadcastable]:
-        if len(x.shape) != 0 and np.issubdtype(x.dtype, np.bool_):
-            positions.append(list(nplike.nonzero(x)))
-        else:
-            positions.append([x])
-
     # Then broadcast the index items
-    broadcasted = iter(nplike.broadcast_arrays(*[x for xs in positions for x in xs]))
+    broadcasted = nplike.broadcast_arrays(*[nplike.asarray(x) for x in broadcastable])
 
     # And re-assemble the index with the broadcasted items
     prepared = []
-    nextitems = []
     for i_broadcast, item in zip(broadcastable_index, items, strict=True):
-        if i_broadcast is None:
-            nextitems.append((False, item))
-        else:
-            nextitems.extend([(True, next(broadcasted)) for _ in positions[i_broadcast]])
-
-    for is_broadcast, x in nextitems:
         # Non-broadcasted item
-        if not is_broadcast:
-            prepared.append(x)
-        elif len(x.shape) == 0:
+        if i_broadcast is None:
+            prepared.append(item)
+            continue
+
+        x = broadcasted[i_broadcast]
+        if len(x.shape) == 0:
             prepared.append(x)
         elif np.issubdtype(x.dtype, np.int64):
             prepared.append(Index64(nplike.reshape(x, (-1,))))

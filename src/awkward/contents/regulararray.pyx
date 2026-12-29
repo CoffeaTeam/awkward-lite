@@ -1102,7 +1102,11 @@ cdef class RegularArray(LazyLengthContent):
             nextoffsets = self._compact_offsets64(True)
             nextstarts = nextoffsets[:-1]
 
-            outcontent = self._content._reduce_next(
+            nextcontent = self._content
+            if self._backend.known_data:
+                # there can be more content than the offsets cover
+                nextcontent = first(nextcontent, self.length_() * self._size)
+            outcontent = nextcontent._reduce_next(
                 reducer,
                 negaxis,
                 nextstarts,

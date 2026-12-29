@@ -128,7 +128,6 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     Raises a ValueError if an invalid-style index is used, and a TypeError if an invalid
     index item type is given.
     """
-    cdef Index current
     # First identify which items need to be broadcast
     broadcastable_index = []
     broadcastable = []
@@ -168,20 +167,32 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     if len(broadcastable) == 0:
         return tuple(items)
 
-    # Then broadcast the index items
+    # NumPy broadcasts the positions that a mask selects, not the mask
     nplike = backend.nplike
-    broadcasted = nplike.broadcast_arrays(*[nplike.asarray(x) for x in broadcastable])
+    positions = []
+    for x in [nplike.asarray(x) for x in broadcastable]:
+        if len(x.shape) != 0 and np.issubdtype(x.dtype, np.bool_):
+            positions.append(list(nplike.nonzero(x)))
+        else:
+            positions.append([x])
+
+    # Then broadcast the index items
+    broadcasted = iter(nplike.broadcast_arrays(*[x for xs in positions for x in xs]))
 
     # And re-assemble the index with the broadcasted items
     prepared = []
+    nextitems = []
     for i_broadcast, item in zip(broadcastable_index, items, strict=True):
-        # Non-broadcasted item
         if i_broadcast is None:
-            prepared.append(item)
-            continue
+            nextitems.append((False, item))
+        else:
+            nextitems.extend([(True, next(broadcasted)) for _ in positions[i_broadcast]])
 
-        x = broadcasted[i_broadcast]
-        if len(x.shape) == 0:
+    for is_broadcast, x in nextitems:
+        # Non-broadcasted item
+        if not is_broadcast:
+            prepared.append(x)
+        elif len(x.shape) == 0:
             prepared.append(x)
         elif np.issubdtype(x.dtype, np.int64):
             prepared.append(Index64(nplike.reshape(x, (-1,))))
@@ -193,14 +204,6 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
                 )
             )
             prepared[-1].metadata["shape"] = x.shape
-        elif np.issubdtype(x.dtype, np.bool_):
-            if len(x.shape) == 1:
-                current = Index64(nplike.nonzero(x)[0])
-                prepared.append(current)
-                prepared[-1].metadata["shape"] = current._data.shape
-            else:
-                for w in nplike.nonzero(x):
-                    prepared.append(Index64(w))
         else:
             raise TypeError(
                 "array slice must be an array of integers or booleans, not\n\n    {}".format(

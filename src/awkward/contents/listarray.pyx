@@ -1338,21 +1338,23 @@ cdef class ListArray(Content):
                     f"axis={axis} exceeds the depth of this array ({depth})"
                 )
             elif posaxis is not None and posaxis + 1 == depth + 1:
-                _min = Index64.empty(1, self._backend.nplike)
+                _min = Index64.zeros(1, self._backend.nplike)
                 assert (
                     _min._nplike is self._backend.nplike
                     and self._starts._nplike is self._backend.nplike
                     and self._stops._nplike is self._backend.nplike
                 )
-                self._backend.maybe_kernel_error(
-                    kernels.awkward_ListArray_min_range(
-                        self._backend,
-                        _min._data,
-                        self._starts._data,
-                        self._stops._data,
-                        self._starts.length_(),
+                # the kernel reads the first list
+                if self._starts.length_() is unknown_length or self._starts.length_() > 0:
+                    self._backend.maybe_kernel_error(
+                        kernels.awkward_ListArray_min_range(
+                            self._backend,
+                            _min._data,
+                            self._starts._data,
+                            self._stops._data,
+                            self._starts.length_(),
+                        )
                     )
-                )
                 min_ = self._backend.nplike.index_as_shape_item(_min[0])
                 # TODO: Replace the kernel call with below code once typtracer supports '-'
                 # min_ = self._backend.nplike.min(self._stops._data - self._starts._data)

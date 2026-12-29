@@ -827,6 +827,34 @@ include "unmaskedform.pxi"
 include "recordform.pxi"
 include "unionform.pxi"
 
+
+cdef extern from *:
+    """
+    static void awkward_set_name(PyObject* cls, const char* name) {
+        ((PyTypeObject*)cls)->tp_name = name;
+        PyType_Modified((PyTypeObject*)cls);
+    }
+    """
+    void awkward_set_name(object, const char*)
+
+
+# Pickles name the module of a class. These are the modules that other versions of
+# awkward have the forms in, too.
+awkward_set_name(BitMaskedForm, b"awkward.forms.bitmaskedform.BitMaskedForm")
+awkward_set_name(ByteMaskedForm, b"awkward.forms.bytemaskedform.ByteMaskedForm")
+awkward_set_name(EmptyForm, b"awkward.forms.emptyform.EmptyForm")
+awkward_set_name(IndexedForm, b"awkward.forms.indexedform.IndexedForm")
+awkward_set_name(
+    IndexedOptionForm, b"awkward.forms.indexedoptionform.IndexedOptionForm"
+)
+awkward_set_name(ListForm, b"awkward.forms.listform.ListForm")
+awkward_set_name(ListOffsetForm, b"awkward.forms.listoffsetform.ListOffsetForm")
+awkward_set_name(NumpyForm, b"awkward.forms.numpyform.NumpyForm")
+awkward_set_name(RecordForm, b"awkward.forms.recordform.RecordForm")
+awkward_set_name(RegularForm, b"awkward.forms.regularform.RegularForm")
+awkward_set_name(UnionForm, b"awkward.forms.unionform.UnionForm")
+awkward_set_name(UnmaskedForm, b"awkward.forms.unmaskedform.UnmaskedForm")
+
 for _cls in (
     Form,
     BitMaskedForm,

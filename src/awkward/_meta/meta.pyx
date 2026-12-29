@@ -548,7 +548,7 @@ cdef bint mergeable_records(
     return True
 
 
-cdef str index_to_field(Meta self, object index):
+cdef object index_to_field(Meta self, object index):
     cdef list contents = self.children(), fields = self.field_list()
     if 0 <= index < len(contents):
         return str(index) if fields is None else fields[index]

@@ -279,6 +279,7 @@ cdef class KernelError:
 
 KERNELS_PYX = """
 cimport numpy as cnp
+from cpython.number cimport PyNumber_Index
 from libc.stdint cimport (
     int8_t,
     int16_t,
@@ -366,6 +367,11 @@ cdef cnp.ndarray buffer(object x):
         )
     assert cnp.PyArray_IS_C_CONTIGUOUS(<cnp.ndarray>x), "kernel expects contiguous array"
     return <cnp.ndarray>x
+
+
+cdef inline object integer(object x):
+    # a C conversion would truncate a float instead of refusing it
+    return x if type(x) is int else PyNumber_Index(x)
 
 
 cdef long double longdouble(object x) except? -1:
@@ -467,8 +473,10 @@ def write_dispatch(spec, pxd, pyx):
             return f"longdouble({names[i]})"
         elif typename == "bool":
             return f"<cbool>(<bint>{names[i]})"
-        else:
+        elif typename in ("float", "double"):
             return f"<{typename}>{names[i]}"
+        else:
+            return f"<{typename}>integer({names[i]})"
 
     pxd.write(signature + "\n")
     pyx.write(f"\n\n{signature}:\n")

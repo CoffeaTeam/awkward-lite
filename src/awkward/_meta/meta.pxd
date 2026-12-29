@@ -48,6 +48,6 @@ cdef bint mergeable_next(
 cdef void publish() noexcept
 cdef void allow_patching(object cls) noexcept
 cdef Py_ssize_t field_to_index(Meta self, object field) except -1
-cdef str index_to_field(Meta self, object index)
+cdef object index_to_field(Meta self, object index)
 cdef bint has_field(Meta self, object field) except -1
 cdef object select_content(Meta self, object index_or_field)

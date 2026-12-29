@@ -568,7 +568,8 @@ cdef tuple apply_action(
                 "broadcasting action returned layouts with different backends: ",
                 ", ".join([content.backend.name for content in result]),
             )
-    return result
+    # it can be a subclass, such as a namedtuple
+    return tuple(result)
 
 
 cdef list numpy_to_regular(list inputs):

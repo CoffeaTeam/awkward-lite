@@ -18,6 +18,17 @@ cdef class RecordForm(Form):
     cdef list field_list(self):
         return self._fields
 
+    cdef list field_names(self):
+        # not cached, because `contents` can be changed
+        if self._fields is None:
+            return [str(i) for i in range(len(self._contents))]
+        else:
+            return self._fields
+
+    @property
+    def is_leaf(self) -> bool:
+        return len(self._contents) == 0
+
     def __init__(
         self,
         contents,

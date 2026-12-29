@@ -169,6 +169,8 @@ cdef Index new_like(Index self, object data):
     out._data = data
     out._nplike = self._nplike
     out._metadata = self._metadata
+    # not set by a Python subclass of Index
+    out.tag = self.tag
     out.real = True
     return out
 
@@ -185,6 +187,7 @@ cdef class Index:
     ):
         assert not isinstance(data, Index)
         cdef int tag = 0
+        cdef bint native = True
         if nplike is None:
             self._nplike = cast(
                 "NumpyLike[ArrayLike]", nplike_of_obj(data, default=numpy)
@@ -218,7 +221,8 @@ cdef class Index:
                 data = data.view(np.int64)
 
             self._data = data
-            self.real = type(data) is cnp.ndarray
+            native = data.dtype.isnative
+            self.real = native and type(data) is cnp.ndarray
             tag = tag_of(data.dtype)
             if self.tag != 0 and self.tag != tag:
                 raise NotImplementedError(
@@ -228,8 +232,9 @@ cdef class Index:
         if type(self) is Index:
             # Index(data) is an Index64, Index32, etc. The subclasses have no
             # fields of their own, so only the type of the object has to change.
-            self.tag = tag
             Py_SET_TYPE(self, class_of(tag))
+        # Contents refuse an Index without a tag: kernels would misread its data
+        self.tag = tag if native else 0
 
     @classmethod
     def zeros(

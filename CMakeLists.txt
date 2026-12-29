@@ -1,6 +1,6 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-cmake_minimum_required(VERSION 3.15...3.30)
+cmake_minimum_required(VERSION 3.21...3.30)
 
 if(NOT DEFINED SKBUILD)
   set(SKBUILD_PROJECT_NAME awkward)
@@ -180,7 +180,10 @@ if(CMAKE_SYSTEM_NAME MATCHES Emscripten)
 endif()
 
 # Cython modules: one extension module per .pyx file, installed next to where the file is
-set(CYTHON_FLAGS
+
+# These flags are not a cache variable: a build directory that is used again would keep the old
+# ones
+set(cython_flags
     -3
     --cplus
     -X
@@ -193,7 +196,12 @@ set(CYTHON_FLAGS
     embedsignature.format=clinic
     -X
     freethreading_compatible=True
-    CACHE STRING "Flags for Cython")
+    # an object without values, from `cls.__new__(cls)`, raises an error instead of crashing
+    -X
+    nonecheck=True)
+set(CYTHON_FLAGS
+    ""
+    CACHE STRING "More flags for Cython")
 file(
   GLOB_RECURSE CYTHON_SOURCES CONFIGURE_DEPENDS
   RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -209,9 +217,9 @@ foreach(source IN LISTS CYTHON_SOURCES)
     DEPENDS "src/${source}"
     DEPFILE "${generated}.dep"
     COMMAND
-      Python::Interpreter -m cython ${CYTHON_FLAGS} --depfile --module-name ${module} -I
-      "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" --output-file
-      "${generated}"
+      Python::Interpreter -m cython ${cython_flags} ${CYTHON_FLAGS} --depfile --module-name
+      ${module} -I "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}"
+      --output-file "${generated}"
     COMMENT "Cythonizing ${source}"
     VERBATIM)
   python_add_library(${module} MODULE WITH_SOABI "${generated}")

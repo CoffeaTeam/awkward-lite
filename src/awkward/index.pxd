@@ -15,7 +15,7 @@ cdef class Index:
     cdef readonly object _nplike
     cdef readonly object _metadata
     cdef object __weakref__
-    # the dtype, as one of the constants above
+    # the dtype, as one of the constants above, or 0 if the bytes are swapped
     cdef int tag
     # is the data a plain numpy.ndarray?
     cdef bint real

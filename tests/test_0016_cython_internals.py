@@ -222,6 +222,87 @@ def test_methods_can_be_replaced(monkeypatch):
     assert set(calls) == {"_carry", "project"}
 
 
+def test_names_of_fields_can_be_subclasses_of_str():
+    names = np.array(["x", "y"])
+    records = ak.zip({name: ak.Array([[1, 2], [3]]) for name in names})
+    assert records.layout.content.index_to_field(0) == "x"
+    assert records.layout.form.content.index_to_field(1) == "y"
+    assert ak.concatenate([records, records]).x.to_list() == [[1, 2], [3]] * 2
+
+
+def test_actions_can_return_subclasses_of_tuple():
+    Pair = collections.namedtuple("Pair", ["one", "two"])
+    one, two = ak.transform(
+        lambda layouts, **kwargs: Pair(*layouts) if layouts[0].is_numpy else None,
+        ak.Array([[1, 2], [3]]),
+        ak.Array([10, 20]),
+    )
+    assert one.to_list() == [[1, 2], [3]]
+    assert two.to_list() == [[10, 10], [20]]
+
+
+def test_kernels_do_not_truncate_floats():
+    array = ak.Array([[1, 2, 3], []])
+    for function in (
+        lambda: array[:, :2.5],
+        lambda: ak.pad_none(array, 2.5, axis=1),
+        lambda: ak.combinations(array, 2.5),
+        lambda: ak.max(array, axis=-1, initial=0.5, mask_identity=False),
+    ):
+        with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+            function()
+
+
+def test_contents_refuse_an_index_with_swapped_bytes():
+    # kernels would read it as other numbers
+    index = ak.index.Index(
+        np.array([0, 2, 3]).astype(np.dtype(np.int64).newbyteorder())
+    )
+    content = ak.contents.NumpyArray(np.arange(3))
+    with pytest.raises(TypeError, match="must be an Index with dtype in"):
+        ak.contents.ListOffsetArray(index, content)
+    with pytest.raises(TypeError, match="must be an Index with dtype in"):
+        ak.contents.IndexedArray(index, content)
+    assert ak.contents.ListOffsetArray(index[:], content).to_list() == [[0, 1], [2]]
+
+
+def test_python_subclass_of_index():
+    class PythonIndex(ak.index.Index):
+        pass
+
+    content = ak.contents.NumpyArray(np.arange(3))
+    for index in (PythonIndex(np.array([0, 2, 3])), PythonIndex(np.arange(9))[:3]):
+        layout = ak.contents.ListOffsetArray(index, content)
+        assert layout.length == 2
+
+
+def test_forms_are_in_the_modules_that_old_pickles_name():
+    for layout in layouts():
+        cls = type(layout.form)
+        assert cls.__module__ == f"awkward.forms.{cls.__name__.lower()}"
+        assert pickle.dumps(layout.form).count(cls.__module__.encode()) == 1
+
+
+def test_form_of_records_without_fields():
+    form = ak.forms.RecordForm([], None)
+    assert form.is_leaf
+    assert form.fields == []
+    # `contents` can be changed
+    form.contents.append(ak.forms.NumpyForm("int64"))
+    assert not form.is_leaf
+    assert form.fields == ["0"]
+    assert ak.forms.ListForm("i64", "i64", form).fields == ["0"]
+
+
+def test_objects_without_values_do_not_crash():
+    for cls in (ak.contents.ListOffsetArray, ak.contents.RecordArray, ak.index.Index64):
+        with pytest.raises(AttributeError):
+            cls.__new__(cls).length  # noqa: B018
+    form = ak.forms.ListForm.__new__(ak.forms.ListForm)
+    with pytest.raises(AttributeError):
+        form.purelist_depth  # noqa: B018
+
+
 def test_broadcast_scalars_with_multidimensional_layouts():
     layout = ak.contents.NumpyArray(np.arange(6).reshape(2, 3))
     out = ak.where(ak.Array(layout) > 1, ak.Array(layout), 0)

@@ -183,6 +183,7 @@ disable = [
     "global-statement",
     "import-error",
     "import-outside-toplevel",
+    "import-self", # `from awkward import index`: PyLint does not find Cython modules
     "inconsistent-return-statements",
     "invalid-class-object",
     "invalid-metaclass",

@@ -10,6 +10,7 @@ from awkward.index cimport (
     INDEX_32_OR_64,
     Index,
     Index64,
+    empty_index64,
     first_of,
 )
 
@@ -467,7 +468,7 @@ cdef class ListOffsetArray(Content):
             ],
         )
         content = self._content._getitem_range(start, stop)
-        _size = Index64.empty(1, self._backend.nplike)
+        _size = empty_index64(1, self._backend.nplike)
         assert (
             _size.nplike is self._backend.nplike
             and self._offsets._nplike is self._backend.nplike
@@ -643,7 +644,7 @@ cdef class ListOffsetArray(Content):
             lenstarts = self._offsets.length_() - 1
             starts, stops = self.starts, self.stops
             nexthead, nexttail = ak._slicing.head_tail(tail)
-            nextcarry = Index64.empty(lenstarts, self._backend.nplike)
+            nextcarry = empty_index64(lenstarts, self._backend.nplike)
 
             assert (
                 nextcarry.nplike is self._backend.nplike
@@ -813,7 +814,7 @@ cdef class ListOffsetArray(Content):
             else:
                 self._touch_data(recursive=False)
                 innerlength = unknown_length
-            localindex = Index64.empty(innerlength, nplike)
+            localindex = empty_index64(innerlength, nplike)
             assert localindex.nplike is nplike and offsets.nplike is nplike
             self._backend.maybe_kernel_error(
                 kernels.awkward_ListArray_localindex(

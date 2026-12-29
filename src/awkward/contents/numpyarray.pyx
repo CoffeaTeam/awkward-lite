@@ -461,7 +461,9 @@ cdef class NumpyArray(Content):
         except IndexError as err:
             raise ak._errors.index_error(self, where, str(err)) from err
 
-        if hasattr(out, "shape") and len(out.shape) != 0:
+        if type(out) is cnp.ndarray or (
+            hasattr(out, "shape") and len(out.shape) != 0
+        ):
             return NumpyArray(out, parameters=None, backend=self._backend)
         else:
             return out
@@ -496,7 +498,7 @@ cdef class NumpyArray(Content):
             nextdata = self._data[carry.data]
         except IndexError as err:
             raise ak._errors.index_error(self, carry.data, str(err)) from err
-        return NumpyArray(nextdata, parameters=self._parameters, backend=self._backend)
+        return trusted_numpyarray(nextdata, self._parameters, self._backend)
 
     def _getitem_next_jagged(
         self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail

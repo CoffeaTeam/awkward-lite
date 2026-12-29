@@ -12,6 +12,7 @@ from awkward.contents.content cimport (
 from awkward.index cimport (
     INDEX_32_OR_64,
     Index,
+    empty_index64,
 )
 
 import copy
@@ -541,7 +542,7 @@ cdef class ListArray(Content):
             )
 
         elif isinstance(slicecontent, ak.contents.NumpyArray):
-            _carrylen = ak.index.Index64.empty(1, self._backend.nplike)
+            _carrylen = empty_index64(1, self._backend.nplike)
             assert (
                 _carrylen.nplike is self._backend.nplike
                 and slicestarts.nplike is self._backend.nplike
@@ -564,7 +565,7 @@ cdef class ListArray(Content):
                 slicestarts.length + 1,
                 self._backend.nplike,
             )
-            nextcarry = ak.index.Index64.empty(carrylen, self._backend.nplike)
+            nextcarry = empty_index64(carrylen, self._backend.nplike)
 
             assert (
                 outoffsets.nplike is self._backend.nplike
@@ -611,7 +612,7 @@ cdef class ListArray(Content):
                 )
 
             missing = slicecontent._index
-            _numvalid = ak.index.Index64.empty(1, self._backend.nplike)
+            _numvalid = empty_index64(1, self._backend.nplike)
             assert (
                 _numvalid.nplike is self._backend.nplike
                 and slicestarts.nplike is self._backend.nplike
@@ -632,7 +633,7 @@ cdef class ListArray(Content):
             )
             numvalid = self._backend.nplike.index_as_shape_item(_numvalid[0])
 
-            nextcarry = ak.index.Index64.empty(numvalid, self._backend.nplike)
+            nextcarry = empty_index64(numvalid, self._backend.nplike)
 
             smalloffsets = ak.index.Index64.empty(
                 slicestarts.length + 1,
@@ -724,7 +725,7 @@ cdef class ListArray(Content):
             assert advanced is None
             nexthead, nexttail = ak._slicing.head_tail(tail)
             lenstarts = self._starts.length_()
-            nextcarry = ak.index.Index64.empty(lenstarts, self._backend.nplike)
+            nextcarry = empty_index64(lenstarts, self._backend.nplike)
             head = ak._slicing.normalize_integer_like(head)
             assert (
                 nextcarry.nplike is self._backend.nplike
@@ -757,7 +758,7 @@ cdef class ListArray(Content):
             stop = ak._util.kSliceNone if stop is None else stop
 
             if self._backend.known_data:
-                carrylength = ak.index.Index64.empty(1, self._backend.nplike)
+                carrylength = empty_index64(1, self._backend.nplike)
                 assert (
                     carrylength.nplike is self._backend.nplike
                     and self._starts._nplike is self._backend.nplike
@@ -776,10 +777,10 @@ cdef class ListArray(Content):
                     ),
                     slicer=head,
                 )
-                nextcarry = ak.index.Index64.empty(carrylength[0], self._backend.nplike)
+                nextcarry = empty_index64(carrylength[0], self._backend.nplike)
             else:
                 self._touch_data(recursive=False)
-                nextcarry = ak.index.Index64.empty(unknown_length, self._backend.nplike)
+                nextcarry = empty_index64(unknown_length, self._backend.nplike)
 
             lennextoffsets = lenstarts + 1
             if self._starts.dtype == "int64":
@@ -828,7 +829,7 @@ cdef class ListArray(Content):
                 )
             else:
                 if self._backend.known_data:
-                    total = ak.index.Index64.empty(1, self._backend.nplike)
+                    total = empty_index64(1, self._backend.nplike)
                     assert (
                         total.nplike is self._backend.nplike
                         and nextoffsets.nplike is self._backend.nplike
@@ -935,8 +936,8 @@ cdef class ListArray(Content):
                     return out
 
             else:
-                nextcarry = ak.index.Index64.empty(lenstarts, self._backend.nplike)
-                nextadvanced = ak.index.Index64.empty(lenstarts, self._backend.nplike)
+                nextcarry = empty_index64(lenstarts, self._backend.nplike)
+                nextadvanced = empty_index64(lenstarts, self._backend.nplike)
                 advanced = advanced.to_nplike(self._backend.nplike)
                 assert (
                     nextcarry.nplike is self._backend.nplike
@@ -1177,7 +1178,7 @@ cdef class ListArray(Content):
             innerlength = self._backend.nplike.index_as_shape_item(
                 offsets[-1]
             )  # todo: removed touch_data?
-            localindex = ak.index.Index64.empty(innerlength, self._backend.nplike)
+            localindex = empty_index64(innerlength, self._backend.nplike)
             assert (
                 localindex.nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike

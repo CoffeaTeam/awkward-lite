@@ -14,6 +14,7 @@ from awkward.contents.content cimport Content
 from awkward.index cimport (
     INDEX_32_OR_64,
     Index,
+    empty_index64,
 )
 
 import copy
@@ -387,7 +388,7 @@ cdef class IndexedArray(Content):
                 f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
             )
 
-        nextcarry = ak.index.Index64.empty(self.length_(), self._backend.nplike)
+        nextcarry = empty_index64(self.length_(), self._backend.nplike)
         assert (
             nextcarry.nplike is self._backend.nplike
             and self._index._nplike is self._backend.nplike
@@ -427,7 +428,7 @@ cdef class IndexedArray(Content):
         ):
             _nexthead, _nexttail = ak._slicing.head_tail(tail)
 
-            nextcarry = ak.index.Index64.empty(self._index.length_(), self._backend.nplike)
+            nextcarry = empty_index64(self._index.length_(), self._backend.nplike)
             assert (
                 nextcarry.nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike

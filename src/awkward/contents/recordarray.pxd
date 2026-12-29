@@ -8,6 +8,8 @@ cdef class RecordArray(LazyLengthContent):
     cdef readonly list _contents
     cdef readonly list _fields
 
+    cdef Content trimmed(self, Content content)
+
 
 cdef RecordArray new_recordarray(
     list contents, list fields, object length, object parameters, Backend backend

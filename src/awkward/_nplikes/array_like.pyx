@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+cimport numpy as cnp
+
 from abc import abstractmethod
 
 from awkward._nplikes.shape import ShapeItem
@@ -165,4 +167,9 @@ def maybe_materialize(
         tuple: A tuple where each instance of `type_` is replaced by its materialized form,
         and other ArrayLike or Any objects are returned unchanged.
     """
-    return tuple(arg.materialize() if isinstance(arg, type_) else arg for arg in args)
+    for arg in args:
+        if type(arg) is not cnp.ndarray and isinstance(arg, type_):
+            break
+    else:
+        return args
+    return tuple([arg.materialize() if isinstance(arg, type_) else arg for arg in args])

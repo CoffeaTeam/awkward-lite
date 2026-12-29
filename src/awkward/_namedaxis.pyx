@@ -102,8 +102,10 @@ def _get_named_axis(ctx: tp.Any, allow_any: bool = False) -> AxisMapping:
         >>> _get_named_axis({"other_key": "other_value"})
         {}
     """
-    if isinstance(ctx, highlevel_types()) and getattr(ctx, "_attrs", None) is None:
-        return {}
+    if isinstance(ctx, highlevel_types()):
+        attrs = getattr(ctx, "_attrs", None)
+        if attrs is None or NAMED_AXIS_KEY not in attrs:
+            return {}
 
     from awkward._layout import HighLevelContext
     from awkward.highlevel import Array, Record

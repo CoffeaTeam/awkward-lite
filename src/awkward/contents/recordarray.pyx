@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_RECORD, Meta, allow_patching, field_to_index, has_field, index_to_field, select_content
+cimport numpy as cnp
+
 from awkward._backends.backend cimport Backend
-from awkward.contents.content cimport Content, LazyLengthContent
-from awkward.index cimport Index
+from awkward.contents.content cimport (
+    Content,
+    LazyLengthContent,
+    first,
+)
+from awkward.index cimport (
+    INDEX64,
+    Index,
+)
 
 import copy
 import json
@@ -101,6 +110,23 @@ cdef object _calculate_recordarray_length(
                 )
 
     return length
+
+
+cdef bint wrap_negative(cnp.ndarray where, object length):
+    """
+    Add the length to the negative positions, in place. Returns False if any
+    position is beyond the length.
+    """
+    cdef cnp.npy_int64* positions = <cnp.npy_int64*>cnp.PyArray_DATA(where)
+    cdef cnp.npy_int64 size = length
+    cdef cnp.npy_intp i
+    cdef bint valid = True
+    for i in range(cnp.PyArray_DIM(where, 0)):
+        if positions[i] < 0:
+            positions[i] += size
+        if positions[i] >= size:
+            valid = False
+    return valid
 
 
 cdef RecordArray new_recordarray(
@@ -466,15 +492,18 @@ cdef class RecordArray(LazyLengthContent):
         return "".join(out)
 
     def content(self, index_or_field: str | SupportsIndex) -> Content:
-        out = select_content(self, index_or_field)
-        if (
-            self.length_() is unknown_length
-            or out.length is unknown_length
-            or out.length == self.length_()
-        ):
-            return out
+        return self.trimmed(select_content(self, index_or_field))
+
+    cdef Content trimmed(self, Content content):
+        length = self.length_()
+        if length is unknown_length:
+            # asking for the content's length would report its shape as touched
+            return content
+        content_length = content.length_()
+        if content_length is unknown_length or content_length == length:
+            return content
         else:
-            return out[: self.length_()]
+            return first(content, length)
 
     def maybe_content(self, index_or_field) -> Content:
         if self.has_field(index_or_field):
@@ -508,9 +537,12 @@ cdef class RecordArray(LazyLengthContent):
         if not self._backend.known_data:
             self._touch_shape(recursive=False)
 
-        start, stop, _, length = self._backend.nplike.derive_slice_for_length(
-            slice(start, stop), self.length_()
-        )
+            start, stop, _, length = self._backend.nplike.derive_slice_for_length(
+                slice(start, stop), self.length_()
+            )
+        else:
+            start, stop, _ = slice(start, stop).indices(self.length_())
+            length = max(0, stop - start)
 
         # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
         # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
@@ -528,12 +560,14 @@ cdef class RecordArray(LazyLengthContent):
                 backend=self._backend,
             )
         else:
-            return RecordArray(
-                [x._getitem_range(start, stop) for x in self._contents],
+            return new_recordarray(
+                [
+                    (<Content>x)._getitem_range(start, stop) for x in self._contents
+                ],
                 self._fields,
                 length,
-                parameters=self._parameters,
-                backend=self._backend,
+                self._parameters,
+                self._backend,
             )
 
     def _getitem_field(
@@ -588,8 +622,11 @@ cdef class RecordArray(LazyLengthContent):
             if allow_lazy != "copied":
                 where = where.copy()
 
-            negative = where < 0
-            if self._backend.known_data:
+            if (<Index>carry).real and (<Index>carry).tag == INDEX64:
+                if not wrap_negative(<cnp.ndarray>where, self.length_()):
+                    raise ak._errors.index_error(self, where)
+            elif self._backend.known_data:
+                negative = where < 0
                 if self._backend.nplike.any(negative):
                     where[negative] += self.length_()
 
@@ -601,23 +638,19 @@ cdef class RecordArray(LazyLengthContent):
 
         else:
             contents = [
-                self.content(i)._carry(carry, allow_lazy)
-                for i in range(len(self._contents))
+                self.trimmed(x)._carry(carry, allow_lazy) for x in self._contents
             ]
 
             # if issubclass(carry.dtype.type, np.integer):
             #     length = carry.length
             # else:
             #     length = self.length_()
-            assert issubclass(carry.dtype.type, np.integer)
-            length = carry.length
-
-            return RecordArray(
+            return new_recordarray(
                 contents,
                 self._fields,
-                length,
-                parameters=self._parameters,
-                backend=self._backend,
+                (<Index>carry).length_(),
+                self._parameters,
+                self._backend,
             )
 
     def _getitem_next_jagged(

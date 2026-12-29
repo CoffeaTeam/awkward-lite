@@ -15,6 +15,8 @@ cdef class Options:
     # what Python actions get
     cdef object mapping
 
+    cdef int read(self) except -1
+
 
 cdef class Step:
     """

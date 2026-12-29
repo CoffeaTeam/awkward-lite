@@ -405,7 +405,13 @@ cdef bint _is_plain_argument(object x) except -1:
 
 
 cdef object _apply_ufunc(Backend backend, object ufunc, list args, dict kwargs):
-    if backend.known_data and type(ufunc) is numpy.ufunc and len(kwargs) == 0:
+    if (
+        backend.known_data
+        and type(ufunc) is numpy.ufunc
+        and len(kwargs) == 0
+        # `apply_ufunc` also broadcasts the core dimensions of others, such as `np.vecdot`
+        and ufunc.signature is None
+    ):
         for x in args:
             if not _is_plain_argument(x):
                 break

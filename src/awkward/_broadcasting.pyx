@@ -425,6 +425,18 @@ cdef class Options:
             }
         self.mapping = mapping
 
+    cdef int read(self) except -1:
+        """Python actions get the mapping and can change it."""
+        mapping = self.mapping
+        self.allow_records = mapping.get("allow_records", self.allow_records)
+        self.left_broadcast = mapping.get("left_broadcast", self.left_broadcast)
+        self.right_broadcast = mapping.get("right_broadcast", self.right_broadcast)
+        self.numpy_to_regular = mapping.get("numpy_to_regular", self.numpy_to_regular)
+        self.regular_to_jagged = mapping.get(
+            "regular_to_jagged", self.regular_to_jagged
+        )
+        return 0
+
 
 @cython.freelist(8)
 cdef class Step:
@@ -649,6 +661,8 @@ cdef tuple broadcast_any(Step step):
     cdef bint any_nd_numpy = False, any_list = False, any_indexed = False
     cdef bint only_unmasked = True
     cdef Content x
+    if not isinstance(step.action, Action):
+        step.options.read()
     for x in step.contents:
         flags |= x.flags
         if x.flags & IS_NUMPY:

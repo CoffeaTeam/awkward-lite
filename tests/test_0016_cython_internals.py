@@ -713,3 +713,25 @@ def test_carry_does_not_write_into_read_only_memory():
     with pytest.raises(ValueError, match="read-only"):
         record._carry(ak.index.Index64(where), "copied")
     assert where.tolist() == [-1, 0]
+
+
+def test_ufuncs_with_core_dimensions():
+    array = ak.Array(np.arange(6.0).reshape(3, 2))
+    assert np.vecdot(array, 2.0).to_list() == [2, 10, 18]
+    assert np.vecdot(array, 300).to_list() == [300, 1500, 2700]
+    assert np.vecdot(array, ak.Array(np.ones((3, 1)))).to_list() == [1, 5, 9]
+
+
+def test_actions_can_change_options():
+    def action(layouts, options, **kwargs):
+        options["left_broadcast"] = False
+
+    lists, numbers = ak.Array([[1, 2], [3]]), ak.Array([10, 20])
+    with pytest.raises(ValueError, match="cannot broadcast"):
+        ak.transform(action, lists, numbers, expect_return_value=False)
+
+    # vector does this
+    def action(layouts, options, **kwargs):
+        options.pop("broadcast_parameters_rule", None)
+
+    ak.transform(action, lists, numbers, expect_return_value=False)

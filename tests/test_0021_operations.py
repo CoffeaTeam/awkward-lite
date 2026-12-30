@@ -226,3 +226,11 @@ def test_lengths_of_layouts():
 def test_parameters_are_checked():
     with pytest.raises(TypeError, match="not allowed"):
         ak.with_parameter(ak.Array([1, 2]), "__array__", "categorical")
+
+
+def test_unflatten_with_a_remainder():
+    assert ak.unflatten(np.arange(4), 2).to_list() == [[0, 1], [2, 3]]
+    assert ak.unflatten(np.arange(0), 0).to_list() == []
+    for size in (2, 0, -1, 6):
+        with pytest.raises(ValueError):
+            ak.unflatten(np.arange(5), size)

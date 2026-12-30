@@ -175,6 +175,14 @@ def _impl(array, counts, axis, highlevel, behavior, attrs):
                 and (counts < 0 or counts > layout.length > 0)
             ):
                 raise ValueError("too large counts for array or negative counts")
+            elif (
+                counts is not unknown_length
+                and layout.length is not unknown_length
+                and (layout.length != 0 if counts == 0 else layout.length % counts != 0)
+            ):
+                raise ValueError(
+                    f"array of length {layout.length} cannot be split into lists of length {counts}"
+                )
             out = ak.contents.RegularArray(layout, counts)
 
         else:

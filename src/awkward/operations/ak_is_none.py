@@ -70,12 +70,7 @@ def _impl(array, axis, highlevel, behavior, attrs):
         posaxis = maybe_posaxis(layout, axis, depth)
 
         if posaxis is not None and posaxis + 1 == depth:
-            if layout.is_indexed and not layout.is_option:
-                node = layout.content
-            else:
-                node = layout
-
-            if node.is_union or node.is_record:
+            if layout.is_union or layout.is_record:
                 return None
 
             elif layout.is_option:

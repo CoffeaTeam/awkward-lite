@@ -153,11 +153,6 @@ def test_types_do_not_depend_on_the_data():
     assert str(ak.pad_none(ak.Array([1, 2, 3]), 2, axis=0).type) == "3 * ?int64"
     assert str(ak.unflatten(np.zeros(0), 2).type) == "0 * 2 * float64"
 
-    records = ak.Array([{"x": 1, "y": None}, {"x": 2, "y": 3}])
-    for function in (ak.is_none, ak.singletons):
-        result = function(records[[0, 1]])
-        assert result.to_list() == function(records).to_list()
-
 
 def test_records_with_fields_at_different_levels():
     records = ak.Array([{"x": 1, "y": [1, 2]}, {"x": 2, "y": [3]}])

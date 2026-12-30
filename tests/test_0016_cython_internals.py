@@ -845,12 +845,16 @@ def test_nested_layouts_fit_into_a_small_stack():
 
     # threads have this much in musl, and more elsewhere
     previous = threading.stack_size(1024 * 1024)
+    # Python 3.11 counts calls, and does not look at the stack
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(100_000)
     try:
         thread = threading.Thread(target=work)
         thread.start()
         thread.join()
     finally:
         threading.stack_size(previous)
+        sys.setrecursionlimit(limit)
     assert results == [381] * 4
 
 

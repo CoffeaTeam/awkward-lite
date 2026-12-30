@@ -415,7 +415,9 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
             state.pop("_cpp_type", None)
             state.pop("_generator", None)
             state.pop("_lookup", None)
-            object.__setattr__(self, "__class__", new_class)
+            # free-threaded Python stops all threads for this
+            if new_class is not previous_class:
+                object.__setattr__(self, "__class__", new_class)
         else:
             self._numbaview = None
             self._cpp_type = self._generator = self._lookup = None
@@ -1992,7 +1994,9 @@ class Record(NDArrayOperatorsMixin):
         new_class = get_record_class(self._layout, self._behavior)
         if previous_class._plain_setattr:
             self.__dict__.pop("_numbaview", None)
-            object.__setattr__(self, "__class__", new_class)
+            # free-threaded Python stops all threads for this
+            if new_class is not previous_class:
+                object.__setattr__(self, "__class__", new_class)
         else:
             self._numbaview = None
             self.__class__ = new_class

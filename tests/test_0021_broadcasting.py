@@ -86,6 +86,14 @@ def test_categorical_with_missing_values():
     assert (ak.Array(layout) + 1).to_list() == [11, None, 21]
     assert (ak.Array(layout) + ak.Array([1, 2, 3])).to_list() == [11, None, 23]
 
+    # a missing value is not equal to anything, also if both are missing
+    for equal in (
+        ak.Array(layout) == ak.Array(layout)[[2, 1, 0]],
+        ak.Array(layout) == [10, 10, 10],
+    ):
+        assert equal.to_list() == [equal[0], None, False]
+        assert str(equal.type) == "3 * ?bool"
+
 
 def test_statistics_with_missing_values():
     x, y = ak.Array([2, 3, 4, None]), ak.Array([2, 1.5, 1.5, -1])

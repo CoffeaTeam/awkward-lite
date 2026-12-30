@@ -291,8 +291,13 @@ def _array_ufunc_categorical(
 
             one_mapped = one_to_two[one_index]
 
-        out = one_mapped == two_index
-        return (ak.contents.NumpyArray(out),)
+        out = ak.contents.NumpyArray(one_mapped == two_index)
+        if one.is_option or two.is_option:
+            is_missing = numpy.logical_or(one_index < 0, two_index < 0)
+            out = ak.contents.ByteMaskedArray(
+                ak.index.Index8(is_missing.view(numpy.int8)), out, valid_when=False
+            ).to_IndexedOptionArray64()
+        return (out,)
     else:
         nextinputs = []
         for x in inputs:

@@ -1745,7 +1745,10 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
         # For pickle >= 5, we can avoid copying the buffers
         if protocol >= 5:
-            container = {k: pickle.PickleBuffer(v) for k, v in container.items()}
+            # (as bytes, because NumPy has no buffers of date-times)
+            container = {
+                k: pickle.PickleBuffer(v.view(np.uint8)) for k, v in container.items()
+            }
 
         if self._behavior is ak.behavior:
             behavior = None
@@ -2616,7 +2619,10 @@ class Record(NDArrayOperatorsMixin):
 
         # For pickle >= 5, we can avoid copying the buffers
         if protocol >= 5:
-            container = {k: pickle.PickleBuffer(v) for k, v in container.items()}
+            # (as bytes, because NumPy has no buffers of date-times)
+            container = {
+                k: pickle.PickleBuffer(v.view(np.uint8)) for k, v in container.items()
+            }
 
         if self._behavior is ak.behavior:
             behavior = None
@@ -2922,6 +2928,12 @@ class ArrayBuilder(Sized):
         The high-level type of this accumulated array, presented as a string.
         """
         return str(self.type)
+
+    def __reduce_ex__(self, protocol: int):
+        if protocol < 2:
+            # pybind11 would terminate the process
+            raise TypeError(f"cannot pickle {type(self).__name__!r} object")
+        return super().__reduce_ex__(protocol)
 
     def __len__(self):
         """

@@ -277,9 +277,11 @@ class NumpyArray(NumpyMeta, Content):
     ):
         assert isinstance(form, self.form_cls)
         key = getkey(self, form, "data")
-        container[key] = ak._util.native_to_byteorder(
-            self._raw(backend.nplike), byteorder
-        )
+        raw = self._raw(backend.nplike)
+        if raw.ndim > 1:
+            # from_buffers reads this buffer as a one-dimensional array
+            raw = backend.nplike.reshape(raw, (-1,))
+        container[key] = ak._util.native_to_byteorder(raw, byteorder)
 
     def _to_typetracer(self, forget_length: bool) -> Self:
         backend = TypeTracerBackend.instance()

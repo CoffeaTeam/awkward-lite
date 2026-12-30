@@ -1256,7 +1256,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         assert isinstance(x, TypeTracerArray)
         # array
         try_touch_data(x)
-        return (TypeTracerArray._new(np.dtype(np.int64), (unknown_length,)),) * len(
+        return (TypeTracerArray._new(np.dtype(np.intp), (unknown_length,)),) * len(
             x.shape
         )
 

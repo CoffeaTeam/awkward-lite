@@ -12,6 +12,7 @@ from libc.stdint cimport (
     uint32_t,
     uint64_t,
 )
+from libcpp cimport bool as cbool
 
 from awkward._backends.backend cimport Backend
 from awkward._nplikes.array_like cimport MaterializableArray
@@ -59,19 +60,6 @@ cdef cnp.ndarray buffer(object x):
         )
     assert cnp.PyArray_IS_C_CONTIGUOUS(<cnp.ndarray>x), "kernel expects contiguous array"
     return <cnp.ndarray>x
-
-
-cdef extern from *:
-    """
-    // The address of an array's data, which converts itself to the type of pointer that a
-    // kernel takes (kernels.h has the declarations).
-    struct ArrayData {
-        void* address;
-        explicit ArrayData(PyArrayObject* x) : address(PyArray_DATA(x)) {}
-        template <typename T> operator T*() const { return static_cast<T*>(address); }
-    };
-    """
-    void* data "ArrayData"(cnp.ndarray x) noexcept nogil
 
 
 cdef inline object integer(object x):

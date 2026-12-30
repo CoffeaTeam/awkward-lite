@@ -261,11 +261,11 @@ type_to_code = {
 
 
 def cython_type(typename):
-    """How Cython sees a type of the specification: all pointers are the same."""
-    typename, pointers = parse_type(typename)
+    """A type of the specification in Cython."""
+    name, pointers = parse_type(typename)
     if pointers:
-        return "void*"
-    return "bint" if typename == "bool" else typename
+        return type_to_ctype(typename).replace("bool", "cbool")
+    return "bint" if name == "bool" else name
 
 
 def convert(name, typename):
@@ -362,7 +362,9 @@ def write_call(spec, file):
         args = []
         for name in names:
             if name in arrays:
-                args.append(f"data(_{name})")
+                args.append(
+                    f"<{cython_type(types[name][which])}>cnp.PyArray_DATA(_{name})"
+                )
             elif name in varying:
                 typename = types[name][which]
                 variable = f"_{name}_{type_to_code[typename].lower()}"
@@ -370,9 +372,9 @@ def write_call(spec, file):
                 args.append(variable)
             else:
                 args.append(f"_{name}")
-        file.write(
-            f"        with nogil: err = c_{function['name']}({', '.join(args)})\n"
-        )
+        file.write(f"        with nogil:\n            err = c_{function['name']}(\n")
+        file.write("".join(f"                {arg},\n" for arg in args))
+        file.write("            )\n")
 
     file.write("    else:\n")
     keynames = "".join(f"_{name}, " for name in keys)

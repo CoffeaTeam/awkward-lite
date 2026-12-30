@@ -34,19 +34,13 @@ def where(condition, *args, mergebool=True, highlevel=True, behavior=None, attrs
     for all `i`. The structure of `x` and `y` do not need to be the same; if
     they are incompatible types, the output will have #ak.type.UnionType.
 
-    `condition`, `x`, and `y` are broadcast against each other as in
-    #ak.broadcast_arrays before elements are selected. At the level where
-    elements are selected, a missing value (None) in `condition` gives None,
-    and a missing value in `x` or `y` gives None only where it is selected. A
-    missing list in any of the three that has to be broadcast against deeper
-    lists in the others gives a missing list in the output, whichever elements
-    the condition would have selected inside it, but other missing values are
-    broadcast to the elements of these lists. For example,
+    A missing value (None) in `condition` gives None, and a missing value in `x`
+    or `y` gives None only where it is selected. If `condition` has lists, they
+    select the elements of the lists in `x` and `y`, and a missing list in `x` or
+    `y` is like a list of missing values. For example,
 
-        >>> ak.where([True, False], [[1, 2], None], [[10, 11], [12, 13]])
-        <Array [[1, 2], [12, 13]] type='2 * option[var * int64]'>
-        >>> ak.where([[True, True], [False, False]], [[1, 2], None], [[10, 11], [12, 13]])
-        <Array [[1, 2], None] type='2 * option[var * int64]'>
+        >>> ak.where([[True, True], [False, True], None], [[1, 2], None, [3]], 0)
+        <Array [[1, 2], [0, None], None] type='3 * option[var * ?int64]'>
 
     Args:
         condition: Array-like data (anything #ak.to_layout recognizes) of booleans.

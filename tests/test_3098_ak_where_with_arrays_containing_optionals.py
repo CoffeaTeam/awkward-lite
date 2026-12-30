@@ -103,15 +103,14 @@ def test_ak_where_with_optionals_multidim():
         )
     ) == [[1, 2], [12, 13]]
 
-    # Option types only in X, not condition. A missing list in X is missing
-    # after broadcasting, as in ak.broadcast_arrays (see #3560).
+    # Option types only in X, not condition
     assert to_list(
         ak.where(
             ak.Array([[True, True], [False, False]]),
             ak.Array([[1, 2], None]),
             ak.Array([[10, 11], [12, 13]]),
         )
-    ) == [[1, 2], None]
+    ) == [[1, 2], [12, 13]]
 
     # Option types in condition and X, only one level of depth
     assert to_list(
@@ -120,9 +119,7 @@ def test_ak_where_with_optionals_multidim():
             ak.Array([[1, 2], None, None, [7, 8]]),
             ak.Array([[11, 12], [13, 14], [15, 16], [17, 18]]),
         )
-    ) == [[1, 2], None, None, None]
-    # Missing lists in the condition or in X stay missing lists, with the
-    # outer option-type preserved, as in ak.broadcast_arrays (see #3560).
+    ) == [[1, 2], [13, 14], [None, 16], None]
 
     assert to_list(
         ak.where(

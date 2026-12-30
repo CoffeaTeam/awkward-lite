@@ -2,22 +2,10 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import awkward as ak
-
-
-def _check_consistent_with_broadcast_arrays(condition, x, y):
-    result = ak.where(condition, x, y)
-    c, bx, by = ak.broadcast_arrays(condition, x, y)
-    assert result.type == (bx + by).type
-    expected = [
-        None if ci is None or (xi if ci else yi) is None else (xi if ci else yi)
-        for ci, xi, yi in zip(c.tolist(), bx.tolist(), by.tolist(), strict=True)
-    ]
-    # The outer structure (which lists are missing) matches ak.broadcast_arrays.
-    assert [r is None for r in result.tolist()] == [e is None for e in expected]
-    return result
 
 
 def test_issue_example():
@@ -27,20 +15,51 @@ def test_issue_example():
 
     result = ak.where(condition, y, z)
     assert result.tolist() == [None, [1], None, [13]]
-    assert str(result.type) == "4 * option[var * int64]"
-    _check_consistent_with_broadcast_arrays(condition, y, z)
+    assert str(result.type) == "4 * option[var * ?int64]"
+
+
+def test_numpy():
+    # a missing list in x or y is like a list of missing values
+    condition = np.array([[True, True], [False, False], [True, False], [False, True]])
+    x = np.ma.array(np.arange(8).reshape(4, 2), mask=[[0, 0], [1, 1], [1, 1], [0, 0]])
+    y = np.ma.array(10 + x.data, mask=[[0, 0], [0, 0], [0, 0], [1, 1]])
+    expected = np.ma.where(condition, x, y).tolist()
+    assert expected == [[0, 1], [12, 13], [None, 15], [None, 7]]
+
+    ak_x = ak.Array([[0, 1], None, None, [6, 7]])
+    ak_y = ak.Array([[10, 11], [12, 13], [14, 15], None])
+    for regular in (False, True):
+        if regular:
+            ak_x, ak_y = ak.to_regular(ak_x), ak.to_regular(ak_y)
+        for c in (ak.Array(condition), ak.Array(condition.tolist())):
+            assert ak.where(c, ak_x, ak_y).tolist() == expected
 
 
 def test_missing_list_in_alternative():
-    condition = ak.Array([[True, False], [True], [False]])
-    x = ak.Array([[1, 2], None, [3]])
-    y = ak.Array([[10, 20], [30], None])
+    condition = ak.Array([[True, False], [True], [False], []])
+    x = ak.Array([[1, 2], None, [3], None])
+    y = ak.Array([[10, 20], [30], None, None])
 
     result = ak.where(condition, x, y)
-    assert result.tolist() == [[1, 20], None, None]
-    assert str(result.type) == "3 * option[var * int64]"
-    assert result.type == (x + y).type
-    _check_consistent_with_broadcast_arrays(condition, x, y)
+    assert result.tolist() == [[1, 20], [None], [None], []]
+    assert str(result.type) == "4 * var * ?int64"
+
+    # the condition is broadcast, too
+    result = ak.where(
+        ak.Array(np.array([[True], [False]])), ak.Array([None, [1, 2]]), 0
+    )
+    assert result.tolist() == [[None], [0, 0]]
+    y = ak.Array([[1, 2, 3], [4, 5]])
+    result = ak.where(ak.Array(np.array([[True], [False]])), ak.Array([None, None]), y)
+    assert result.tolist() == [[None, None, None], [4, 5]]
+
+
+def test_deeper_lists():
+    condition = ak.Array([[[True, False], [False]], [[True]], [[False, True]]])
+    x = ak.Array([[[1, 2], None], None, [[3, 4]]])
+    y = ak.Array([[[5, 6], [7]], [[8]], None])
+    result = ak.where(condition, x, y)
+    assert result.tolist() == [[[1, 6], [7]], [[None]], [[None, 4]]]
 
 
 def test_missing_scalar():
@@ -78,17 +97,12 @@ def test_typetracer(backend):
         ak.to_backend(z, backend),
     )
     assert result.layout.form == expected.layout.form
-    assert str(result.type) == "4 * option[var * int64]"
+    assert str(result.type) == "4 * option[var * ?int64]"
 
 
 def test_condition_depth():
-    # A 1-D condition selects whole lists, so an unselected missing list does
-    # not mask the result. A 2-D condition broadcasts first, as in
-    # ak.broadcast_arrays, so the missing list masks the row.
     x = ak.Array([[1, 2], None])
     y = ak.Array([[10, 11], [12, 13]])
-    assert ak.where(ak.Array([True, False]), x, y).tolist() == [[1, 2], [12, 13]]
-    assert ak.where(ak.Array([[True, True], [False, False]]), x, y).tolist() == [
-        [1, 2],
-        None,
-    ]
+    for condition in ([True, False], [[True, True], [False, False]]):
+        result = ak.where(ak.Array(condition), x, y)
+        assert result.tolist() == [[1, 2], [12, 13]]

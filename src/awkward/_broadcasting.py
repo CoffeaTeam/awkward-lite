@@ -1037,6 +1037,54 @@ def apply_step(
         )
         return masked
 
+    def broadcast_missing_lists_akwhere(i):
+        """
+        The missing lists of input `i` don't have a length, so they are broadcast like
+        missing scalars, separately from the lists that are not missing.
+        """
+        nplike = backend.nplike
+        is_missing = inputs[i].mask_as_bool(valid_when=False)
+        index = nplike.empty(is_missing.shape[0], dtype=np.int64)
+
+        outcontents = []
+        for mask in (nplike.logical_not(is_missing), is_missing):
+            positions = nplike.nonzero(mask)[0]
+            count = nplike.shape_item_as_index(positions.shape[0])
+            index[positions] = nplike.arange(count, dtype=np.int64)
+
+            carry = Index64(positions)
+            nextinputs = [
+                x._carry(carry, True) if isinstance(x, Content) else x for x in inputs
+            ]
+            lists = nextinputs[i].project()
+            if mask is is_missing:
+                if lists.is_numpy:
+                    lists = lists.to_RegularArray()
+                nextinputs[i] = IndexedOptionArray.simplified(
+                    Index64(nplike.full(positions.shape[0], -1, dtype=np.int64)),
+                    lists.content,
+                )
+            else:
+                nextinputs[i] = lists
+
+            outcontent = apply_step(
+                backend,
+                nextinputs,
+                action,
+                depth,
+                copy.copy(depth_context),
+                lateral_context,
+                options,
+            )
+            assert isinstance(outcontent, tuple) and len(outcontent) == 1
+            outcontents.append(outcontent[0])
+
+        return (
+            UnionArray.simplified(
+                Index8(is_missing.view(np.int8)), Index64(index), outcontents
+            ),
+        )
+
     def broadcast_any_union():
         nextparameters = []
 
@@ -1189,22 +1237,20 @@ def apply_step(
 
         # Any option-types?
         elif any(x.is_option for x in contents):
-            if all(not x.is_option or isinstance(x, UnmaskedArray) for x in contents):
+            # ak.where selects the elements at the innermost level of the condition.
+            # Above that level, only a missing list of the condition is missing in
+            # the output. Missing values of x and y are broadcast to the elements.
+            if options["function_name"] == "ak.where" and _has_nested_lists(inputs[2]):
+                if inputs[2].is_option:
+                    return broadcast_any_option(lambda x: x is inputs[2])
+                for i, x in enumerate(inputs[:2]):
+                    if isinstance(x, Content) and x.is_option and _has_nested_lists(x):
+                        return broadcast_missing_lists_akwhere(i)
+                return broadcast_any_list()
+            elif all(not x.is_option or isinstance(x, UnmaskedArray) for x in contents):
                 return broadcast_any_option_all_UnmaskedArray()
             elif options["function_name"] == "ak.where":
-                # The elements are selected at the innermost level of the condition.
-                # A missing value there is only selected with its element.
-                if not _has_nested_lists(inputs[2]):
-                    return broadcast_any_option_akwhere()
-                # Above that level, a missing list propagates as in every other
-                # broadcast (see #3560), but other missing values are broadcast to
-                # the elements of the lists, like the ones that are not missing.
-                elif any(x.is_option and _has_nested_lists(x) for x in contents):
-                    return broadcast_any_option(
-                        lambda x: x.is_option and _has_nested_lists(x)
-                    )
-                else:
-                    return broadcast_any_list()
+                return broadcast_any_option_akwhere()
             else:
                 return broadcast_any_option()
 

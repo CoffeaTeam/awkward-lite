@@ -297,6 +297,8 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
     _numbaview = _cpp_type = _generator = _lookup = None
     # see `_has_plain_setattr`
     _plain_setattr = True
+    # no overload, which `ak.*` functions would otherwise ask `__getattr__` for
+    __awkward_function__ = None
 
     def __init__(
         self,
@@ -1890,6 +1892,8 @@ class Record(NDArrayOperatorsMixin):
     _numbaview = None  # lazily built cache, reset by `_update_class`
     # see `_has_plain_setattr`
     _plain_setattr = True
+    # no overload, which `ak.*` functions would otherwise ask `__getattr__` for
+    __awkward_function__ = None
 
     def __init__(
         self,

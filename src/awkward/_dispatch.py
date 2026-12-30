@@ -45,21 +45,20 @@ def named_high_level_function(
 
                 # Permit a third-party array object to intercept the invocation
                 for array_like in array_likes:
-                    try:
-                        custom_impl = array_like.__awkward_function__
-                    except AttributeError:
+                    custom_impl = getattr(array_like, "__awkward_function__", None)
+                    if custom_impl is None:
                         continue
-                    else:
-                        result = custom_impl(dispatch, array_likes, args, kwargs)
 
-                        # Future proof the implementation by permitting the `__awkward_function__` to return `NotImplemented`
-                        # This may later be used to signal that another overload should be used.
-                        if result is NotImplemented:
-                            raise NotImplementedError(
-                                f"no overload for {name} with arguments {array_likes}"
-                            )
-                        else:
-                            return result
+                    result = custom_impl(dispatch, array_likes, args, kwargs)
+
+                    # Future proof the implementation by permitting the `__awkward_function__` to return `NotImplemented`
+                    # This may later be used to signal that another overload should be used.
+                    if result is NotImplemented:
+                        raise NotImplementedError(
+                            f"no overload for {name} with arguments {array_likes}"
+                        )
+                    else:
+                        return result
 
                 # Failed to find a custom overload, so resume the original function
                 try:

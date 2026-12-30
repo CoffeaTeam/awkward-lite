@@ -45,9 +45,8 @@ def named_high_level_function(
 
                 # Permit a third-party array object to intercept the invocation
                 for array_like in array_likes:
-                    try:
-                        custom_impl = array_like.__awkward_function__
-                    except AttributeError:
+                    custom_impl = getattr(array_like, "__awkward_function__", None)
+                    if custom_impl is None:
                         continue
                     else:
                         result = custom_impl(dispatch, array_likes, args, kwargs)

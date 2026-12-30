@@ -977,7 +977,7 @@ class UnionArray(UnionMeta[Content], Content):
             raise AxisError("axis=0 not allowed for flatten")
 
         else:
-            has_offsets = False
+            has_offsets = []
             offsetsraws = self._backend.nplike.empty(len(self._contents), dtype=np.intp)
             contents = []
 
@@ -986,10 +986,42 @@ class UnionArray(UnionMeta[Content], Content):
                 offsets, flattened = self._contents[i]._offsets_and_flattened(
                     axis, depth
                 )
-                offsetsraws[i] = offsets.ptr
+                if self._backend.nplike.known_data:
+                    offsetsraws[i] = offsets.ptr
                 keep_offsets.append(offsets)
                 contents.append(flattened)
-                has_offsets = offsets.length != 0
+                has_offsets.append(
+                    offsets.length is unknown_length or offsets.length != 0
+                )
+
+            if any(has_offsets) and not all(has_offsets):
+                raise ValueError(
+                    f"cannot flatten a union at axis={axis}, which is at different "
+                    "levels in its contents"
+                )
+
+            has_offsets = any(has_offsets)
+            if has_offsets and not self._backend.nplike.known_data:
+                # The output length depends on tags, indices, and child offsets.
+                # Record those dependencies without constructing device/host pointers.
+                self._touch_data(recursive=False)
+                for offsets in keep_offsets:
+                    offsets._touch_data()
+                return (
+                    ak.index.Index64.empty(
+                        self._tags.length + 1, nplike=self._backend.nplike
+                    ),
+                    UnionArray(
+                        ak.index.Index8.empty(
+                            unknown_length, nplike=self._backend.nplike
+                        ),
+                        ak.index.Index64.empty(
+                            unknown_length, nplike=self._backend.nplike
+                        ),
+                        contents,
+                        parameters=self._parameters,
+                    ),
+                )
 
             if has_offsets:
                 total_length = ak.index.Index64.empty(1, nplike=self._backend.nplike)

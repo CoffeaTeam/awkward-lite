@@ -687,7 +687,7 @@ class RecordArray(RecordMeta[Content], Content):
                     )
                 contents.append(flattened)
             offsets = ak.index.Index64.zeros(
-                1,
+                0,
                 nplike=self._backend.nplike,
                 dtype=np.int64,
             )
@@ -797,7 +797,7 @@ class RecordArray(RecordMeta[Content], Content):
             from operator import attrgetter
 
             minlength = self.length
-            minlength += sum(map(attrgetter("length"), others))
+            minlength += sum(map(attrgetter("length"), headless))
 
         next = RecordArray(
             nextcontents,

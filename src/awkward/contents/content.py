@@ -699,12 +699,9 @@ class Content(Meta):
                 )
 
             out = ak._slicing.getitem_next_array_wrap(
-                self._carry(carry, allow_lazy), where.shape
+                self._carry(carry, allow_lazy), where.shape, 1
             )
-            if out.length is not unknown_length and out.length == 0:
-                return out._getitem_nothing()
-            else:
-                return out._getitem_at(0)
+            return out._getitem_at(0)
 
         elif isinstance(where, ak.contents.RegularArray):
             maybe_numpy = where.maybe_to_NumpyArray()

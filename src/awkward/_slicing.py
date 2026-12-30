@@ -21,6 +21,7 @@ from awkward._typing import TYPE_CHECKING, Sequence, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
     from awkward._nplikes.numpy_like import ArrayLike, NumpyLike
+    from awkward._nplikes.shape import ShapeItem
     from awkward.contents.content import Content
     from awkward.index import Index
 
@@ -724,12 +725,13 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
 
 
 def getitem_next_array_wrap(
-    outcontent: Content, shape: tuple[int], outer_length: int = 0
+    outcontent: Content, shape: tuple[ShapeItem, ...], outer_length: ShapeItem
 ) -> Content:
-    for i in range(len(shape))[::-1]:
-        length = shape[i - 1] if i > 0 else outer_length
-        size = shape[i]
-        if size is None:
-            size = 1
+    # the number of lists at each level, which the content does not tell for size 0
+    lengths = [outer_length]
+    for size in shape[:-1]:
+        lengths.append(lengths[-1] * size)
+
+    for size, length in zip(reversed(shape), reversed(lengths), strict=True):
         outcontent = ak.contents.RegularArray(outcontent, size, length, parameters=None)
     return outcontent

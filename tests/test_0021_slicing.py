@@ -34,6 +34,14 @@ def test_two_dimensional_array_after_a_slice(items):
         assert x[where].to_list() == array[where].tolist()
 
 
+@pytest.mark.parametrize("shape", [(2, 0), (0, 2), (2, 3, 0)])
+def test_empty_multidimensional_array(shape):
+    array, index = np.zeros((4, 3, 2)), np.zeros(shape, dtype=np.int64)
+    for x in (ak.Array(array), ak.from_regular(array, axis=None)):
+        for where in (index, (slice(None), index), (slice(None), index, 0)):
+            assert x[where].to_list() == array[where].tolist()
+
+
 def test_arrays_in_lists_of_numpy_arrays():
     data = np.arange(12).reshape(6, 2)
     offsets = ak.index.Index64(np.array([0, 3, 6]))

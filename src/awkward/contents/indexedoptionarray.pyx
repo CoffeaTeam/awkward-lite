@@ -114,7 +114,7 @@ cdef class IndexedOptionArray(Content):
     def __cinit__(self):
         self.flags = IS_INDEXED | IS_OPTION
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
@@ -1656,7 +1656,7 @@ cdef class IndexedOptionArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

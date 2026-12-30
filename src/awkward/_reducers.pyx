@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 cimport awkward._cpp.kernels as kernels
-from awkward.contents.numpyarray cimport NumpyArray, new_numpyarray
+from awkward.contents.numpyarray cimport NumpyArray
 from awkward.index cimport Index
 
 from abc import abstractmethod
@@ -171,7 +171,7 @@ class ArgMin(KernelReducer):
                     outlength,
                 )
             )
-        result_array = new_numpyarray(result, parameters=None, backend=array._backend)
+        result_array = NumpyArray(result, parameters=None, backend=array._backend)
         apply_positional_corrections(result_array, offsets, starts, shifts)
         return result_array
 
@@ -223,7 +223,7 @@ class ArgMax(KernelReducer):
                     outlength,
                 )
             )
-        result_array = new_numpyarray(result, parameters=None, backend=array._backend)
+        result_array = NumpyArray(result, parameters=None, backend=array._backend)
         apply_positional_corrections(result_array, offsets, starts, shifts)
         return result_array
 
@@ -252,7 +252,7 @@ class Count(KernelReducer):
                 outlength,
             )
         )
-        return new_numpyarray(result, parameters=None, backend=array._backend)
+        return NumpyArray(result, parameters=None, backend=array._backend)
 
 
 class CountNonzero(KernelReducer):
@@ -294,7 +294,7 @@ class CountNonzero(KernelReducer):
                     outlength,
                 )
             )
-        return new_numpyarray(result, parameters=None, backend=array._backend)
+        return NumpyArray(result, parameters=None, backend=array._backend)
 
 
 class Sum(KernelReducer):
@@ -346,7 +346,7 @@ class Sum(KernelReducer):
                 )
             else:
                 raise NotImplementedError
-            return new_numpyarray(result, parameters=None, backend=array._backend)
+            return NumpyArray(result, parameters=None, backend=array._backend)
         else:
             kernel_array_data = array._data.view(self._dtype_for_kernel(array.dtype))
             result = array._backend.nplike.empty(
@@ -376,7 +376,7 @@ class Sum(KernelReducer):
                     )
                 )
 
-            return new_numpyarray(
+            return NumpyArray(
                 result.view(self._promote_integer_rank(array.dtype)),
                 parameters=None,
                 backend=array._backend,
@@ -401,7 +401,7 @@ class AxisNoneSum(Sum):
         result_scalar = reduce_fn(array._data, axis=None)
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return new_numpyarray(result_array, parameters=None, backend=array._backend)
+        return NumpyArray(result_array, parameters=None, backend=array._backend)
 
 
 class Prod(KernelReducer):
@@ -436,7 +436,7 @@ class Prod(KernelReducer):
                     outlength,
                 )
             )
-            return new_numpyarray(
+            return NumpyArray(
                 array._backend.nplike.astype(
                     result, dtype=self._promote_integer_rank(array.dtype)
                 ),
@@ -472,7 +472,7 @@ class Prod(KernelReducer):
                     )
                 )
 
-            return new_numpyarray(
+            return NumpyArray(
                 result.view(self._promote_integer_rank(array.dtype)),
                 parameters=None,
                 backend=array._backend,
@@ -518,7 +518,7 @@ class Any(KernelReducer):
                     outlength,
                 )
             )
-        return new_numpyarray(result, parameters=None, backend=array._backend)
+        return NumpyArray(result, parameters=None, backend=array._backend)
 
 
 class All(KernelReducer):
@@ -560,7 +560,7 @@ class All(KernelReducer):
                     outlength,
                 )
             )
-        return new_numpyarray(result, parameters=None, backend=array._backend)
+        return NumpyArray(result, parameters=None, backend=array._backend)
 
 
 class Min(KernelReducer):
@@ -624,7 +624,7 @@ class Min(KernelReducer):
                     outlength,
                 )
             )
-            return new_numpyarray(result, parameters=None, backend=array._backend)
+            return NumpyArray(result, parameters=None, backend=array._backend)
         else:
             kernel_array_data = array._data.view(self._dtype_for_kernel(array.dtype))
             result = array._backend.nplike.empty(
@@ -655,7 +655,7 @@ class Min(KernelReducer):
                         self._identity_for(result.dtype),
                     )
                 )
-            return new_numpyarray(
+            return NumpyArray(
                 result.view(array.dtype),
                 parameters=None,
                 backend=array._backend,
@@ -697,7 +697,7 @@ class AxisNoneMin(Min):
 
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return new_numpyarray(result_array, parameters=None, backend=array._backend)
+        return NumpyArray(result_array, parameters=None, backend=array._backend)
 
 
 class Max(KernelReducer):
@@ -761,7 +761,7 @@ class Max(KernelReducer):
                     outlength,
                 )
             )
-            return new_numpyarray(result, parameters=None, backend=array._backend)
+            return NumpyArray(result, parameters=None, backend=array._backend)
         else:
             kernel_array_data = array._data.view(self._dtype_for_kernel(array.dtype))
             result = array._backend.nplike.empty(
@@ -792,7 +792,7 @@ class Max(KernelReducer):
                         self._identity_for(result.dtype),
                     )
                 )
-            return new_numpyarray(
+            return NumpyArray(
                 result.view(array.dtype),
                 parameters=None,
                 backend=array._backend,
@@ -834,4 +834,4 @@ class AxisNoneMax(Max):
 
         result_array = nplike.reshape(nplike.asarray(result_scalar), (1,))
 
-        return new_numpyarray(result_array, parameters=None, backend=array._backend)
+        return NumpyArray(result_array, parameters=None, backend=array._backend)

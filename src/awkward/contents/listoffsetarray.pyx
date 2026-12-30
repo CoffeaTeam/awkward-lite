@@ -147,7 +147,7 @@ cdef class ListOffsetArray(Content):
     def __cinit__(self):
         self.flags = IS_LIST
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
@@ -499,7 +499,7 @@ cdef class ListOffsetArray(Content):
                 and starts.nplike is self._backend.nplike
                 and stops.nplike is self._backend.nplike
             )
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_ListArray_getitem_next_at(
                     self._backend,
                     nextcarry._data,
@@ -1880,7 +1880,7 @@ cdef class ListOffsetArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

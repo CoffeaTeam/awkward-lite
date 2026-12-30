@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching
 cimport awkward._cpp.kernels as kernels
-from awkward._meta.meta cimport IS_UNION, Meta
+from awkward._meta.meta cimport IS_UNION
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.content cimport Content, copy_context
 from awkward.contents.emptyarray cimport EmptyArray
@@ -18,16 +18,16 @@ from awkward.contents.unmaskedarray cimport UnmaskedArray
 from awkward.index cimport Index, Index32, Index64, Index8, IndexU32
 
 import copy
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Iterable, MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import OneOf, TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._parameters import parameters_intersect, parameters_union
@@ -36,10 +36,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -117,7 +115,7 @@ cdef class UnionArray(Content):
     def __cinit__(self):
         self.flags = IS_UNION
 
-    cdef list children(self):
+    cdef list contents_(self):
         return self._contents
 
     cdef int set_state(self, dict state) except -1:
@@ -1554,7 +1552,7 @@ cdef class UnionArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

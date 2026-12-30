@@ -68,6 +68,22 @@ cdef class VirtualNDArray(MaterializableArray):
     Subsequent virtual arrays that originate from some virtual array will hit the cache of their parents if there is any.
     """
 
+    cdef readonly object _nplike
+    cdef readonly object _dtype
+    cdef readonly object _buffer_key
+    cdef readonly bint __enable_caching__
+    # as given, with `unknown_length` for what is not known
+    cdef tuple declared_shape
+
+    # These two are None until they are known, and do not change after that
+    cdef tuple known_shape
+    cdef object array
+
+    # They are replaced when they are not needed any more, so they are only used
+    # with a lock
+    cdef object generator
+    cdef object shape_generator
+
     def __init__(
         self,
         nplike: NumpyLike,
@@ -147,17 +163,19 @@ cdef class VirtualNDArray(MaterializableArray):
 
     @property
     def shape(self) -> tuple[ShapeItem, ...]:
-        return self.get_known_shape()
+        if self.known_shape is None:
+            self.get_shape()
+        return self.known_shape
 
     @property
     def inner_shape(self) -> tuple[ShapeItem, ...]:
-        if len(self.declared_shape) > 1:
-            return self.get_known_shape()[1:]
-        return ()
+        if len(self._shape) > 1:
+            return self.shape[1:]
+        return self._shape[1:]
 
     @property
     def ndim(self) -> int:
-        return len(self.declared_shape)
+        return len(self._shape)
 
     @property
     def size(self) -> ShapeItem:
@@ -177,97 +195,74 @@ cdef class VirtualNDArray(MaterializableArray):
     def strides(self) -> tuple[ShapeItem, ...]:
         return self.materialize().strides  # type: ignore[attr-defined]
 
-    cdef tuple get_known_shape(self):
-        if self.known_shape is not None:
-            return self.known_shape
-        with cython.critical_section(self):
+    def get_shape(self) -> None:
+        if self.known_shape is None:
+            with cython.critical_section(self):
+                shape_generator = self.shape_generator
             # another thread may have been faster and taken the generator away
             if self.known_shape is not None:
-                return self.known_shape
-            generator = self.shape_generator
-        if generator is None:
-            shape = self.materialize().shape
-            # it is still unknown if a subclass or a patch replaces `materialize`
-            if self.known_shape is not None:
-                return self.known_shape
-        else:
-            shape = generator()
-        self.check_shape(shape)
-        if not all([is_integer(dim) for dim in shape]):
-            raise ValueError(
-                f"Only shapes of integer dimensions are supported for materialized shapes. Received shape {shape}"
-            )
-        shape = tuple([int(dim) for dim in shape])
-        with cython.critical_section(self):
-            if self.known_shape is None:
-                publish()
-                self.known_shape = shape
-            self.shape_generator = assert_never
-        return self.known_shape
+                return
+            if shape_generator is not None:
+                shape = shape_generator()
+            else:
+                shape = self.materialize().shape
+            self.check_shape(shape)
+            if not all(is_integer(dim) for dim in shape):
+                raise ValueError(
+                    f"Only shapes of integer dimensions are supported for materialized shapes. Received shape {shape}"
+                )
+            shape = tuple(map(int, shape))
+            with cython.critical_section(self):
+                if self.known_shape is None:
+                    publish()
+                    self.known_shape = shape
+                self.shape_generator = assert_never
 
-    def check_shape(self, shape):
-        declared_shape = self._shape
-        if len(shape) != len(declared_shape):
+    cdef int check_shape(self, shape) except -1:
+        if len(self._shape) != len(shape):
             raise ValueError(
-                f"{type(self).__name__} had shape {declared_shape} before materialization while the materialized array has shape {shape}"
+                f"{type(self).__name__} had shape {self._shape} before materialization while the materialized array has shape {shape}"
             )
-        for expected_dim, actual_dim in zip(declared_shape, shape, strict=True):
+        for expected_dim, actual_dim in zip(self._shape, shape, strict=True):
             if expected_dim is not unknown_length and expected_dim != actual_dim:
                 raise ValueError(
-                    f"{type(self).__name__} had shape {declared_shape} before materialization while the materialized array has shape {shape}"
+                    f"{type(self).__name__} had shape {self._shape} before materialization while the materialized array has shape {shape}"
                 )
-
-    def get_shape(self) -> None:
-        self.get_known_shape()
-
-    cdef object get_array(self):
-        if self.array is not None:
-            return self.array
-        with cython.critical_section(self):
-            if self.array is not None:
-                return self.array
-            generator = self.generator
-        # The generator is any Python function, so do not hold a lock. If threads do
-        # this at the same time, they all get the array of the first one.
-        array = self._nplike.asarray(generator())
-        self.check_shape(array.shape)
-        if self._dtype != array.dtype:
-            raise ValueError(
-                f"{type(self).__name__} had dtype {self._dtype} before materialization while the materialized array has dtype {array.dtype}"
-            )
-        shape = tuple(array.shape)
-        with cython.critical_section(self):
-            if self.known_shape is None:
-                publish()
-                self.known_shape = shape
-            if self.__enable_caching__:
-                if self.array is None:
-                    publish()
-                    self.array = array
-                self.shape_generator = assert_never
-                self.generator = assert_never
-        return array if self.array is None else self.array
+        return 0
 
     def materialize(self) -> ArrayLike:
-        return self.get_array()
+        if self.array is None:
+            with cython.critical_section(self):
+                generator = self.generator
+            # another thread may have been faster and taken the generator away
+            if self.array is not None:
+                return self.array
+            # The generator is any Python function, so do not hold a lock. If threads do
+            # this at the same time, they all get the array of the first one.
+            array = self._nplike.asarray(generator())
+            self.check_shape(array.shape)
+            if self._dtype != array.dtype:
+                raise ValueError(
+                    f"{type(self).__name__} had dtype {self._dtype} before materialization while the materialized array has dtype {array.dtype}"
+                )
+            shape = tuple(array.shape)
+            with cython.critical_section(self):
+                if self.known_shape is None:
+                    publish()
+                    self.known_shape = shape
+                if self.__enable_caching__:
+                    if self.array is None:
+                        publish()
+                        self.array = array
+                    self.shape_generator = assert_never
+                    self.generator = assert_never
+            if self.array is None:
+                return array
+        return self.array
 
     @property
     def is_materialized(self) -> bool:
         return self.array is not None
-
-    cdef VirtualNDArray derived(
-        self, tuple shape, object dtype, object generator, object shape_generator
-    ):
-        """A virtual array that is made from this one."""
-        return type(self)(
-            self._nplike,
-            shape,
-            dtype,
-            generator,
-            shape_generator,
-            self._buffer_key,
-            __enable_caching__=self.__enable_caching__,
-        )
 
     @property
     def T(self):
@@ -279,11 +274,14 @@ cdef class VirtualNDArray(MaterializableArray):
         if self.ndim <= 1:
             return self
 
-        return self.derived(
+        return type(self)(
+            self._nplike,
             self._shape[::-1],
             self._dtype,
             lambda: self.materialize().T,
             lambda: self.shape[::-1],
+            self._buffer_key,
+            __enable_caching__=self.__enable_caching__,
         )
 
     def view(self, dtype: DTypeLike) -> Self:
@@ -310,8 +308,14 @@ cdef class VirtualNDArray(MaterializableArray):
         else:
             shape = self.shape
 
-        return self.derived(
-            shape, dtype, lambda: self.materialize().view(dtype), None
+        return type(self)(
+            self._nplike,
+            shape,
+            dtype,
+            lambda: self.materialize().view(dtype),
+            None,
+            self._buffer_key,
+            __enable_caching__=self.__enable_caching__,
         )
 
     @property
@@ -339,19 +343,28 @@ cdef class VirtualNDArray(MaterializableArray):
 
     def __copy__(self) -> VirtualNDArray:
         shape, array, generator, shape_generator = self.get_state()
-        cdef VirtualNDArray new_virtual = self.derived(
-            shape, self._dtype, generator, shape_generator
+        cdef VirtualNDArray new_virtual = type(self)(
+            self._nplike,
+            shape,
+            self._dtype,
+            generator,
+            shape_generator,
+            self._buffer_key,
+            __enable_caching__=self.__enable_caching__,
         )
         new_virtual.array = array
         return new_virtual
 
     def __deepcopy__(self, memo) -> VirtualNDArray:
         shape, array, generator, shape_generator = self.get_state()
-        cdef VirtualNDArray new_virtual = self.derived(
+        cdef VirtualNDArray new_virtual = type(self)(
+            self._nplike,
             shape,
             self._dtype,
             lambda: copy.deepcopy(generator(), memo),
             shape_generator,
+            self._buffer_key,
+            __enable_caching__=self.__enable_caching__,
         )
         if array is not None:
             new_virtual.array = copy.deepcopy(array, memo)
@@ -395,11 +408,14 @@ cdef class VirtualNDArray(MaterializableArray):
             return self
         new_length = max(0, (stop - start + (step - (1 if step > 0 else -1))) // step)
 
-        return self.derived(
+        return type(self)(
+            self._nplike,
             (new_length, *shape[1:]),
             self._dtype,
             lambda: self.materialize()[index],
             None,
+            self._buffer_key,
+            __enable_caching__=self.__enable_caching__,
         )
 
     def __setitem__(self, key, value):

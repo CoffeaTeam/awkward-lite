@@ -6,7 +6,6 @@ from awkward._extension_types cimport allow_patching, check_signals
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport (
     IS_RECORD,
-    Meta,
     field_to_index,
     has_field,
     index_to_field,
@@ -28,17 +27,16 @@ from awkward.index cimport Index, Index64, Index8
 
 import copy
 import json
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Iterable, MutableMapping, Sequence
 
 import awkward as ak
-from awkward._backends.backend import Backend
 from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
 from awkward._behavior import find_record_reducer
 from awkward._layout import maybe_posaxis, wrap_layout
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._parameters import (
     parameters_intersect,
@@ -48,10 +46,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -77,7 +73,6 @@ cdef object _calculate_recordarray_length(
     list contents, object length, Backend backend
 ):
     cdef Content content
-    cdef Py_ssize_t i
     if length is None:
         # Require a length if we have no contents
         if len(contents) == 0:
@@ -86,25 +81,32 @@ cdef object _calculate_recordarray_length(
             )
 
         # Take length as minimum length of contents. This will touch shapes
-        for i, content in enumerate(contents):
-            content_length = content.length_()
-            # Any unknown_length means all unknown_length
-            if content_length is unknown_length:
+        it_contents = iter(contents)
+        for content in it_contents:
+            # First time we're setting length, and content.length is not unknown_length
+            if length is None:
+                length = content.length_()
+                # Any unknown_length means all unknown_length
+                if length is unknown_length:
+                    break
+            # `length` is set, can't be unknown_length
+            elif content.length_() is unknown_length:
                 length = unknown_length
                 break
-            elif length is None or content_length < length:
-                length = content_length
-
+            # `length` is set, can't be unknown_length
+            else:
+                length = min(length, content.length_())
         # Touch everything else
-        for content in contents[i + 1 :]:
+        for content in it_contents:
             content._touch_shape(False)
 
     # Otherwise
-    elif length is not unknown_length and backend.known_data:
+    elif length is not unknown_length:
         # Ensure lengths are not smaller than given length.
         for content in contents:
             if (
-                content.maybe_length() is not unknown_length
+                backend.known_data
+                and content.maybe_length() is not unknown_length
                 and content.length_() < length
             ):
                 raise ValueError(
@@ -134,8 +136,16 @@ cdef bint wrap_negative(cnp.ndarray where, object length):
 cdef RecordArray new_recordarray(
     list contents, list fields, object length, object parameters, Backend backend
 ):
-    """RecordArray(contents, fields, length, ...) with valid arguments."""
-    if parameters is not None and parameters.get("__array__") is not None:
+    """RecordArray(contents, fields, length, parameters=parameters, backend=backend) with valid arguments."""
+    cdef Content content
+    cdef bint same_backend = True
+    for content in contents:
+        if content._backend is not backend:
+            same_backend = False
+    if not same_backend or (
+        parameters is not None and parameters.get("__array__") is not None
+    ):
+        # check the arguments, and raise an error if they are not valid
         return RecordArray(
             contents, fields, length, parameters=parameters, backend=backend
         )
@@ -244,7 +254,7 @@ cdef class RecordArray(LazyLengthContent):
     def __cinit__(self):
         self.flags = IS_RECORD
 
-    cdef list children(self):
+    cdef list contents_(self):
         return self._contents
 
     cdef list field_list(self):
@@ -661,7 +671,7 @@ cdef class RecordArray(LazyLengthContent):
             return new_recordarray(
                 contents,
                 self._fields,
-                (<Index>carry).length_(),
+                carry.length_(),
                 self._parameters,
                 self._backend,
             )
@@ -1261,14 +1271,13 @@ cdef class RecordArray(LazyLengthContent):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
         if self._backend.known_data:
-            length = self.length_()
-            contents = [first(<Content?>x, length) for x in self._contents]
+            contents = [first(<Content?>x, self.length_()) for x in self._contents]
         else:
             self._touch_data(recursive=False)
             contents = self._contents
@@ -1280,7 +1289,7 @@ cdef class RecordArray(LazyLengthContent):
                     raise ValueError(
                         f"cannot broadcast records in {options['function_name']}"
                     )
-                return RecordArray(
+                return new_recordarray(
                     [
                         content._recursively_apply(
                             action,
@@ -1293,8 +1302,8 @@ cdef class RecordArray(LazyLengthContent):
                     ],
                     self._fields,
                     self.length_(),
-                    parameters=self._parameters if options["keep_parameters"] else None,
-                    backend=self._backend,
+                    self._parameters if options["keep_parameters"] else None,
+                    self._backend,
                 )
 
         else:

@@ -63,10 +63,10 @@ cdef class NumpyForm(Form):
     def __cinit__(self):
         self.flags = IS_NUMPY
 
-    cdef Py_ssize_t leaf_ndim(self) except -1:
+    cdef Py_ssize_t _mergeable_ndim(self) except -1:
         return len(self._inner_shape) + 1
 
-    cdef object leaf_dtype(self):
+    cdef object _mergeable_dtype(self):
         return ak.types.numpytype.primitive_to_dtype(self._primitive)
 
     cdef int set_state(self, dict state) except -1:

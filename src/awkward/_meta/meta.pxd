@@ -25,17 +25,17 @@ cdef class Meta:
     cdef object __weakref__
 
     # What the subclasses have to provide, as far as it applies to them
-    cdef Meta child(self)  # `_content`
-    cdef list children(self)  # `_contents`
+    cdef Meta content_(self)  # `_content`
+    cdef list contents_(self)  # `_contents`
     cdef list field_list(self)  # `_fields`, None for tuples
-    cdef Py_ssize_t leaf_ndim(self) except -1
-    cdef object leaf_dtype(self)
+    cdef Py_ssize_t _mergeable_ndim(self) except -1
+    cdef object _mergeable_dtype(self)
 
     # Shared by layouts and forms: `x_()` is the C version of the property `x`
     cdef int count_nesting(self) except -1
     # sets the fields from the state in a pickle
     cdef int set_state(self, dict state) except -1
-    cdef object parameter_(self, object key)
+    cpdef object parameter(self, object key)
     cdef bint is_string_like(self) except -1
     cdef object purelist_parameters_(self, tuple keys)
     cdef bint is_identity_like_(self) except -1

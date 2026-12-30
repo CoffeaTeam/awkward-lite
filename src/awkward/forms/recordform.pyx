@@ -41,7 +41,7 @@ cdef class RecordForm(Form):
     def __cinit__(self):
         self.flags = IS_RECORD
 
-    cdef list children(self):
+    cdef list contents_(self):
         return self._contents
 
     cdef list field_list(self):

@@ -36,7 +36,7 @@ cdef class UnionForm(Form):
     def __cinit__(self):
         self.flags = IS_UNION
 
-    cdef list children(self):
+    cdef list contents_(self):
         return self._contents
 
     cdef int set_state(self, dict state) except -1:

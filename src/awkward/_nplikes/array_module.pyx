@@ -451,25 +451,17 @@ class ArrayModuleNumpyLike(NumpyLike[ArrayLikeT], metaclass=NominalMeta):
         and for arrays with unknown lengths, these offsets become none.
         """
         # We have known_data (therefore known shape), so we can safely convert to int
-        start, stop, step = slice_.start, slice_.stop, slice_.step
-        if (
-            (start is None or type(start) is int)
-            and (stop is None or type(stop) is int)
-            and (step is None or type(step) is int)
-        ):
-            slice_as_shape = slice_
-        else:
-            slice_as_shape = slice(
-                slice_.start
-                if slice_.start is None
-                else self.index_as_shape_item(slice_.start),
-                slice_.stop
-                if slice_.stop is None
-                else self.index_as_shape_item(slice_.stop),
-                slice_.step
-                if slice_.step is None
-                else self.index_as_shape_item(slice_.step),
-            )
+        slice_as_shape = slice(
+            slice_.start
+            if slice_.start is None
+            else self.index_as_shape_item(slice_.start),
+            slice_.stop
+            if slice_.stop is None
+            else self.index_as_shape_item(slice_.stop),
+            slice_.step
+            if slice_.step is None
+            else self.index_as_shape_item(slice_.step),
+        )
         start, stop, step = slice_as_shape.indices(length)
         slice_length = len(range(start, stop, step))
 

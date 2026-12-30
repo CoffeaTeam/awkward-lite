@@ -139,7 +139,7 @@ cdef class ListArray(Content):
     def __cinit__(self):
         self.flags = IS_LIST
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
@@ -746,7 +746,7 @@ cdef class ListArray(Content):
                 and self._starts._nplike is self._backend.nplike
                 and self._stops._nplike is self._backend.nplike
             )
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_ListArray_getitem_next_at(
                     self._backend,
                     nextcarry._data,
@@ -778,7 +778,7 @@ cdef class ListArray(Content):
                     and self._starts._nplike is self._backend.nplike
                     and self._stops._nplike is self._backend.nplike
                 )
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_ListArray_getitem_next_range_carrylength(
                         self._backend,
                         carrylength._data,
@@ -816,7 +816,7 @@ cdef class ListArray(Content):
                 and self._starts._nplike is self._backend.nplike
                 and self._stops._nplike is self._backend.nplike
             )
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_ListArray_getitem_next_range(
                     self._backend,
                     nextoffsets._data,
@@ -848,7 +848,7 @@ cdef class ListArray(Content):
                         total._nplike is self._backend.nplike
                         and nextoffsets._nplike is self._backend.nplike
                     )
-                    self.maybe_index_error(
+                    self._maybe_index_error(
                         kernels.awkward_ListArray_getitem_next_range_counts(
                             self._backend,
                             total._data,
@@ -871,7 +871,7 @@ cdef class ListArray(Content):
                     and advanced._nplike is self._backend.nplike
                     and nextoffsets._nplike is self._backend.nplike
                 )
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_ListArray_getitem_next_range_spreadadvanced(
                         self._backend,
                         nextadvanced._data,
@@ -925,7 +925,7 @@ cdef class ListArray(Content):
                     and self._stops._nplike is self._backend.nplike
                     and regular_flathead._nplike is self._backend.nplike
                 )
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_ListArray_getitem_next_array(
                         self._backend,
                         nextcarry._data,
@@ -961,7 +961,7 @@ cdef class ListArray(Content):
                     and regular_flathead._nplike is self._backend.nplike
                     and advanced._nplike is self._backend.nplike
                 )
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_ListArray_getitem_next_array_advanced(
                         self._backend,
                         nextcarry._data,
@@ -1008,7 +1008,7 @@ cdef class ListArray(Content):
                 and self._starts._nplike is self._backend.nplike
                 and self._stops._nplike is self._backend.nplike
             )
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_ListArray_getitem_jagged_expand(
                     self._backend,
                     multistarts._data,
@@ -1517,7 +1517,7 @@ cdef class ListArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

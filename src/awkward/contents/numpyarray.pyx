@@ -7,10 +7,10 @@ cimport numpy as cnp
 from awkward._extension_types cimport allow_patching
 from awkward._backends.backend cimport Backend
 cimport awkward._cpp.kernels as kernels
-from awkward._meta.meta cimport IS_NUMPY, Meta
+from awkward._meta.meta cimport IS_NUMPY
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content, copy_context
+from awkward.contents.content cimport Content
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
@@ -20,10 +20,9 @@ from awkward.contents.regulararray cimport RegularArray
 from awkward.index cimport Index, Index64, Index8, first_dimension
 
 import copy
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import MutableMapping, Sequence
 
 import awkward as ak
-from awkward._backends.backend import Backend
 from awkward._backends.dispatch import backend_of_obj
 from awkward._backends.numpy import NumpyBackend
 from awkward._backends.typetracer import TypeTracerBackend
@@ -31,7 +30,7 @@ from awkward._layout import maybe_posaxis
 from awkward._nplikes import to_nplike
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
 from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._nplikes.typetracer import TypeTracerArray
@@ -44,10 +43,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -60,7 +57,6 @@ if TYPE_CHECKING:
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
-cdef Backend numpy_backend = NumpyBackend.instance()
 
 
 def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, starts):
@@ -106,50 +102,8 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
     )
 
 
-cdef object _sort(
-    backend, bint is_complex, out, data, length, offsets, offsets_length, ascending, stable
-):
-    if is_complex:
-        return kernels.awkward_sort_complex(
-            backend, out, data, length, offsets, offsets_length, ascending, stable
-        )
-    else:
-        return kernels.awkward_sort(
-            backend, out, data, length, offsets, offsets_length, ascending, stable
-        )
-
-
-cdef object _argsort(
-    backend, bint is_complex, carry, data, length, offsets, offsets_length, ascending, stable
-):
-    if is_complex:
-        return kernels.awkward_argsort_complex(
-            backend, carry, data, length, offsets, offsets_length, ascending, stable
-        )
-    else:
-        return kernels.awkward_argsort(
-            backend, carry, data, length, offsets, offsets_length, ascending, stable
-        )
-
-
 cdef NumpyArray new_numpyarray(object data, object parameters, Backend backend):
-    """NumpyArray(data, parameters=parameters, backend=backend)"""
-    cdef int num
-    if (
-        type(data) is cnp.ndarray
-        and backend is numpy_backend
-        and cnp.PyArray_NDIM(<cnp.ndarray>data) != 0
-        and (parameters is None or parameters.get("__array__") is None)
-    ):
-        num = cnp.PyArray_TYPE(<cnp.ndarray>data)
-        # numbers and booleans; other dtypes have to be checked
-        if num <= cnp.NPY_CDOUBLE and num != cnp.NPY_LONGDOUBLE:
-            return trusted_numpyarray(data, parameters, backend)
-    return NumpyArray(data, parameters=parameters, backend=backend)
-
-
-cdef NumpyArray trusted_numpyarray(object data, object parameters, Backend backend):
-    """The same for a buffer that has been the data of a NumpyArray."""
+    """NumpyArray(data, parameters=parameters, backend=backend) for a buffer that has been the data of a NumpyArray."""
     cdef NumpyArray out = NumpyArray.__new__(NumpyArray)
     out._data = data
     out._parameters = parameters
@@ -222,14 +176,14 @@ cdef class NumpyArray(Content):
     def __cinit__(self):
         self.flags = IS_NUMPY
 
-    cdef Py_ssize_t leaf_ndim(self) except -1:
+    cdef Py_ssize_t _mergeable_ndim(self) except -1:
         # ndim is known even when a virtual buffer's shape needs materialization.
         if type(self._data) is cnp.ndarray:
             return cnp.PyArray_NDIM(<cnp.ndarray>self._data)
         else:
             return self._data.ndim
 
-    cdef object leaf_dtype(self):
+    cdef object _mergeable_dtype(self):
         return self._data.dtype
 
     cdef int set_state(self, dict state) except -1:
@@ -251,7 +205,7 @@ cdef class NumpyArray(Content):
             dtype_to_primitive(self._data.dtype)
 
         # `ndim` rather than the shape: a virtual array's shape may be unknown
-        if self.leaf_ndim() == 0:
+        if self._mergeable_ndim() == 0:
             raise TypeError(
                 f"{type(self).__name__} 'data' must be an array, not a scalar: {data!r}"
             )
@@ -466,9 +420,7 @@ cdef class NumpyArray(Content):
         except IndexError as err:
             raise ak._errors.index_error(self, where, str(err)) from err
 
-        if type(out) is cnp.ndarray or (
-            hasattr(out, "shape") and len(out.shape) != 0
-        ):
+        if hasattr(out, "shape") and len(out.shape) != 0:
             return NumpyArray(out, parameters=None, backend=self._backend)
         else:
             return out
@@ -483,7 +435,7 @@ cdef class NumpyArray(Content):
         except IndexError as err:
             raise ak._errors.index_error(self, slice(start, stop), str(err)) from err
 
-        return trusted_numpyarray(out, self._parameters, self._backend)
+        return new_numpyarray(out, self._parameters, self._backend)
 
     def _getitem_field(
         self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()
@@ -503,7 +455,7 @@ cdef class NumpyArray(Content):
             nextdata = self._data[carry._data]
         except IndexError as err:
             raise ak._errors.index_error(self, carry._data, str(err)) from err
-        return trusted_numpyarray(nextdata, self._parameters, self._backend)
+        return new_numpyarray(nextdata, self._parameters, self._backend)
 
     def _getitem_next_jagged(
         self, Index slicestarts, Index slicestops, slicecontent: Content, tail
@@ -911,11 +863,14 @@ cdef class NumpyArray(Content):
             out = nplike.empty(self.length_(), dtype=self.dtype)
             dtype = self._sorting_kernel_dtype()
             is_complex = self.dtype.kind == "c"
+            if is_complex:
+                sort = kernels.awkward_sort_complex
+            else:
+                sort = kernels.awkward_sort
             assert compact_offsets._nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                _sort(
+                sort(
                     self._backend,
-                    is_complex,
                     out.view(dtype),
                     self._data.view(dtype),
                     self.shape[0],
@@ -933,32 +888,21 @@ cdef class NumpyArray(Content):
                 compact_offsets._nplike is self._backend.nplike
                 and nextoffsets._nplike is self._backend.nplike
             )
-            ranges = out.view(dtype)
             if out.dtype == np.bool_:
-                error = kernels.awkward_unique_ranges_bool(
-                    self._backend,
-                    ranges,
-                    compact_offsets._data,
-                    compact_offsets_length,
-                    nextoffsets._data,
-                )
+                unique_ranges = kernels.awkward_unique_ranges_bool
             elif is_complex:
-                error = kernels.awkward_unique_ranges_complex(
-                    self._backend,
-                    ranges,
-                    compact_offsets._data,
-                    compact_offsets_length,
-                    nextoffsets._data,
-                )
+                unique_ranges = kernels.awkward_unique_ranges_complex
             else:
-                error = kernels.awkward_unique_ranges(
+                unique_ranges = kernels.awkward_unique_ranges
+            self._backend.maybe_kernel_error(
+                unique_ranges(
                     self._backend,
-                    ranges,
+                    out.view(dtype),
                     compact_offsets._data,
                     compact_offsets_length,
                     nextoffsets._data,
                 )
-            self._backend.maybe_kernel_error(error)
+            )
 
             outoffsets = Index64.empty(starts.length + 1, self._backend.nplike)
             assert (
@@ -1001,15 +945,18 @@ cdef class NumpyArray(Content):
             offsets_length = offsets.length
 
             dtype = self._sorting_kernel_dtype()
+            if self.dtype.kind == "c":
+                argsort = kernels.awkward_argsort_complex
+            else:
+                argsort = kernels.awkward_argsort
             nextcarry = Index64.empty(self.length_(), self._backend.nplike)
             assert (
                 nextcarry._nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
             )
             self._backend.maybe_kernel_error(
-                _argsort(
+                argsort(
                     self._backend,
-                    self.dtype.kind == "c",
                     nextcarry._data,
                     self._data.view(dtype),
                     self.length_(),
@@ -1046,12 +993,15 @@ cdef class NumpyArray(Content):
             offsets_length = offsets.length
 
             dtype = self._sorting_kernel_dtype()
+            if self.dtype.kind == "c":
+                sort = kernels.awkward_sort_complex
+            else:
+                sort = kernels.awkward_sort
             out = self._backend.nplike.empty(self.length_(), dtype=self.dtype)
             assert offsets.nplike is self._backend.nplike
             self._backend.maybe_kernel_error(
-                _sort(
+                sort(
                     self._backend,
-                    self.dtype.kind == "c",
                     out.view(dtype),
                     self._data.view(dtype),
                     self.shape[0],
@@ -1281,12 +1231,12 @@ cdef class NumpyArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self.leaf_ndim() != 1 and options["numpy_to_regular"]:
+        if self._mergeable_ndim() != 1 and options["numpy_to_regular"]:
             return self.to_RegularArray()._recursively_apply(
                 action, depth, depth_context, lateral_context, options
             )
@@ -1297,7 +1247,7 @@ cdef class NumpyArray(Content):
                 if options["keep_parameters"]:
                     return self
                 else:
-                    return trusted_numpyarray(self._data, None, self._backend)
+                    return new_numpyarray(self._data, None, self._backend)
 
         else:
 

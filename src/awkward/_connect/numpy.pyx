@@ -9,7 +9,7 @@ from awkward._backends.backend cimport Backend
 from awkward._broadcasting cimport Action, Step, broadcast_and_apply
 from awkward._meta.meta cimport IS_INDEXED, IS_LIST, IS_NUMPY
 from awkward.contents.content cimport Content
-from awkward.contents.numpyarray cimport NumpyArray, new_numpyarray
+from awkward.contents.numpyarray cimport NumpyArray
 
 import collections
 import functools
@@ -487,7 +487,7 @@ cdef class UfuncAction(Action):
         for x in contents:
             if (
                 x.flags & IS_INDEXED
-                and x.parameter_("__array__") == "categorical"
+                and x.parameter("__array__") == "categorical"
             ):
                 out = _array_ufunc_categorical(
                     ufunc, self.method, inputs, self.kwargs, self.behavior
@@ -528,16 +528,16 @@ cdef class UfuncAction(Action):
         result = _apply_ufunc(backend, self.ufunc, input_args, self.kwargs)
 
         if isinstance(result, tuple):
-            return tuple([new_numpyarray(x, parameters, backend) for x in result])
+            return tuple([NumpyArray(x, parameters=parameters, backend=backend) for x in result])
         else:
-            return (new_numpyarray(result, parameters, backend),)
+            return (NumpyArray(result, parameters=parameters, backend=backend),)
 
     cdef object check_nominal_types(self, list inputs, list contents):
         cdef Content content
         for content in contents:
             if (
-                content.parameter_("__list__") is None
-                and content.parameter_("__record__") is None
+                content.parameter("__list__") is None
+                and content.parameter("__record__") is None
             ):
                 return None
 

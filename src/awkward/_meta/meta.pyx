@@ -62,19 +62,19 @@ cdef class Meta:
     # the attributes in a pickle
     _state_names = ()
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         raise NotImplementedError
 
-    cdef list children(self):
+    cdef list contents_(self):
         raise NotImplementedError
 
     cdef list field_list(self):
         raise NotImplementedError
 
-    cdef Py_ssize_t leaf_ndim(self) except -1:
+    cdef Py_ssize_t _mergeable_ndim(self) except -1:
         raise NotImplementedError
 
-    cdef object leaf_dtype(self):
+    cdef object _mergeable_dtype(self):
         raise NotImplementedError
 
     @property
@@ -101,10 +101,10 @@ cdef class Meta:
         cdef Meta content
         cdef int nesting = 0
         if self.flags & (IS_RECORD | IS_UNION):
-            for content in self.children():
+            for content in self.contents_():
                 nesting = max(nesting, content.nesting)
         elif self.flags & (IS_LIST | IS_INDEXED | IS_OPTION):
-            nesting = self.child().nesting
+            nesting = self.content_().nesting
         else:
             return 0
         if nesting >= MAX_NESTING:
@@ -114,7 +114,12 @@ cdef class Meta:
         self.nesting = nesting + 1
         return 0
 
-    cdef object parameter_(self, object key):
+    cpdef object parameter(self, object key):
+        """
+        Returns a parameter's value or None.
+
+        (No distinction is ever made between unset parameters and parameters set to None.)
+        """
         cdef object parameters = self._parameters
         if parameters is None:
             return None
@@ -123,19 +128,11 @@ cdef class Meta:
         else:
             return parameters.get(key)
 
-    def parameter(self, key: str) -> JSONSerializable:
-        """
-        Returns a parameter's value or None.
-
-        (No distinction is ever made between unset parameters and parameters set to None.)
-        """
-        return self.parameter_(key)
-
     cdef bint is_string_like(self) except -1:
         """Is this a string or bytestring?"""
         if self._parameters is None or not self.flags & IS_LIST:
             return False
-        return self.parameter_("__array__") in ("string", "bytestring")
+        return self.parameter("__array__") in ("string", "bytestring")
 
     cdef object purelist_parameters_(self, tuple keys):
         if self._parameters is not None:
@@ -144,7 +141,7 @@ cdef class Meta:
                     return self._parameters[key]
 
         if self.flags & IS_UNION:
-            contents = self.children()
+            contents = self.contents_()
             for key in keys:
                 out = (<Meta?>contents[0]).purelist_parameters_((key,))
                 for content in contents[1:]:
@@ -157,7 +154,7 @@ cdef class Meta:
         elif self.flags & (IS_NUMPY | IS_UNKNOWN | IS_RECORD):
             return None
         else:
-            return self.child().purelist_parameters_(keys)
+            return self.content_().purelist_parameters_(keys)
 
     def purelist_parameter(self, key: str) -> JSONSerializable:
         """
@@ -185,7 +182,7 @@ cdef class Meta:
         elif self.flags & IS_UNMASKED or (
             self.flags & IS_OPTION and self.flags & IS_INDEXED
         ):
-            return self.child().is_identity_like_()
+            return self.content_().is_identity_like_()
         else:
             return False
 
@@ -197,14 +194,14 @@ cdef class Meta:
         if self.flags & (IS_NUMPY | IS_UNKNOWN | IS_RECORD):
             return True
         elif self.flags & IS_UNION:
-            for content in self.children():
+            for content in self.contents_():
                 if not (<Meta?>content).purelist_isregular_():
                     return False
             return True
         elif self.flags & IS_LIST and not self.flags & IS_REGULAR:
             return False
         else:
-            return self.child().purelist_isregular_()
+            return self.content_().purelist_isregular_()
 
     @property
     def purelist_isregular(self) -> bool:
@@ -217,11 +214,11 @@ cdef class Meta:
     cdef Py_ssize_t purelist_depth_(self) except? -2:
         cdef Py_ssize_t out
         if self.flags & IS_NUMPY:
-            return self.leaf_ndim()
+            return self._mergeable_ndim()
         elif self.flags & (IS_UNKNOWN | IS_RECORD):
             return 1
         elif self.flags & IS_UNION:
-            contents = self.children()
+            contents = self.contents_()
             assert len(contents) != 0
             out = (<Meta?>contents[0]).purelist_depth_()
             for content in contents[1:]:
@@ -231,10 +228,10 @@ cdef class Meta:
         elif self.flags & IS_LIST:
             if self.is_string_like():
                 return 1
-            out = self.child().purelist_depth_()
+            out = self.content_().purelist_depth_()
             return -1 if out == -1 else out + 1
         else:
-            return self.child().purelist_depth_()
+            return self.content_().purelist_depth_()
 
     @property
     def purelist_depth(self) -> int:
@@ -251,7 +248,7 @@ cdef class Meta:
 
     cdef tuple minmax_depth_(self):
         if self.flags & IS_NUMPY:
-            depth = self.leaf_ndim()
+            depth = self._mergeable_ndim()
             return (depth, depth)
         elif self.flags & IS_UNKNOWN:
             return (1, 1)
@@ -259,7 +256,7 @@ cdef class Meta:
             out = cached(self, "minmax_depth")
             if out is not None:
                 return out
-            contents = self.children()
+            contents = self.contents_()
             if len(contents) == 0:
                 return (1, 1) if self.flags & IS_RECORD else (0, 0)
             mindepth, maxdepth = (<Meta?>contents[0]).minmax_depth_()
@@ -273,10 +270,10 @@ cdef class Meta:
         elif self.flags & IS_LIST:
             if self.is_string_like():
                 return (1, 1)
-            mindepth, maxdepth = self.child().minmax_depth_()
+            mindepth, maxdepth = self.content_().minmax_depth_()
             return (mindepth + 1, maxdepth + 1)
         else:
-            return self.child().minmax_depth_()
+            return self.content_().minmax_depth_()
 
     @property
     def minmax_depth(self) -> tuple[int, int]:
@@ -284,14 +281,14 @@ cdef class Meta:
 
     cdef tuple branch_depth_(self):
         if self.flags & IS_NUMPY:
-            return (False, self.leaf_ndim())
+            return (False, self._mergeable_ndim())
         elif self.flags & IS_UNKNOWN:
             return (False, 1)
         elif self.flags & (IS_RECORD | IS_UNION):
             out = cached(self, "branch_depth")
             if out is not None:
                 return out
-            contents = self.children()
+            contents = self.contents_()
             if len(contents) == 0:
                 return (False, 1)
             any_branch = False
@@ -308,10 +305,10 @@ cdef class Meta:
         elif self.flags & IS_LIST:
             if self.is_string_like():
                 return (False, 1)
-            branch, depth = self.child().branch_depth_()
+            branch, depth = self.content_().branch_depth_()
             return (branch, depth + 1)
         else:
-            return self.child().branch_depth_()
+            return self.content_().branch_depth_()
 
     @property
     def branch_depth(self) -> tuple[bool, int]:
@@ -321,7 +318,7 @@ cdef class Meta:
         if self.flags & IS_RECORD:
             fields = self.field_list()
             if fields is None:
-                return [str(i) for i in range(len(self.children()))]
+                return [str(i) for i in range(len(self.contents_()))]
             else:
                 return fields
         elif self.flags & (IS_NUMPY | IS_UNKNOWN):
@@ -330,7 +327,7 @@ cdef class Meta:
             out = cached(self, "fields")
             if out is not None:
                 return out
-            contents = self.children()
+            contents = self.contents_()
             field_counts = Counter(
                 [f for c in contents for f in (<Meta?>c).fields_()]
             )
@@ -338,7 +335,7 @@ cdef class Meta:
                 self, "fields", [f for f, n in field_counts.items() if n == len(contents)]
             )
         else:
-            return self.child().fields_()
+            return self.content_().fields_()
 
     @property
     def fields(self) -> list[str]:
@@ -350,13 +347,13 @@ cdef class Meta:
         elif self.flags & (IS_NUMPY | IS_UNKNOWN):
             return False
         elif self.flags & IS_UNION:
-            contents = self.children()
+            contents = self.contents_()
             for content in contents:
                 if not (<Meta?>content).is_tuple_():
                     return False
             return len(contents) > 0
         else:
-            return self.child().is_tuple_()
+            return self.content_().is_tuple_()
 
     @property
     def is_tuple(self) -> bool:
@@ -367,7 +364,7 @@ cdef class Meta:
         if self.flags & IS_OPTION:
             return True
         elif self.flags & IS_UNION:
-            for content in self.children():
+            for content in self.contents_():
                 if content.dimension_optiontype:
                     return True
         return False
@@ -411,15 +408,15 @@ cdef class Meta:
             self.__dict__.update({k: v for k, v in state.items() if k not in names})
 
 
-cdef Meta mergeable_regular(Meta self):
+cdef Meta _mergeable_regular(Meta self):
     # Mergeability ignores regular-list sizes. Use unit dimensions so that
     # even an unknown virtual shape never needs to be resolved.
     from awkward.forms.numpyform import NumpyForm
     from awkward.types.numpytype import dtype_to_primitive
 
     return NumpyForm(
-        dtype_to_primitive(self.leaf_dtype()),
-        (1,) * (self.leaf_ndim() - 1),
+        dtype_to_primitive(self._mergeable_dtype()),
+        (1,) * (self._mergeable_ndim() - 1),
         parameters=self._parameters,
     ).to_RegularForm()
 
@@ -430,13 +427,13 @@ cdef bint mergeable_list(
     if other.is_identity_like_() or other.flags & IS_UNION:
         return True
     if other.flags & (IS_INDEXED | IS_OPTION):
-        return self._mergeable_next(other.child(), mergebool, mergecastable)
+        return self._mergeable_next(other.content_(), mergebool, mergecastable)
     if not type_parameters_equal(self._parameters, other._parameters):
         return False
     if other.flags & IS_LIST:
-        return self.child()._mergeable_next(other.child(), mergebool, mergecastable)
-    if other.flags & IS_NUMPY and other.leaf_ndim() > 1:
-        return self._mergeable_next(mergeable_regular(other), mergebool, mergecastable)
+        return self.content_()._mergeable_next(other.content_(), mergebool, mergecastable)
+    if other.flags & IS_NUMPY and other._mergeable_ndim() > 1:
+        return self._mergeable_next(_mergeable_regular(other), mergebool, mergecastable)
     return False
 
 
@@ -446,8 +443,8 @@ cdef bint mergeable_wrapper(
     if other.is_identity_like_() or other.flags & IS_UNION:
         return True
     if other.flags & (IS_INDEXED | IS_OPTION):
-        return self.child()._mergeable_next(other.child(), mergebool, mergecastable)
-    return self.child()._mergeable_next(other, mergebool, mergecastable)
+        return self.content_()._mergeable_next(other.content_(), mergebool, mergecastable)
+    return self.content_()._mergeable_next(other, mergebool, mergecastable)
 
 
 cdef bint mergeable_numpy(
@@ -456,15 +453,15 @@ cdef bint mergeable_numpy(
     if other.is_identity_like_() or other.flags & IS_UNION:
         return True
     if other.flags & (IS_INDEXED | IS_OPTION):
-        return self._mergeable_next(other.child(), mergebool, mergecastable)
+        return self._mergeable_next(other.content_(), mergebool, mergecastable)
     if not type_parameters_equal(self._parameters, other._parameters):
         return False
-    if self.leaf_ndim() > 1:
-        return mergeable_regular(self)._mergeable_next(other, mergebool, mergecastable)
-    if not other.flags & IS_NUMPY or other.leaf_ndim() > 1:
+    if self._mergeable_ndim() > 1:
+        return _mergeable_regular(self)._mergeable_next(other, mergebool, mergecastable)
+    if not other.flags & IS_NUMPY or other._mergeable_ndim() > 1:
         return False
-    left = self.leaf_dtype()
-    right = other.leaf_dtype()
+    left = self._mergeable_dtype()
+    right = other._mergeable_dtype()
     if left == right:
         return True
     # What `np.issubdtype` says, but ten times faster. NumPy's timedelta64 ("m") is a
@@ -495,13 +492,13 @@ cdef bint mergeable_record(
     if other.is_identity_like_() or other.flags & IS_UNION:
         return True
     if other.flags & (IS_INDEXED | IS_OPTION):
-        return self._mergeable_next(other.child(), mergebool, mergecastable)
+        return self._mergeable_next(other.content_(), mergebool, mergecastable)
     if not type_parameters_equal(self._parameters, other._parameters):
         return False
     if not other.flags & IS_RECORD:
         return False
     cdef list left_fields = self.field_list(), right_fields = other.field_list()
-    cdef list left_contents = self.children(), right_contents = other.children()
+    cdef list left_contents = self.contents_(), right_contents = other.contents_()
     if left_fields is None:
         if right_fields is not None or len(left_contents) != len(right_contents):
             return False
@@ -550,7 +547,7 @@ cdef bint mergeable_record(
 
 
 cdef object index_to_field(Meta self, object index):
-    cdef list contents = self.children(), fields = self.field_list()
+    cdef list contents = self.contents_(), fields = self.field_list()
     if 0 <= index < len(contents):
         return str(index) if fields is None else fields[index]
     else:
@@ -558,7 +555,7 @@ cdef object index_to_field(Meta self, object index):
 
 
 cdef Py_ssize_t field_to_index(Meta self, object field) except -1:
-    cdef list contents = self.children(), fields = self.field_list()
+    cdef list contents = self.contents_(), fields = self.field_list()
     if fields is None:
         try:
             i = int(field)
@@ -583,7 +580,7 @@ cdef bint has_field(Meta self, object field) except -1:
         except ValueError:
             return False
         else:
-            return 0 <= i < len(self.children())
+            return 0 <= i < len(self.contents_())
     else:
         return field in fields
 
@@ -597,4 +594,4 @@ cdef object select_content(Meta self, object index_or_field):
         raise TypeError(
             f"index_or_field must be an integer (index) or string (field), not {index_or_field!r}"
         )
-    return self.children()[index]
+    return self.contents_()[index]

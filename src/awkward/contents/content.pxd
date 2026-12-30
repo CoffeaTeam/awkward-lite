@@ -14,7 +14,7 @@ cdef class Content(Meta):
     cdef object maybe_length(self)
 
     # raise an IndexError for the error of a kernel, if there is one
-    cdef int maybe_index_error(self, object error, object slicer) except -1
+    cdef int _maybe_index_error(self, object error, object slicer) except -1
     cdef int raise_index_error(self, object error, object slicer) except -1
 
     cpdef object _getitem_at(self, object where)

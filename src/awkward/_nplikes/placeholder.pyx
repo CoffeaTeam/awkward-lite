@@ -22,6 +22,11 @@ cdef class PlaceholderArray(MaterializableArray):
 
     """
 
+    cdef readonly object _nplike
+    cdef readonly tuple _shape
+    cdef readonly object _dtype
+    cdef readonly object _buffer_key
+
     def __init__(
         self,
         nplike: NumpyLike,

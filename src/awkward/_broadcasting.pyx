@@ -591,7 +591,7 @@ cdef list numpy_to_regular(list inputs):
     for content in inputs:
         if isinstance(content, Content):
             x = <Content>content
-            if x.flags & IS_NUMPY and x.leaf_ndim() != 1:
+            if x.flags & IS_NUMPY and x._mergeable_ndim() != 1:
                 # (`x` is typed, and so it would be in this list comprehension)
                 return [
                     y.to_RegularArray() if isinstance(y, NumpyArray) else y
@@ -673,7 +673,7 @@ cdef tuple broadcast_any(Step step):
     for x in step.contents:
         flags |= x.flags
         if x.flags & IS_NUMPY:
-            any_nd_numpy = any_nd_numpy or x.leaf_ndim() != 1
+            any_nd_numpy = any_nd_numpy or x._mergeable_ndim() != 1
         elif x.flags & IS_LIST:
             any_list = any_list or not x.is_string_like()
         elif x.flags & IS_OPTION:

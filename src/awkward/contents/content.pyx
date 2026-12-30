@@ -55,7 +55,7 @@ from awkward._nplikes import to_nplike
 from awkward._nplikes.array_like import MaterializableArray
 from awkward._nplikes.dispatch import nplike_of_obj
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.shape import ShapeItem, unknown_length
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._parameters import (
@@ -162,12 +162,12 @@ cdef object copy_context(object context):
 cdef int check_string_content(Content self, object parameters, Content content) except -1:
     array_name = parameters.get("__array__")
     if array_name == "string":
-        if not content.flags & IS_NUMPY or content.parameter_("__array__") != "char":
+        if not content.flags & IS_NUMPY or content.parameter("__array__") != "char":
             raise ValueError(
                 f"{type(self).__name__} is a string, so its 'content' must be uint8 NumpyArray of char, not {content!r}"
             )
     elif array_name == "bytestring":
-        if not content.flags & IS_NUMPY or content.parameter_("__array__") != "byte":
+        if not content.flags & IS_NUMPY or content.parameter("__array__") != "byte":
             raise ValueError(
                 f"{type(self).__name__} is a bytestring, so its 'content' must be uint8 NumpyArray of byte, not {content!r}"
             )
@@ -193,15 +193,28 @@ cdef class Content(Meta):
         # Validate built-in `__array__`
         elif parameters.get("__array__") is not None:
             array_name = parameters["__array__"]
-            if (
-                (not self.flags & IS_LIST and array_name in ("string", "bytestring"))
-                or (not self.flags & IS_NUMPY and array_name in ("char", "byte"))
-                or (not self.flags & IS_INDEXED and array_name == "categorical")
-                or (not self.flags & IS_RECORD and array_name == "sorted_map")
-            ):
+            if not self.flags & IS_LIST and array_name in ("string", "bytestring"):
                 raise TypeError(
                     '{} is not allowed to have parameters["__array__"] = "{}"'.format(
-                        type(self).__name__, array_name
+                        type(self).__name__, parameters["__array__"]
+                    )
+                )
+            if not self.flags & IS_NUMPY and array_name in ("char", "byte"):
+                raise TypeError(
+                    '{} is not allowed to have parameters["__array__"] = "{}"'.format(
+                        type(self).__name__, parameters["__array__"]
+                    )
+                )
+            if not self.flags & IS_INDEXED and array_name == "categorical":
+                raise TypeError(
+                    '{} is not allowed to have parameters["__array__"] = "{}"'.format(
+                        type(self).__name__, parameters["__array__"]
+                    )
+                )
+            if not self.flags & IS_RECORD and array_name == "sorted_map":
+                raise TypeError(
+                    '{} is not allowed to have parameters["__array__"] = "{}"'.format(
+                        type(self).__name__, parameters["__array__"]
                     )
                 )
         # TODO: enable this once we can guarantee this doesn't happen during broadcasting
@@ -332,7 +345,7 @@ cdef class Content(Meta):
     def maybe_to_NumpyArray(self):
         return None
 
-    cdef int maybe_index_error(self, object error, object slicer) except -1:
+    cdef int _maybe_index_error(self, object error, object slicer) except -1:
         if error is not None:
             self.raise_index_error(error, slicer)
         return 0
@@ -340,10 +353,6 @@ cdef class Content(Meta):
     cdef int raise_index_error(self, object error, object slicer) except -1:
         message = self._backend.format_kernel_error(error)
         raise ak._errors.index_error(self, slicer, message)
-
-    def _maybe_index_error(self, error: KernelError | None, slicer):
-        if error is not None and error.str is not None:
-            self.raise_index_error(error, slicer)
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise TypeError(
@@ -445,7 +454,7 @@ cdef class Content(Meta):
             outindex._nplike is self._backend.nplike
             and index.nplike is self._backend.nplike
         )
-        self.maybe_index_error(
+        self._maybe_index_error(
             kernels.awkward_missing_repeat(
                 self._backend,
                 outindex._data,
@@ -492,7 +501,7 @@ cdef class Content(Meta):
             and starts._nplike is self._backend.nplike
             and stops._nplike is self._backend.nplike
         )
-        self.maybe_index_error(
+        self._maybe_index_error(
             kernels.awkward_Content_getitem_next_missing_jagged_getmaskstartstop(
                 self._backend,
                 index.data,
@@ -653,7 +662,7 @@ cdef class Content(Meta):
             if n_ellipsis == 1:
                 # collect the ellipsis index
                 # same little trick as above for `nextwhere.index(...)`
-                (ellipsis_at,) = [i for i, x in enumerate(nextwhere) if x is ...]
+                (ellipsis_at,) = tuple(i for i, x in enumerate(nextwhere) if x is ...)
                 # calculate how many slice(None) we need to add
                 # same little trick as above for `nextwhere.count(None)`
                 n_newaxis = 0
@@ -820,7 +829,7 @@ cdef class Content(Meta):
             # as sized iterables instead of arrays. However, the first two cases
             # here will only iterate over the entire array if it contains strings,
             # at which point we need to visit each item anyway
-            elif all([isinstance(x, str) for x in where]):
+            elif all(isinstance(x, str) for x in where):
                 return self._getitem_fields(list(where))
 
             else:

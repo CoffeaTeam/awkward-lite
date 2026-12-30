@@ -180,7 +180,7 @@ cdef class Record:
         elif isinstance(where, Content):
             raise IndexError("scalar Record cannot be sliced by an array")
 
-        elif isinstance(where, Iterable) and all([isinstance(x, str) for x in where]):
+        elif isinstance(where, Iterable) and all(isinstance(x, str) for x in where):
             return self._getitem_fields(where)
 
         elif isinstance(where, Iterable):

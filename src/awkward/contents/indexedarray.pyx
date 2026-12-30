@@ -115,7 +115,7 @@ cdef class IndexedArray(Content):
     def __cinit__(self):
         self.flags = IS_INDEXED
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
@@ -429,7 +429,7 @@ cdef class IndexedArray(Content):
                 nextcarry._nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike
             )
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_IndexedArray_getitem_nextcarry(
                     self._backend,
                     nextcarry._data,
@@ -932,7 +932,7 @@ cdef class IndexedArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

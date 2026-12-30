@@ -174,7 +174,7 @@ cdef class RegularArray(LazyLengthContent):
     def __cinit__(self):
         self.flags = IS_LIST | IS_REGULAR
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
@@ -467,7 +467,7 @@ cdef class RegularArray(LazyLengthContent):
                 where.shape[0] * self._size, self._backend.nplike
             )
         assert nextcarry._nplike is self._backend.nplike
-        self.maybe_index_error(
+        self._maybe_index_error(
             kernels.awkward_RegularArray_getitem_carry(
                 self._backend,
                 nextcarry._data,
@@ -583,7 +583,7 @@ cdef class RegularArray(LazyLengthContent):
             nextcarry = Index64.empty(self.length_(), nplike)
             assert nextcarry._nplike is nplike
             head = normalize_integer_like(head)
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_at(
                     self._backend,
                     nextcarry._data,
@@ -604,7 +604,7 @@ cdef class RegularArray(LazyLengthContent):
 
             nextcarry = Index64.empty(self.length_() * nextsize, nplike)
             assert nextcarry._nplike is nplike
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_range(
                     self._backend,
                     nextcarry._data,
@@ -632,7 +632,7 @@ cdef class RegularArray(LazyLengthContent):
                 nextadvanced = Index64.empty(nextcarry.length_(), nplike)
                 advanced = advanced.to_nplike(nplike)
                 assert nextadvanced._nplike is nplike and advanced._nplike is nplike
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_RegularArray_getitem_next_range_spreadadvanced(
                         self._backend,
                         nextadvanced._data,
@@ -666,7 +666,7 @@ cdef class RegularArray(LazyLengthContent):
             flathead = nplike.reshape(nplike.asarray(head.data), (-1,))
             regular_flathead = Index64.empty(flathead.shape[0], nplike)
             assert regular_flathead._nplike is nplike
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_RegularArray_getitem_next_array_regularize(
                     self._backend,
                     regular_flathead._data,
@@ -691,7 +691,7 @@ cdef class RegularArray(LazyLengthContent):
                     and nextadvanced._nplike is nplike
                     and regular_flathead._nplike is nplike
                 )
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_RegularArray_getitem_next_array(
                         self._backend,
                         nextcarry._data,
@@ -729,7 +729,7 @@ cdef class RegularArray(LazyLengthContent):
                     and advanced._nplike is nplike
                     and regular_flathead._nplike is nplike
                 )
-                self.maybe_index_error(
+                self._maybe_index_error(
                     kernels.awkward_RegularArray_getitem_next_array_advanced(
                         self._backend,
                         nextcarry._data,
@@ -766,7 +766,7 @@ cdef class RegularArray(LazyLengthContent):
             multistops = Index64.empty(head.length * self.length_(), nplike)
 
             assert head.offsets.nplike is nplike
-            self.maybe_index_error(
+            self._maybe_index_error(
                 kernels.awkward_RegularArray_getitem_jagged_expand(
                     self._backend,
                     multistarts._data,
@@ -1366,7 +1366,7 @@ cdef class RegularArray(LazyLengthContent):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

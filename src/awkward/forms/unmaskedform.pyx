@@ -37,7 +37,7 @@ cdef class UnmaskedForm(Form):
     def __cinit__(self):
         self.flags = IS_OPTION | IS_UNMASKED
 
-    cdef Meta child(self):
+    cdef Meta content_(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:

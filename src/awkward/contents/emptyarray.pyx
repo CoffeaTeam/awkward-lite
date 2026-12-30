@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching
-from awkward._meta.meta cimport IS_UNKNOWN, Meta
+from awkward._meta.meta cimport IS_UNKNOWN
 from awkward._slicing cimport NO_HEAD
-from awkward.contents.content cimport Content, copy_context
+from awkward.contents.content cimport Content
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.index cimport Index, Index64
 
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
@@ -21,17 +21,14 @@ from awkward._backends.typetracer import TypeTracerBackend
 from awkward._layout import maybe_posaxis
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
-from awkward._nplikes.shape import ShapeItem
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._regularize import is_integer_like
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -416,7 +413,7 @@ cdef class EmptyArray(Content):
     def _recursively_apply(
         self,
         action: ImplementsApplyAction,
-        int depth,
+        depth: int,
         depth_context: Mapping[str, Any] | None,
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,

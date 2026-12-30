@@ -43,6 +43,11 @@ def test_missing_field():
         array.y  # noqa: B018
 
 
+def test_wrong_attrs():
+    with pytest.raises(TypeError, match="attrs must be None or a mapping"):
+        ak.num(ak.Array([[1]]), attrs=[1])
+
+
 def test_subclass_with_overloads():
     class Overloads(ak.Array):
         def __awkward_function__(self, func, array_likes, args, kwargs):

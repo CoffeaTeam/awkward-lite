@@ -396,7 +396,10 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
     @staticmethod
     def _from_layout(layout, behavior, attrs):
-        """`Array(layout, behavior=behavior, attrs=attrs)` with valid arguments."""
+        """`Array(layout, behavior=behavior, attrs=attrs)` for `wrap_layout`."""
+        if attrs is not None and not isinstance(attrs, Mapping):
+            raise TypeError("attrs must be None or a mapping")
+
         self = object.__new__(Array)
         self._set_state(layout, behavior, None if attrs is None else Attrs(attrs))
         docstr = layout.purelist_parameter("__doc__")
@@ -1165,21 +1168,6 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
         acting at the last level, while the higher levels of the indexer all
         have the same dimension as the array being indexed.
         """
-        if type(where) is str:
-            # the most common slice by far, so take a shortcut for fields
-            attrs = self._attrs
-            if attrs is None or attrs.get(NAMED_AXIS_KEY) is None:
-                try:
-                    layout = prepare_layout(self._layout[where])
-                except Exception:
-                    # the code below raises it again, with a message about the slice
-                    pass
-                else:
-                    if isinstance(layout, ak.contents.Content):
-                        return Array._from_layout(layout, self._behavior, attrs)
-                    else:
-                        return layout
-
         with ak._errors.SlicingErrorContext(self, where):
             # Handle named axis
             attrs = self._attrs

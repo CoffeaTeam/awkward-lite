@@ -1,4 +1,6 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+# cython: binding=True
+# (`implements` wraps functions, which needs attributes that can be set)
 
 
 cimport numpy as cnp

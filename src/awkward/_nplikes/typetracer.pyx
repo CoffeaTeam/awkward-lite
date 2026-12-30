@@ -8,7 +8,6 @@ cimport numpy as cnp
 from awkward._extension_types cimport MAX_NESTING, allow_patching
 from awkward._nplikes.array_like cimport ArrayOperators
 
-import operator
 from collections.abc import Callable, Collection, Iterator, Sequence, Set
 from functools import lru_cache
 from numbers import Number
@@ -292,11 +291,12 @@ cdef class TypeTracerArray(ArrayOperators):
         )
 
     def __reduce__(self):
-        # cloudpickle cannot pickle bound class methods of extension types
-        new = operator.methodcaller(
-            "_new", self._dtype, self._shape, self.form_key, self.report
+        return TypeTracerArray._new, (
+            self._dtype,
+            self._shape,
+            self.form_key,
+            self.report,
         )
-        return new, (TypeTracerArray,)
 
     @classmethod
     def _new(

@@ -7,7 +7,6 @@ import collections
 import copy
 import gc
 import inspect
-import io
 import pickle
 import signal
 import sys
@@ -118,7 +117,7 @@ def test_protocols(layout):
     assert layout.form.branch_depth == layout.branch_depth
     assert layout.form.fields == layout.fields
     assert isinstance(layout.copy(), ak.contents.Content)
-    assert "self" in inspect.signature(type(layout).copy).parameters
+    assert "recursive" in inspect.signature(layout.to_packed).parameters
     for x in (layout, layout.form):
         # the signature is written in the docstring, so it could be out of date
         names = [k for k in inspect.signature(type(x)).parameters if k != "form_key"]
@@ -467,32 +466,14 @@ def test_virtual_arrays_are_loaded_from_many_threads():
         assert all(x is loaded[0] for x in loaded)
 
 
-@pytest.mark.parametrize("protocol", range(2, pickle.HIGHEST_PROTOCOL + 1))
-def test_nothing_is_pickled_as_a_bound_method(protocol):
-    # cloudpickle, which dask uses, cannot pickle bound class methods of extension types
-    layout = ak.Array([[{"x": 1}], []]).layout
-    tracer = layout.to_typetracer(forget_length=True)
-    objects = [layout, layout.backend, layout.form, layout.offsets, layout[0][0]]
-    objects += [tracer, tracer.backend, tracer.offsets.data]
-
-    class Pickler(pickle.Pickler):
-        def reducer_override(self, obj):
-            assert not inspect.ismethod(obj) or inspect.isfunction(obj.__func__)
-            return NotImplemented
-
-    for x in objects:
-        file = io.BytesIO()
-        Pickler(file, protocol).dump(x)
-        assert type(pickle.loads(file.getvalue())) is type(x)
-        assert type(x.__reduce__()) is tuple
-
-
 def test_cloudpickle():
     cloudpickle = pytest.importorskip("cloudpickle")
     layout = ak.Array([[1], [2, 3]]).layout
     for x in (layout, layout.to_typetracer(forget_length=True)):
         assert pickle.loads(cloudpickle.dumps(x)).form == x.form
     assert pickle.loads(cloudpickle.dumps(layout.to_list))() == [[1], [2, 3]]
+    zeros = pickle.loads(cloudpickle.dumps(ak.index.Index64.zeros))
+    assert zeros(2, Numpy.instance()).data.tolist() == [0, 0]
 
 
 def test_changed_parameters_are_pickled():
@@ -1046,3 +1027,17 @@ def test_index_of_memory_that_is_not_aligned():
     )
     assert (ak.Array(layout) + 1).to_list() == [[2, 3], [4, 5, 6]]
     assert (ak.Array(layout) + ak.Array(layout)).to_list() == [[2, 4], [6, 8, 10]]
+
+
+@pytest.mark.parametrize(
+    "method, wrong",
+    [
+        (ak.index.Index64.to64, 5),
+        (ak.forms.NumpyForm.to_RegularForm, ak.forms.EmptyForm()),
+        (ak.contents.ListOffsetArray.to_RegularArray, ak.contents.EmptyArray()),
+        (ak._nplikes.virtual.VirtualNDArray.materialize, np.arange(3)),
+    ],
+)
+def test_methods_check_the_type_of_self(method, wrong):
+    with pytest.raises(TypeError, match="descriptor"):
+        method(wrong)

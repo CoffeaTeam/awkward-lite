@@ -191,8 +191,9 @@ set(cython_flags
     # the generated `__setstate__` crashes if it does not get a tuple
     -X
     auto_pickle=False
+    # methods check the type of `self`, as those of all extension types in C do
     -X
-    binding=True
+    binding=False
     -X
     embedsignature=True
     -X

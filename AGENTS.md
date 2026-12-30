@@ -77,7 +77,8 @@ The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file;
 - Setting attributes on the classes works because of `allow_patching` (`_extension_types.pxd`); dask-awkward sets `TypeTracerArray.runtime_typechecks`.
 - Do not write `isinstance(x, (A, B))` with classes that are not cimported: Cython does not check that call for errors, so an exception in it (Ctrl-C, for the high-level classes) is lost. Use one call for each class, or a tuple in a variable.
 - Compiled functions that call themselves crash when they run out of stack. Layouts and forms are limited to `MAX_NESTING` levels for that reason; recursion on anything else needs its own limit.
-- `auto_pickle` is off. A class that can be pickled needs a `__reduce__`, which must not return a bound class method (cloudpickle cannot pickle it).
+- `auto_pickle` is off: a class that can be pickled needs a `__reduce__`.
+- `binding` is off, so that `Index64.to64(5)` raises a TypeError and does not crash. Functions that get attributes, for example from `functools.wraps`, need `binding=True`, as in `_connect/numpy.pyx`.
 - Buffers come from users: they can be misaligned, read-only, byte-swapped or change their shape and dtype. Look at the type and the flags of the array itself (`Index.tag` and `real` are from the time when it was made) before using a pointer.
 - After changes to pointers, casts or kernel calls, run the tests with a build that has `-fsanitize=address,undefined`, and `PYTHONMALLOC=malloc`.
 - The first docstring line of a class (`Name(...)`, then `--`) is its signature for `inspect`. Keep it in line with `__init__`.

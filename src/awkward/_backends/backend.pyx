@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from cpython.object cimport Py_TPFLAGS_HEAPTYPE
 
-import operator
 import threading
 
 import awkward as ak
@@ -59,8 +58,7 @@ cdef class Backend:
     _ensure_instance = instance
 
     def __reduce__(self):
-        # cloudpickle cannot pickle bound class methods of extension types
-        return operator.methodcaller("_ensure_instance"), (type(self),)
+        return type(self)._ensure_instance, ()
 
     def __getitem__(self, key: KernelKeyType) -> KernelType:
         # a kernel is immutable, and this lookup is on every operation's hot path

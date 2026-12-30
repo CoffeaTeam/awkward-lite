@@ -6,6 +6,9 @@ cdef class RecordForm(Form):
 
     """
 
+    cdef readonly list _contents
+    cdef readonly list _fields
+
     is_record = True
     _state_names = {
         "_contents": "contents",
@@ -22,13 +25,6 @@ cdef class RecordForm(Form):
 
     cdef list field_list(self):
         return self._fields
-
-    cdef list field_names(self):
-        # not cached, because `contents` can be changed
-        if self._fields is None:
-            return [str(i) for i in range(len(self._contents))]
-        else:
-            return self._fields
 
     @property
     def is_leaf(self) -> bool:
@@ -60,7 +56,7 @@ cdef class RecordForm(Form):
         self._contents = list(contents)
         if fields is not None:
             assert len(self._fields) == len(self._contents)
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def contents(self):
@@ -233,3 +229,7 @@ cdef class RecordForm(Form):
             )
             for field, these in self_by_field.items()
         )
+
+
+awkward_set_name(RecordForm, b"awkward.forms.recordform.RecordForm")
+allow_patching(RecordForm)

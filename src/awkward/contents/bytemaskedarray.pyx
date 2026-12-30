@@ -168,7 +168,7 @@ cdef class ByteMaskedArray(Content):
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
-        self.init(parameters, (<Content>content)._backend)
+        self._init(parameters, (<Content>content)._backend)
 
     @property
     def mask(self):

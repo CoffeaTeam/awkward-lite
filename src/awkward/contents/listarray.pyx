@@ -199,7 +199,7 @@ cdef class ListArray(Content):
         self._starts = starts
         self._stops = stops
         self._content = content
-        self.init(parameters, backend)
+        self._init(parameters, backend)
 
     @property
     def starts(self) -> Index:

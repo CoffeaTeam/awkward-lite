@@ -21,7 +21,7 @@ cdef class EmptyForm(Form):
     ):
         if not (parameters is None or len(parameters) == 0):
             raise TypeError(f"{type(self).__name__} cannot contain parameters")
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     def copy(
         self,
@@ -96,3 +96,7 @@ cdef class EmptyForm(Form):
         return isinstance(other, type(self)) and not (
             form_key and self._form_key != other._form_key
         )
+
+
+awkward_set_name(EmptyForm, b"awkward.forms.emptyform.EmptyForm")
+allow_patching(EmptyForm)

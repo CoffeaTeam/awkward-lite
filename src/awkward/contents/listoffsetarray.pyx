@@ -365,7 +365,7 @@ cdef class ListOffsetArray(Content):
 
         self._offsets = offsets
         self._content = content
-        self.init(parameters, backend)
+        self._init(parameters, backend)
 
     @property
     def offsets(self) -> Index:

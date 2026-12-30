@@ -30,6 +30,9 @@ cdef class NumpyForm(Form):
 
     """
 
+    cdef readonly object _primitive
+    cdef readonly tuple _inner_shape
+
     is_numpy = True
     is_leaf = True
     _state_names = {
@@ -66,7 +69,7 @@ cdef class NumpyForm(Form):
 
         self._primitive = primitive
         self._inner_shape = tuple(inner_shape)
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def primitive(self):
@@ -247,10 +250,9 @@ cdef class NumpyForm(Form):
     def _expected_from_buffers(
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
-        yield (
-            getkey(self, "data"),
-            ak.types.numpytype.primitive_to_dtype(self._primitive),
-        )
+        from awkward.types.numpytype import primitive_to_dtype
+
+        yield (getkey(self, "data"), primitive_to_dtype(self.primitive))
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
         return (
@@ -262,3 +264,7 @@ cdef class NumpyForm(Form):
                 for x, y in zip(self._inner_shape, other._inner_shape, strict=True)
             )
         )
+
+
+awkward_set_name(NumpyForm, b"awkward.forms.numpyform.NumpyForm")
+allow_patching(NumpyForm)

@@ -43,12 +43,12 @@ def get_array_class(layout: Content, behavior: Mapping | None) -> type[Array]:
     cdef Meta meta = layout if isinstance(layout, Meta) else layout.array
     Array = highlevel_types()[0]
 
-    list_name = meta.get_parameter("__list__")
+    list_name = meta.parameter_("__list__")
     if isinstance(list_name, str):
         cls = class_from_behavior(list_name, behavior, Array)
         if cls is not None:
             return cls
-    deep_list_record_name = meta.outer_parameters(("__record__", "__list__"))
+    deep_list_record_name = meta.purelist_parameters_(("__record__", "__list__"))
     if isinstance(deep_list_record_name, str):
         cls = class_from_behavior(("*", deep_list_record_name), behavior, Array)
         if cls is not None:

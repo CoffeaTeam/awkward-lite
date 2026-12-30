@@ -6,6 +6,9 @@ cdef class RegularForm(Form):
 
     """
 
+    cdef readonly Form _content
+    cdef readonly object _size
+
     is_list = True
     is_regular = True
     _state_names = {
@@ -33,7 +36,7 @@ cdef class RegularForm(Form):
 
         self._content = content
         self._size = size
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def content(self):
@@ -132,3 +135,7 @@ cdef class RegularForm(Form):
             )
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(RegularForm, b"awkward.forms.regularform.RegularForm")
+allow_patching(RegularForm)

@@ -6,6 +6,10 @@ cdef class UnionForm(Form):
 
     """
 
+    cdef readonly object _tags
+    cdef readonly object _index
+    cdef readonly list _contents
+
     is_union = True
     _state_names = {
         "_tags": "tags",
@@ -51,7 +55,7 @@ cdef class UnionForm(Form):
         self._tags = tags
         self._index = index
         self._contents = list(contents)
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def tags(self):
@@ -212,3 +216,7 @@ cdef class UnionForm(Form):
                 for c in permutations(other.contents)
             )
         )
+
+
+awkward_set_name(UnionForm, b"awkward.forms.unionform.UnionForm")
+allow_patching(UnionForm)

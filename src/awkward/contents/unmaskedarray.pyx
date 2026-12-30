@@ -124,7 +124,7 @@ cdef class UnmaskedArray(Content):
                 )
             )
         self._content = content
-        self.init(parameters, (<Content>content)._backend)
+        self._init(parameters, (<Content>content)._backend)
 
     @property
     def content(self) -> Content:

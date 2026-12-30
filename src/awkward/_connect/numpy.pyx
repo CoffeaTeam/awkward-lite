@@ -487,7 +487,7 @@ cdef class UfuncAction(Action):
         for x in contents:
             if (
                 x.flags & IS_INDEXED
-                and x.get_parameter("__array__") == "categorical"
+                and x.parameter_("__array__") == "categorical"
             ):
                 out = _array_ufunc_categorical(
                     ufunc, self.method, inputs, self.kwargs, self.behavior
@@ -536,8 +536,8 @@ cdef class UfuncAction(Action):
         cdef Content content
         for content in contents:
             if (
-                content.get_parameter("__list__") is None
-                and content.get_parameter("__record__") is None
+                content.parameter_("__list__") is None
+                and content.parameter_("__record__") is None
             ):
                 return None
 

@@ -242,12 +242,12 @@ cdef object apply_recursively(
 cdef int check_string_content(Content self, object parameters, Content content) except -1:
     array_name = parameters.get("__array__")
     if array_name == "string":
-        if not content.flags & IS_NUMPY or content.get_parameter("__array__") != "char":
+        if not content.flags & IS_NUMPY or content.parameter_("__array__") != "char":
             raise ValueError(
                 f"{type(self).__name__} is a string, so its 'content' must be uint8 NumpyArray of char, not {content!r}"
             )
     elif array_name == "bytestring":
-        if not content.flags & IS_NUMPY or content.get_parameter("__array__") != "byte":
+        if not content.flags & IS_NUMPY or content.parameter_("__array__") != "byte":
             raise ValueError(
                 f"{type(self).__name__} is a bytestring, so its 'content' must be uint8 NumpyArray of byte, not {content!r}"
             )
@@ -263,7 +263,7 @@ cdef Content first(Content self, object stop):
 
 
 cdef class Content(Meta):
-    cdef int init(self, object parameters, object backend) except -1:
+    cdef int _init(self, object parameters, object backend) except -1:
         if parameters is None:
             pass
         elif not isinstance(parameters, dict):

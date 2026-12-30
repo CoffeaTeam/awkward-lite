@@ -153,7 +153,7 @@ cdef class IndexedOptionArray(Content):
 
         self._index = index
         self._content = content
-        self.init(parameters, (<Content>content)._backend)
+        self._init(parameters, (<Content>content)._backend)
 
     @property
     def index(self):

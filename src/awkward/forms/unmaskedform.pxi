@@ -6,6 +6,8 @@ cdef class UnmaskedForm(Form):
 
     """
 
+    cdef readonly Form _content
+
     is_option = True
     is_unmasked = True
     _state_names = {
@@ -33,7 +35,7 @@ cdef class UnmaskedForm(Form):
             )
 
         self._content = content
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def content(self):
@@ -133,3 +135,7 @@ cdef class UnmaskedForm(Form):
         return self._is_equal_to_generic(
             other, all_parameters, form_key
         ) and self._content._is_equal_to(other._content, all_parameters, form_key)
+
+
+awkward_set_name(UnmaskedForm, b"awkward.forms.unmaskedform.UnmaskedForm")
+allow_patching(UnmaskedForm)

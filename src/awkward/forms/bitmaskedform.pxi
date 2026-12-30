@@ -6,6 +6,11 @@ cdef class BitMaskedForm(Form):
 
     """
 
+    cdef readonly object _mask
+    cdef readonly Form _content
+    cdef readonly object _valid_when
+    cdef readonly object _lsb_order
+
     is_option = True
     _state_names = {
         "_mask": "mask",
@@ -53,7 +58,7 @@ cdef class BitMaskedForm(Form):
         self._content = content
         self._valid_when = valid_when
         self._lsb_order = lsb_order
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def mask(self):
@@ -208,3 +213,7 @@ cdef class BitMaskedForm(Form):
             and self._lsb_order == other._lsb_order
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(BitMaskedForm, b"awkward.forms.bitmaskedform.BitMaskedForm")
+allow_patching(BitMaskedForm)

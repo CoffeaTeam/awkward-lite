@@ -6,6 +6,9 @@ cdef class IndexedOptionForm(Form):
 
     """
 
+    cdef readonly object _index
+    cdef readonly Form _content
+
     is_indexed = True
     is_option = True
     _state_names = {
@@ -40,7 +43,7 @@ cdef class IndexedOptionForm(Form):
 
         self._index = index
         self._content = content
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def index(self):
@@ -161,3 +164,7 @@ cdef class IndexedOptionForm(Form):
             and self._index == other._index
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(IndexedOptionForm, b"awkward.forms.indexedoptionform.IndexedOptionForm")
+allow_patching(IndexedOptionForm)

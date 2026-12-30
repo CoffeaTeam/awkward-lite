@@ -612,10 +612,10 @@ cdef list right_broadcast(
     cdef Py_ssize_t content_depth, max_depth = 0
     cdef bint equal = True
     for content in contents:
-        if not content.all_regular():
+        if not content.purelist_isregular_():
             return None
     for i, content in enumerate(contents):
-        content_depth = content.depth()
+        content_depth = content.purelist_depth_()
         if content_depth == -1:
             return None
         if i > 0 and content_depth != max_depth:
@@ -632,7 +632,7 @@ cdef list right_broadcast(
     ):
         if isinstance(o, Content):
             # rightbroadcast
-            for _ in range((<Content>o).depth(), max_depth):
+            for _ in range((<Content>o).purelist_depth_(), max_depth):
                 o = new_regulararray(o, 1, (<Content>o).length_(), None)
                 # track new dimensions for named axis
                 # rightbroadcasting adds a new first(!) dimension at depth
@@ -741,16 +741,16 @@ cdef tuple broadcast_any_record(Step step):
                 first_record = <RecordArray>x
 
             # Ensure all records are tuples, or all records are records
-            if x.tuple_like() != first_record.tuple_like():
+            if x.is_tuple_() != first_record.is_tuple_():
                 raise TypeError(
                     f"cannot broadcast a tuple against a record{in_function(options)}"
                 )
 
             # Check fields match for records
-            if not x.tuple_like() and x is not first_record:
+            if not x.is_tuple_() and x is not first_record:
                 if frozen_record_fields is None:
-                    frozen_record_fields = frozenset(first_record.field_names())
-                if frozen_record_fields != frozenset(x.field_names()):
+                    frozen_record_fields = frozenset(first_record.fields_())
+                if frozen_record_fields != frozenset(x.fields_()):
                     raise ValueError(
                         "cannot broadcast records because fields don't "
                         "match{}:\n    {}\n    {}".format(
@@ -764,7 +764,7 @@ cdef tuple broadcast_any_record(Step step):
 
     numoutputs = None
     cdef list outcontents = []
-    for field in first_record.field_names():
+    for field in first_record.fields_():
         outcontent = descend(
             step,
             [
@@ -791,7 +791,7 @@ cdef tuple broadcast_any_record(Step step):
             RecordArray(
                 [y[i] for y in outcontents],
                 # Explicitly set fields to None if this is a tuple
-                None if first_record.tuple_like() else first_record.field_names(),
+                None if first_record.is_tuple_() else first_record.fields_(),
                 step.length,
                 parameters=p,
                 # records without fields have no contents to take it from

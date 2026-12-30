@@ -204,7 +204,7 @@ cdef class UnionArray(Content):
         self._tags = tags
         self._index = index
         self._contents = contents
-        self.init(parameters, backend)
+        self._init(parameters, backend)
 
     @property
     def tags(self):

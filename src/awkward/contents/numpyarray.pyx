@@ -278,7 +278,7 @@ cdef class NumpyArray(Content):
                     )
                 )
 
-        self.init(parameters, backend)
+        self._init(parameters, backend)
 
     @property
     def data(self) -> ArrayLike:

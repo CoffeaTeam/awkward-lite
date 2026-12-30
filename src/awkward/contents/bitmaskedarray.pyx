@@ -213,7 +213,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         self._valid_when = valid_when
         self._lsb_order = lsb_order
         self.init_length(length, length_generator)
-        self.init(parameters, (<Content>content)._backend)
+        self._init(parameters, (<Content>content)._backend)
 
     @property
     def mask(self):

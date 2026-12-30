@@ -224,7 +224,7 @@ cdef class RegularArray(LazyLengthContent):
             _calculate_regulararray_length(content, size, zeros_length),
             zeros_length_generator,
         )
-        self.init(parameters, content.backend)
+        self._init(parameters, content.backend)
 
     @property
     def size(self):

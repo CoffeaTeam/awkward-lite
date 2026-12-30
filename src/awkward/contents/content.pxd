@@ -22,7 +22,7 @@ cdef class Continuation:
 cdef class Content(Meta):
     cdef readonly Backend _backend
 
-    cdef int init(self, object parameters, object backend) except -1
+    cdef int _init(self, object parameters, object backend) except -1
     # an int or unknown_length
     cdef object length_(self)
     # the same, but does not resolve the shape of virtual arrays

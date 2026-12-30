@@ -6,6 +6,9 @@ cdef class ListOffsetForm(Form):
 
     """
 
+    cdef readonly object _offsets
+    cdef readonly Form _content
+
     is_list = True
     _state_names = {
         "_offsets": "offsets",
@@ -39,7 +42,7 @@ cdef class ListOffsetForm(Form):
 
         self._offsets = offsets
         self._content = content
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def offsets(self):
@@ -138,3 +141,7 @@ cdef class ListOffsetForm(Form):
             and self._offsets == other._offsets
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(ListOffsetForm, b"awkward.forms.listoffsetform.ListOffsetForm")
+allow_patching(ListOffsetForm)

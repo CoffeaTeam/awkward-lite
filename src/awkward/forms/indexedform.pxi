@@ -6,6 +6,9 @@ cdef class IndexedForm(Form):
 
     """
 
+    cdef readonly object _index
+    cdef readonly Form _content
+
     is_indexed = True
     _state_names = {
         "_index": "index",
@@ -39,7 +42,7 @@ cdef class IndexedForm(Form):
 
         self._index = index
         self._content = content
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def index(self):
@@ -179,3 +182,7 @@ cdef class IndexedForm(Form):
             and self._index == other._index
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(IndexedForm, b"awkward.forms.indexedform.IndexedForm")
+allow_patching(IndexedForm)

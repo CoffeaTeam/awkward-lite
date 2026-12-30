@@ -421,7 +421,10 @@ index_to_dtype: Final[dict[str, DType]] = {
 
 
 cdef class Form(Meta):
-    cdef int init(self, object parameters, object form_key) except -1:
+    # it can be changed, so it is only used with a lock; see `form_key`
+    cdef object key
+
+    cdef int _init(self, object parameters, object form_key) except -1:
         if parameters is not None and not isinstance(parameters, dict):
             raise TypeError(
                 f"{type(self).__name__} 'parameters' must be of type dict or None, not {parameters!r}"
@@ -441,16 +444,16 @@ cdef class Form(Meta):
         with cython.critical_section(self):
             return self.key
 
-    @property
-    def _form_key(self):
-        return self.form_key
-
     @form_key.setter
     def form_key(self, value):
         if value is not None and not isinstance(value, str):
             raise TypeError("form_key must be None or a string")
         with cython.critical_section(self):
             self.key = value
+
+    @property
+    def _form_key(self):
+        return self.form_key
 
     def __str__(self):
         return json.dumps(self.to_dict(verbose=False), indent=4)
@@ -832,18 +835,7 @@ def form_with_unique_keys(form: Form, key: tuple) -> Form:
     return form
 
 
-include "numpyform.pxi"
-include "emptyform.pxi"
-include "regularform.pxi"
-include "listform.pxi"
-include "listoffsetform.pxi"
-include "indexedform.pxi"
-include "indexedoptionform.pxi"
-include "bytemaskedform.pxi"
-include "bitmaskedform.pxi"
-include "unmaskedform.pxi"
-include "recordform.pxi"
-include "unionform.pxi"
+allow_patching(Form)
 
 
 cdef extern from *:
@@ -856,36 +848,17 @@ cdef extern from *:
     void awkward_set_name(object, const char*)
 
 
-# Pickles name the module of a class. These are the modules that other versions of
-# awkward have the forms in, too.
-awkward_set_name(BitMaskedForm, b"awkward.forms.bitmaskedform.BitMaskedForm")
-awkward_set_name(ByteMaskedForm, b"awkward.forms.bytemaskedform.ByteMaskedForm")
-awkward_set_name(EmptyForm, b"awkward.forms.emptyform.EmptyForm")
-awkward_set_name(IndexedForm, b"awkward.forms.indexedform.IndexedForm")
-awkward_set_name(
-    IndexedOptionForm, b"awkward.forms.indexedoptionform.IndexedOptionForm"
-)
-awkward_set_name(ListForm, b"awkward.forms.listform.ListForm")
-awkward_set_name(ListOffsetForm, b"awkward.forms.listoffsetform.ListOffsetForm")
-awkward_set_name(NumpyForm, b"awkward.forms.numpyform.NumpyForm")
-awkward_set_name(RecordForm, b"awkward.forms.recordform.RecordForm")
-awkward_set_name(RegularForm, b"awkward.forms.regularform.RegularForm")
-awkward_set_name(UnionForm, b"awkward.forms.unionform.UnionForm")
-awkward_set_name(UnmaskedForm, b"awkward.forms.unmaskedform.UnmaskedForm")
-
-for _cls in (
-    Form,
-    BitMaskedForm,
-    ByteMaskedForm,
-    EmptyForm,
-    IndexedForm,
-    IndexedOptionForm,
-    ListForm,
-    ListOffsetForm,
-    NumpyForm,
-    RecordForm,
-    RegularForm,
-    UnionForm,
-    UnmaskedForm,
-):
-    allow_patching(_cls)
+# Every class has its own file, as in Python, and is imported from a module of that name.
+# Pickles contain these names, so that other versions of awkward can read them.
+include "numpyform.pxi"
+include "emptyform.pxi"
+include "regularform.pxi"
+include "listform.pxi"
+include "listoffsetform.pxi"
+include "indexedform.pxi"
+include "indexedoptionform.pxi"
+include "bytemaskedform.pxi"
+include "bitmaskedform.pxi"
+include "unmaskedform.pxi"
+include "recordform.pxi"
+include "unionform.pxi"

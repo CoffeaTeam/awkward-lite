@@ -6,6 +6,10 @@ cdef class ListForm(Form):
 
     """
 
+    cdef readonly object _starts
+    cdef readonly object _stops
+    cdef readonly Form _content
+
     is_list = True
     _state_names = {
         "_starts": "starts",
@@ -46,7 +50,7 @@ cdef class ListForm(Form):
         self._starts = starts
         self._stops = stops
         self._content = content
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def starts(self):
@@ -172,3 +176,7 @@ cdef class ListForm(Form):
             and self._stops == other._stops
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(ListForm, b"awkward.forms.listform.ListForm")
+allow_patching(ListForm)

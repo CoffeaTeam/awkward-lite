@@ -321,7 +321,7 @@ cdef class RecordArray(LazyLengthContent):
         # TODO: maybe need to store original `length` arg separately to the
         #       computed version (for typetracer conversions)
         self.init_length(length, length_generator)
-        self.init(parameters, backend)
+        self._init(parameters, backend)
 
     @property
     def contents(self) -> list[Content]:

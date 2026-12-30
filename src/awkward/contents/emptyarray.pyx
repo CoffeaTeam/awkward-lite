@@ -105,7 +105,7 @@ cdef class EmptyArray(Content):
             raise TypeError(f"{type(self).__name__} cannot contain parameters")
         if backend is None:
             backend = NumpyBackend.instance()
-        self.init(parameters, backend)
+        self._init(parameters, backend)
 
     def copy(
         self,

@@ -6,6 +6,10 @@ cdef class ByteMaskedForm(Form):
 
     """
 
+    cdef readonly object _mask
+    cdef readonly Form _content
+    cdef readonly object _valid_when
+
     is_option = True
     _state_names = {
         "_mask": "mask",
@@ -46,7 +50,7 @@ cdef class ByteMaskedForm(Form):
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
-        self.init(parameters, form_key)
+        self._init(parameters, form_key)
 
     @property
     def mask(self):
@@ -177,3 +181,7 @@ cdef class ByteMaskedForm(Form):
             and self._valid_when == other._valid_when
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
+
+
+awkward_set_name(ByteMaskedForm, b"awkward.forms.bytemaskedform.ByteMaskedForm")
+allow_patching(ByteMaskedForm)

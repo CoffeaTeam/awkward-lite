@@ -252,7 +252,6 @@ cdef class UnionArray(Content):
         mergecastable="same_kind",
         dropunused=False,
     ):
-        cdef Index remapped_tags
         # Note: to help merge more than 128 arrays, tags *can* have type ak.index.Index64.
         # This is only supported when index is also Index64,
         # and all indexed contents are also Index64.
@@ -731,9 +730,6 @@ cdef class UnionArray(Content):
         )
 
     def project(self, index):
-        cdef Index lenout
-        cdef Index tmpcarry
-        cdef Index nextcarry
         lentags = self._tags.length_()
         assert (
             self._index.length_() is unknown_length or lentags is unknown_length
@@ -769,7 +765,6 @@ cdef class UnionArray(Content):
         backend: Backend,
         index_cls: type[Index] = Index64,
     ):
-        cdef Index _size
         tags = tags.to_nplike(backend.nplike)
 
         lentags = tags.length_()
@@ -817,7 +812,6 @@ cdef class UnionArray(Content):
         tags_cls: type[Index] = Index8,
         index_cls: type[Index] = Index64,
     ) -> tuple[Index, Index]:
-        cdef Index f_offsets
         nplike = backend.nplike
 
         offsets = offsets.to_nplike(nplike)
@@ -913,10 +907,7 @@ cdef class UnionArray(Content):
             raise AssertionError(repr(head))
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
-        cdef Index total_length
         cdef Index totags
-        cdef Index toindex
-        cdef Index tooffsets
         posaxis = maybe_posaxis(self, axis, depth)
 
         if posaxis is not None and posaxis + 1 == depth:
@@ -1030,7 +1021,6 @@ cdef class UnionArray(Content):
 
     def _reverse_merge(self, other):
         cdef Index tags
-        cdef Index index
         theirlength = other.length
         mylength = self.length_()
 
@@ -1105,7 +1095,6 @@ cdef class UnionArray(Content):
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
         cdef Index nexttags
-        cdef Index nextindex
         if len(others) == 0:
             return self
 

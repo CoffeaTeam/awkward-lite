@@ -266,7 +266,6 @@ cdef class EmptyArray(Content):
             raise AssertionError(repr(head))
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
-        cdef Index offsets
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError(self, "axis=0 not allowed for flatten")

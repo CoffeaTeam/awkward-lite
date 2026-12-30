@@ -291,7 +291,6 @@ cdef class ListOffsetArray(Content):
         return "".join(out)
 
     def to_ListOffsetArray64(self, start_at_zero: bool = False) -> ListOffsetArray:
-        cdef Index offsets
         known_starts_at_zero = self._backend.known_data and self._offsets[0] == 0
         if start_at_zero and not known_starts_at_zero:
             offsets = Index64(
@@ -307,7 +306,6 @@ cdef class ListOffsetArray(Content):
             )
 
     def to_RegularArray(self):
-        cdef Index _size
         start, stop = (
             self._offsets[0],
             self._offsets[
@@ -483,7 +481,6 @@ cdef class ListOffsetArray(Content):
         tail: tuple[SliceItem, ...],
         Index advanced,
     ) -> Content:
-        cdef Index nextcarry
         if head is NO_HEAD:
             return self
 
@@ -556,8 +553,6 @@ cdef class ListOffsetArray(Content):
             raise AssertionError(repr(head))
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
-        cdef Index offsets
-        cdef Index tooffsets
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError("axis=0 not allowed for flatten")
@@ -651,7 +646,6 @@ cdef class ListOffsetArray(Content):
         )
 
     def _local_index(self, axis, depth):
-        cdef Index localindex
         nplike = self._backend.nplike
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
@@ -726,7 +720,6 @@ cdef class ListOffsetArray(Content):
             return self._content._is_unique(negaxis, starts, self._offsets, outlength)
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        cdef Index outcarry
         if self._offsets.length_() is not unknown_length and self._offsets.length_() - 1 == 0:
             return self
 
@@ -833,10 +826,6 @@ cdef class ListOffsetArray(Content):
         stable,
     ):
         cdef Index nextcarry
-        cdef Index nummissing
-        cdef Index missing
-        cdef Index nextshifts
-        cdef Index outcarry
         cdef Index nextoffsets
         branch, depth = self.branch_depth
         nplike = self._backend.nplike
@@ -993,7 +982,6 @@ cdef class ListOffsetArray(Content):
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
         cdef Index nextcarry
-        cdef Index outcarry
         cdef Index nextoffsets
         branch, depth = self.branch_depth
 
@@ -1120,11 +1108,7 @@ cdef class ListOffsetArray(Content):
         object axis,
         object depth,
     ):
-        cdef Index _totallen
-        cdef Index offsets
         cdef Index tocarryraw
-        cdef Index toindex
-        cdef Index fromindex
         nplike = self._backend.nplike
 
         posaxis = maybe_posaxis(self, axis, depth)
@@ -1236,10 +1220,6 @@ cdef class ListOffsetArray(Content):
         keepdims,
         behavior,
     ):
-        cdef Index outstarts
-        cdef Index outstops
-        cdef Index nummissing
-        cdef Index missing
         cdef Index nextoffsets
         if self.parameter("__array__") in ("string", "bytestring"):
             raise TypeError(
@@ -1411,11 +1391,6 @@ cdef class ListOffsetArray(Content):
             return ListOffsetArray(outoffsets, outcontent, parameters=None)
 
     def _rearrange_prepare_next(self, outlength, offsets):
-        cdef Index _maxcount
-        cdef Index offsetscopy
-        cdef Index nextcarry
-        cdef Index _maxnextparents
-        cdef Index distincts
         nplike = self._backend.nplike
         nextlen = nplike.index_as_shape_item(self._offsets[-1] - self._offsets[0])
         # Clamp nextlen to actual content length to avoid out-of-bounds access
@@ -1529,11 +1504,6 @@ cdef class ListOffsetArray(Content):
         return self.offsets._nbytes_part() + self.content._nbytes_part()
 
     def _pad_none(self, target, axis, depth, clip):
-        cdef Index _tolength
-        cdef Index offsets_
-        cdef Index outindex
-        cdef Index starts_
-        cdef Index stops_
         posaxis = maybe_posaxis(self, axis, depth)
         nplike = self._backend.nplike
 
@@ -1854,7 +1824,6 @@ cdef class ListOffsetArray(Content):
             return self
 
     def _rebuild_without_nones(self, none_indexes, new_content):
-        cdef Index new_offsets
         new_offsets = Index64.empty(self._offsets.length_(), self._backend.nplike)
 
         assert (
@@ -2038,7 +2007,6 @@ cdef class ListOffsetArray(Content):
 
     def _awkward_strings_to_nonfinite(self, nonfinit_dict):
         cdef Index union_tags
-        cdef Index union_index
         if self.parameter("__array__") == "string":
             strings = self.to_list()
             if any(item in nonfinit_dict for item in strings):

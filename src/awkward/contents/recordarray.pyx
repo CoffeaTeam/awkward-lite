@@ -631,7 +631,6 @@ cdef class RecordArray(LazyLengthContent):
         )
 
     def _carry(self, Index carry, allow_lazy: bool) -> Content:
-        cdef Index nextindex
         assert isinstance(carry, Index)
 
         if allow_lazy:
@@ -1006,7 +1005,6 @@ cdef class RecordArray(LazyLengthContent):
         keepdims,
         behavior,
     ):
-        cdef Index negated_bin_starts
         cdef Index outmask
         reducer_recordclass = find_record_reducer(reducer, self, behavior)
         if reducer_recordclass is None:

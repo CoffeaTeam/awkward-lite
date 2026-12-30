@@ -310,8 +310,6 @@ cdef class UnmaskedArray(Content):
         )
 
     def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
-        cdef Index nextcarry
-        cdef Index outindex
         counting = self._backend.nplike.arange(self._content.length_())
         nextcarry = Index64(counting, nplike=self._backend.nplike)
         outindex = Index64(counting, nplike=self._backend.nplike)

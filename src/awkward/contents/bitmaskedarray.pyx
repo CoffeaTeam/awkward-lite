@@ -282,7 +282,6 @@ cdef class BitMaskedArray(LazyLengthContent):
         *,
         parameters=None,
     ):
-        cdef Index index
         if content.is_union or content.is_indexed or content.is_option:
             backend = content.backend
             index = Index64.empty(mask.length * 8, backend.nplike)
@@ -397,7 +396,6 @@ cdef class BitMaskedArray(LazyLengthContent):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        cdef Index index
         index = Index64.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             index._nplike is self._backend.nplike

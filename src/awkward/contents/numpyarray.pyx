@@ -63,7 +63,6 @@ def _argsort_rearrange_shifted(backend, nextcarry, shifts, offsets, outlength, s
     """Turn the local positions in ``nextcarry``, which an argsort kernel
     computed without the missing values that an option node above removed,
     into positions that count those missing values, in place."""
-    cdef Index parents
     # awkward_NumpyArray_rearrange_shifted's phase-2 loop walks
     # `shifts.length` (independent of the bin count), and for each
     # shift index it reads parents[i] to find the outer bin. We
@@ -682,9 +681,6 @@ cdef class NumpyArray(Content):
         return True if is_equal[0] == 1 else False
 
     def _as_unique_strings(self, offsets):
-        cdef Index outoffsets
-        cdef Index outlength
-        cdef Index nextoffsets
         offsets = Index64(offsets.data, nplike=offsets.nplike)
         outoffsets = Index64.empty(offsets.length, nplike=self._backend.nplike)
         out = self._backend.nplike.empty(self.shape[0], dtype=self.dtype)
@@ -771,11 +767,6 @@ cdef class NumpyArray(Content):
                 return out.length is not unknown_length and out.length == self.length_()
 
     def _unique(self, negaxis, starts, offsets, outlength):
-        cdef Index offsets_local
-        cdef Index nextlength
-        cdef Index compact_offsets
-        cdef Index nextoffsets
-        cdef Index outoffsets
         if self.shape[0] is not unknown_length and self.shape[0] == 0:
             return self
 
@@ -928,7 +919,6 @@ cdef class NumpyArray(Content):
     def _argsort_next(
         self, negaxis, starts, shifts, offsets, outlength, ascending, stable
     ):
-        cdef Index nextcarry
         if len(self.shape) != 1:
             return self.to_RegularArray()._argsort_next(
                 negaxis, starts, shifts, offsets, outlength, ascending, stable

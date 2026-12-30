@@ -517,7 +517,7 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
     Normalise boolean mask advanced indices into integer advanced indices.
     """
     cdef Backend item_backend = item._backend
-    cdef Index offsets, nextoffsets, nextcarry
+    cdef Index nextoffsets
     cdef NumpyArray flat_mask
 
     # actually convert leaf-node booleans to integers

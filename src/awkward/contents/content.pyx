@@ -438,7 +438,6 @@ cdef class Content(Meta):
         raw: Content,
         length: int,
     ) -> RegularArray:
-        cdef Index outindex
         # if this is in a tuple-slice and really should be 0, it will be trimmed later
         length = 1 if length is not unknown_length and length == 0 else length
         index = head.index
@@ -475,9 +474,6 @@ cdef class Content(Meta):
     def _getitem_next_missing_jagged(
         self, head: Content, tail, Index advanced, that: Content
     ) -> RegularArray:
-        cdef Index outputmask
-        cdef Index starts
-        cdef Index stops
         head = head.to_backend(self._backend)
         jagged = head.content.to_ListOffsetArray64()
         index = head._index
@@ -527,7 +523,6 @@ cdef class Content(Meta):
         tail: tuple[SliceItem, ...],
         Index advanced,
     ) -> Content:
-        cdef Index headcontent
         assert isinstance(head, IndexedOptionArray)
 
         if advanced is not None:
@@ -587,7 +582,6 @@ cdef class Content(Meta):
         return self._getitem(where, NamedAxis)
 
     def _getitem(self, where, named_axis: Type[NamedAxis] = NamedAxis):
-        cdef Index carry
         # field access is the most common slice by far, and a `str` matches none
         # of the other cases, so test for it first
         if isinstance(where, str):
@@ -902,7 +896,6 @@ cdef class Content(Meta):
         raise NotImplementedError
 
     def _local_index_axis0(self) -> NumpyArray:
-        cdef Index localindex
         localindex = Index64.empty(self.length_(), self._backend.nplike)
         self._backend.maybe_kernel_error(
             kernels.awkward_localindex(
@@ -993,8 +986,6 @@ cdef class Content(Meta):
         parameters: dict | None,
     ):
         cdef Index tocarryraw
-        cdef Index toindex
-        cdef Index fromindex
         size = self.length_()
         if replacement:
             size = size + (n - 1)
@@ -1094,7 +1085,6 @@ cdef class Content(Meta):
         raise NotImplementedError
 
     def _pad_none_axis0(self, target: int, clip: bool) -> Content:
-        cdef Index index
         if not clip and (self.length_() is unknown_length or (target < self.length_())):
             index = Index64(
                 self._backend.nplike.arange(self.length_(), dtype=np.int64),

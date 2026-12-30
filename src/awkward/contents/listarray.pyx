@@ -418,7 +418,6 @@ cdef class ListArray(Content):
         )
 
     def _compact_offsets64(self, start_at_zero):
-        cdef Index out
         starts_len = self._starts.length_()
         out = Index64.empty(
             starts_len + 1,
@@ -441,7 +440,6 @@ cdef class ListArray(Content):
         return out
 
     def _broadcast_tooffsets64(self, Index offsets) -> ListOffsetArray:
-        cdef Index nextcarry
         self._touch_data(recursive=False)
         offsets._touch_data()
 
@@ -493,13 +491,6 @@ cdef class ListArray(Content):
     def _getitem_next_jagged(
         self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
-        cdef Index outoffsets
-        cdef Index _carrylen
-        cdef Index sliceindex
-        cdef Index nextcarry
-        cdef Index _numvalid
-        cdef Index smalloffsets
-        cdef Index largeoffsets
         slicestarts = slicestarts.to_nplike(self._backend.nplike)
         slicestops = slicestops.to_nplike(self._backend.nplike)
         if self._backend.known_data and slicestarts.length_() != self.length_():
@@ -723,15 +714,7 @@ cdef class ListArray(Content):
         tail: tuple[SliceItem, ...],
         Index advanced,
     ) -> Content:
-        cdef Index nextcarry
-        cdef Index carrylength
         cdef Index nextoffsets
-        cdef Index total
-        cdef Index nextadvanced
-        cdef Index regular_flathead
-        cdef Index singleoffsets
-        cdef Index multistarts
-        cdef Index multistops
         if head is NO_HEAD:
             return self
 
@@ -1041,8 +1024,6 @@ cdef class ListArray(Content):
         return self.to_ListOffsetArray64(True)._offsets_and_flattened(axis, depth)
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
-        cdef Index nextstarts
-        cdef Index nextstops
         if len(others) == 0:
             return self
 
@@ -1186,7 +1167,6 @@ cdef class ListArray(Content):
         )
 
     def _local_index(self, axis, depth):
-        cdef Index localindex
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._local_index_axis0()
@@ -1319,9 +1299,6 @@ cdef class ListArray(Content):
         )
 
     def _pad_none(self, target, axis, depth, clip):
-        cdef Index _min
-        cdef Index _tolength
-        cdef Index index
         cdef Index starts_
         cdef Index stops_
         if not clip:

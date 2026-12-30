@@ -176,7 +176,6 @@ cdef class IndexedArray(Content):
 
     @classmethod
     def simplified(cls, index, content, *, parameters=None):
-        cdef Index result
         is_cat = parameters is not None and parameters.get("__array__") == "categorical"
 
         if content.is_union and not is_cat:
@@ -374,7 +373,6 @@ cdef class IndexedArray(Content):
         return IndexedArray(nextindex, self._content, parameters=self._parameters)
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
-        cdef Index nextcarry
         if self._backend.known_data and slicestarts.length != self.length_():
             raise ak._errors.index_error(
                 self,
@@ -415,7 +413,6 @@ cdef class IndexedArray(Content):
         tail: tuple[SliceItem, ...],
         Index advanced,
     ) -> Content:
-        cdef Index nextcarry
         if head is NO_HEAD:
             return self
 
@@ -462,8 +459,6 @@ cdef class IndexedArray(Content):
             raise AssertionError(repr(head))
 
     def project(self, mask=None):
-        cdef Index nextindex
-        cdef Index nextcarry
         if mask is not None:
             if self._backend.known_data and self._index.length_() != mask.length:
                 raise ValueError(
@@ -547,7 +542,6 @@ cdef class IndexedArray(Content):
         return head, tail
 
     def _reverse_merge(self, other):
-        cdef Index index
         if isinstance(other, EmptyArray):
             return self
 
@@ -605,7 +599,6 @@ cdef class IndexedArray(Content):
         )
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
-        cdef Index nextindex
         if len(others) == 0:
             return self
 
@@ -1060,7 +1053,6 @@ cdef class IndexedArray(Content):
         )
 
     def _trim(self) -> Self:
-        cdef Index index
         nplike = self._backend.nplike
 
         if not nplike.known_data or self._index.length_() == 0:

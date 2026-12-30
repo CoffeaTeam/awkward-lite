@@ -202,7 +202,6 @@ cdef class ByteMaskedArray(Content):
         *,
         parameters=None,
     ):
-        cdef Index index
         if content.is_union or content.is_indexed or content.is_option:
             backend = content.backend
             index = Index64.empty(mask.length, nplike=backend.nplike)
@@ -310,7 +309,6 @@ cdef class ByteMaskedArray(Content):
         return "".join(out)
 
     def to_IndexedOptionArray64(self) -> IndexedOptionArray:
-        cdef Index index
         index = Index64.empty(self._mask.length_(), nplike=self._backend.nplike)
         assert (
             index._nplike is self._backend.nplike
@@ -472,9 +470,6 @@ cdef class ByteMaskedArray(Content):
         )
 
     def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
-        cdef Index _numnull
-        cdef Index nextcarry
-        cdef Index outindex
         _numnull = Index64.empty(1, nplike=self._backend.nplike)
 
         assert (
@@ -514,8 +509,6 @@ cdef class ByteMaskedArray(Content):
         return numnull, nextcarry, outindex
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
-        cdef Index reducedstarts
-        cdef Index reducedstops
         if (
             slicestarts.nplike.known_data
             and self._backend.known_data
@@ -611,9 +604,7 @@ cdef class ByteMaskedArray(Content):
             raise AssertionError(repr(head))
 
     def project(self, mask=None):
-        cdef Index _numnull
         cdef Index nextmask
-        cdef Index nextcarry
         mask_length = self._mask.length_()
         _numnull = Index64.zeros(1, nplike=self._backend.nplike)
 
@@ -680,7 +671,6 @@ cdef class ByteMaskedArray(Content):
             return self._content._carry(nextcarry, False)
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
-        cdef Index outoffsets
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError("axis=0 not allowed for flatten")
@@ -835,11 +825,6 @@ cdef class ByteMaskedArray(Content):
         keepdims,
         behavior,
     ):
-        cdef Index _numnull
-        cdef Index nextcarry
-        cdef Index nextoffsets
-        cdef Index outindex
-        cdef Index outoffsets
         mask_length = self._mask.length_()
 
         _numnull = Index64.empty(1, nplike=self._backend.nplike)
@@ -983,8 +968,6 @@ cdef class ByteMaskedArray(Content):
         return self.mask._nbytes_part() + self.content._nbytes_part()
 
     def _pad_none(self, target, axis, depth, clip):
-        cdef Index mask
-        cdef Index index
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)

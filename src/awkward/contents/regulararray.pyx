@@ -439,7 +439,6 @@ cdef class RegularArray(LazyLengthContent):
         )
 
     def _carry(self, Index carry, allow_lazy: bool) -> Content:
-        cdef Index nextcarry
         assert isinstance(carry, Index)
 
         where = carry._data
@@ -501,7 +500,6 @@ cdef class RegularArray(LazyLengthContent):
             )
 
     def _broadcast_tooffsets64(self, Index offsets) -> ListOffsetArray:
-        cdef Index carry
         self._touch_data(recursive=False)
         offsets._touch_data()
 
@@ -568,11 +566,6 @@ cdef class RegularArray(LazyLengthContent):
         tail: tuple[SliceItem, ...],
         Index advanced,
     ) -> Content:
-        cdef Index nextcarry
-        cdef Index nextadvanced
-        cdef Index regular_flathead
-        cdef Index multistarts
-        cdef Index multistops
         nplike = self._backend.nplike
 
         if head is NO_HEAD:
@@ -835,7 +828,6 @@ cdef class RegularArray(LazyLengthContent):
         )
 
     def _local_index(self, axis, depth):
-        cdef Index localindex
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._local_index_axis0()
@@ -926,8 +918,6 @@ cdef class RegularArray(LazyLengthContent):
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
         cdef Index tocarryraw
-        cdef Index toindex
-        cdef Index fromindex
         nplike = self._backend.nplike
 
         posaxis = maybe_posaxis(self, axis, depth)
@@ -1026,7 +1016,6 @@ cdef class RegularArray(LazyLengthContent):
         keepdims,
         behavior,
     ):
-        cdef Index nextcarry
         if self.parameter("__array__") in ("string", "bytestring"):
             raise TypeError(
                 "cannot reduce strings or bytestrings: the reduction would act on "
@@ -1171,7 +1160,6 @@ cdef class RegularArray(LazyLengthContent):
         return self.content._nbytes_part()
 
     def _pad_none(self, target, axis, depth, clip):
-        cdef Index index
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)

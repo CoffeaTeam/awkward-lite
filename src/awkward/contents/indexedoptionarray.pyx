@@ -175,7 +175,6 @@ cdef class IndexedOptionArray(Content):
 
     @classmethod
     def simplified(cls, index, content, *, parameters=None):
-        cdef Index result
         is_cat = parameters is not None and parameters.get("__array__") == "categorical"
 
         if content.is_union and not is_cat:
@@ -292,7 +291,6 @@ cdef class IndexedOptionArray(Content):
             )
 
     def to_ByteMaskedArray(self, valid_when):
-        cdef Index mask
         mask = Index8(self.mask_as_bool(valid_when))
 
         carry = self._index._data
@@ -413,8 +411,6 @@ cdef class IndexedOptionArray(Content):
         return IndexedOptionArray(nextindex, self._content, parameters=self._parameters)
 
     def _nextcarry_outindex(self):
-        cdef Index _numnull
-        cdef Index nextcarry
         cdef Index outindex
         backend = self._backend
         nplike = backend.nplike
@@ -459,8 +455,6 @@ cdef class IndexedOptionArray(Content):
         return numnull, nextcarry, outindex
 
     def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
-        cdef Index reducedstarts
-        cdef Index reducedstops
         slicestarts = slicestarts.to_nplike(self._backend.nplike)
         slicestops = slicestops.to_nplike(self._backend.nplike)
 
@@ -556,9 +550,6 @@ cdef class IndexedOptionArray(Content):
             raise AssertionError(repr(head))
 
     def project(self, mask=None):
-        cdef Index nextindex
-        cdef Index _numnull
-        cdef Index nextcarry
         if mask is not None:
             if self._backend.known_data and self._index.length_() != mask.length:
                 raise ValueError(
@@ -620,7 +611,6 @@ cdef class IndexedOptionArray(Content):
             return self._content._carry(nextcarry, True)
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
-        cdef Index outoffsets
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             raise AxisError("axis=0 not allowed for flatten")
@@ -688,7 +678,6 @@ cdef class IndexedOptionArray(Content):
         return head, tail
 
     def _reverse_merge(self, other):
-        cdef Index index
         if isinstance(other, EmptyArray):
             return self
 
@@ -752,7 +741,6 @@ cdef class IndexedOptionArray(Content):
         )
 
     def _mergemany(self, others: Sequence[Content]) -> Content:
-        cdef Index nextindex
         if len(others) == 0:
             return self
 
@@ -887,8 +875,6 @@ cdef class IndexedOptionArray(Content):
         )
 
     def _fill_none(self, value: Content) -> Content:
-        cdef Index tags
-        cdef Index index
         if value.backend.nplike.known_data and value.length != 1:
             raise ValueError(
                 f"fill_none value length ({value.length}) is not equal to 1"
@@ -934,10 +920,6 @@ cdef class IndexedOptionArray(Content):
             return out2
 
     def _is_subrange_equal(self, starts, stops, length, sorted=True):
-        cdef Index nextstarts
-        cdef Index nextstops
-        cdef Index subranges_length
-        cdef Index nextcarry
         nextstarts = Index64.empty(length, self._backend.nplike)
         nextstops = Index64.empty(length, self._backend.nplike)
 
@@ -997,8 +979,6 @@ cdef class IndexedOptionArray(Content):
         )
 
     def _is_unique(self, negaxis, starts, offsets, outlength):
-        cdef Index nextstarts
-        cdef Index nextoffsets
         if self._index.length_() is not unknown_length and self._index.length_() == 0:
             return True
 
@@ -1021,9 +1001,6 @@ cdef class IndexedOptionArray(Content):
 
     def _unique(self, negaxis, starts, offsets, outlength):
         cdef Index nextoutindex
-        cdef Index newnulls
-        cdef Index newindex
-        cdef Index newoffsets
         branch, depth = self.branch_depth
 
         inject_nones = (
@@ -1156,7 +1133,6 @@ cdef class IndexedOptionArray(Content):
         return out
 
     def _rearrange_nextshifts(self, next_length, shifts):
-        cdef Index nextshifts
         nextshifts = Index64.empty(next_length, self._backend.nplike)
         assert nextshifts._nplike is self._backend.nplike
 
@@ -1191,11 +1167,6 @@ cdef class IndexedOptionArray(Content):
         return nextshifts
 
     def _rearrange_prepare_next(self, offsets, outlength):
-        cdef Index _numnull
-        cdef Index nextcarry
-        cdef Index nextoffsets
-        cdef Index outindex
-
         assert (
             self._index._nplike is self._backend.nplike
             and offsets.nplike is self._backend.nplike
@@ -1240,8 +1211,6 @@ cdef class IndexedOptionArray(Content):
     def _argsort_next(
         self, negaxis, starts, shifts, offsets, outlength, ascending, stable
     ):
-        cdef Index nulls_index
-        cdef Index nextoutindex
         assert (
             starts.nplike is self._backend.nplike
             and offsets.nplike is self._backend.nplike
@@ -1356,7 +1325,6 @@ cdef class IndexedOptionArray(Content):
         return out
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
-        cdef Index nextoutindex
         assert (
             starts.nplike is self._backend.nplike
             and offsets.nplike is self._backend.nplike
@@ -1411,7 +1379,6 @@ cdef class IndexedOptionArray(Content):
         keepdims,
         behavior,
     ):
-        cdef Index outoffsets
         branch, depth = self.branch_depth
 
         index_length = self._index.length_()
@@ -1533,8 +1500,6 @@ cdef class IndexedOptionArray(Content):
         return self.index._nbytes_part() + self.content._nbytes_part()
 
     def _pad_none(self, target, axis, depth, clip):
-        cdef Index mask
-        cdef Index index
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
@@ -1798,7 +1763,6 @@ cdef class IndexedOptionArray(Content):
         )
 
     def _trim(self) -> Self:
-        cdef Index index
         nplike = self._backend.nplike
 
         if not nplike.known_data or self._index.length_() == 0:

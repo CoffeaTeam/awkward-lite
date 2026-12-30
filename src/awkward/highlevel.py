@@ -1170,7 +1170,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
             attrs = self._attrs
             if attrs is None or attrs.get(NAMED_AXIS_KEY) is None:
                 try:
-                    layout = prepare_layout(self._layout._getitem_field(where))
+                    layout = prepare_layout(self._layout[where])
                 except Exception:
                     # the code below raises it again, with a message about the slice
                     pass

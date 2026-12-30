@@ -1282,3 +1282,16 @@ def broadcast_and_apply(
     )
     assert isinstance(out, tuple)
     return tuple(broadcast_unpack(x, isscalar) for x in out)
+
+
+def broadcast_missing_values(*layouts: Content | None) -> tuple[Content | None, ...]:
+    """
+    Broadcasts the layouts, of which some may be None. Where a value is missing in one
+    of them, it is missing in all of them.
+    """
+    out = iter(
+        ak.operations.broadcast_arrays(
+            *(x for x in layouts if x is not None), highlevel=False
+        )
+    )
+    return tuple(None if x is None else next(out) for x in layouts)

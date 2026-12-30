@@ -27,7 +27,12 @@ from awkward._nplikes.dispatch import nplike_of_obj
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import is_unknown_scalar
-from awkward._regularize import is_array_like, is_integer_like, is_sized_iterable
+from awkward._regularize import (
+    is_array_like,
+    is_integer,
+    is_integer_like,
+    is_sized_iterable,
+)
 from awkward._typing import TYPE_CHECKING, Sequence, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
@@ -39,20 +44,10 @@ np = NumpyMetadata.instance()
 SliceItem: TypeAlias = "int | slice | str | Ellipsis | ArrayLike | Content | None"
 
 
-cdef extern from "Python.h":
-    long long PyLong_AsLongLongAndOverflow(object, int*) except? -1
-
-
-cdef object clip(object x, long long largest):
-    cdef long long value
-    cdef int overflow = 0
-    if type(x) is int or isinstance(x, np.integer):
-        value = PyLong_AsLongLongAndOverflow(x, &overflow)
-        if overflow > 0 or value > largest:
-            return largest
-        elif overflow < 0 or value < -largest:
-            return -largest
-    return x
+cdef object _clip(object x, object limit):
+    if x is None:
+        return x
+    return max(-limit, min(x, limit)) if type(x) is int or is_integer(x) else x
 
 
 cpdef object normalize_slice(object slice_, object nplike):
@@ -82,14 +77,13 @@ cpdef object normalize_slice(object slice_, object nplike):
                 raise ValueError("slice step cannot be zero")
 
     if nplike.known_data:
-        # The kernels take 64-bit integers, of which the largest one means None. They
-        # add the step to positions, so the sum has to fit, too.
-        clipped_start = clip(start, ak._util.kMaxInt64)
-        clipped_stop = clip(stop, ak._util.kMaxInt64)
-        clipped_step = clip(step, ak._util.kMaxInt64 // 2)
-        if clipped_start is start and clipped_stop is stop and clipped_step is step:
-            return slice_
-        return slice(clipped_start, clipped_stop, clipped_step)
+        # kernels take 64-bit integers, of which the largest one means None, and add
+        # the step to positions
+        return slice(
+            _clip(start, ak._util.kMaxInt64),
+            _clip(stop, ak._util.kMaxInt64),
+            _clip(step, ak._util.kMaxInt64 // 2),
+        )
     # Unknown lengths mean that the slice index is unknown
     else:
         start = nplike.shape_item_as_index(start) if start is unknown_length else start

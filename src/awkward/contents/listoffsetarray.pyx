@@ -1063,6 +1063,11 @@ cdef class ListOffsetArray(Content):
                     nextcarry._data, parameters=None, backend=self._backend
                 )
 
+        if self._offsets.dtype != np.dtype(np.int64):
+            return self.to_ListOffsetArray64(False)._argsort_next(
+                negaxis, starts, shifts, offsets, outlength, ascending, stable
+            )
+
         if not branch and (negaxis == depth):
             if (
                 self.parameter("__array__") == "string"
@@ -1207,6 +1212,11 @@ cdef class ListOffsetArray(Content):
                     )
                 )
                 return self._carry(nextcarry, False)
+
+        if self._offsets.dtype != np.dtype(np.int64):
+            return self.to_ListOffsetArray64(False)._sort_next(
+                negaxis, starts, offsets, outlength, ascending, stable
+            )
 
         if not branch and (negaxis == depth):
             if (

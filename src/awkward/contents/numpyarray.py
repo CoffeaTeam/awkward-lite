@@ -521,13 +521,9 @@ class NumpyArray(NumpyMeta, Content):
             return NumpyArray(out, parameters=self._parameters, backend=self._backend)
 
         elif isinstance(head, ak.contents.ListOffsetArray):
-            where = (slice(None), head, *rawtail)
-            try:
-                out = self._data[where]
-            except IndexError as err:
-                raise ak._errors.index_error(self, (head, *tail), str(err)) from err
-
-            return NumpyArray(out, parameters=self._parameters, backend=self._backend)
+            raise ak._errors.index_error(
+                self, head, "too many jagged slice dimensions for array"
+            )
 
         elif isinstance(head, ak.contents.IndexedOptionArray):
             next = self.to_RegularArray()

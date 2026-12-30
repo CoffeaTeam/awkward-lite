@@ -450,7 +450,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
 
         return ByteMaskedArray.simplified(
             nextmask,
-            self._content._carry(carry, allow_lazy),
+            self._content[: self._mask.length]._carry(carry, allow_lazy),
             self._valid_when,
             parameters=self._parameters,
         )

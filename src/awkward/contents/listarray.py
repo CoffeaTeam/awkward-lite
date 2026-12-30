@@ -19,7 +19,12 @@ from awkward._parameters import (
     parameters_intersect,
 )
 from awkward._regularize import is_integer_like
-from awkward._slicing import NO_HEAD
+from awkward._slicing import (
+    NO_HEAD,
+    is_jagged_bool,
+    normalise_jagged,
+    normalise_jagged_bool,
+)
 from awkward._typing import (
     TYPE_CHECKING,
     Any,
@@ -180,7 +185,17 @@ class ListArray(ListMeta[Content], Content):
 
     @property
     def stops(self) -> Index:
-        return self._stops
+        starts_length = ak._util.maybe_length_of(self._starts)
+        stops_length = ak._util.maybe_length_of(self._stops)
+        if (
+            starts_length is not unknown_length
+            and stops_length is not unknown_length
+            and starts_length != stops_length
+        ):
+            # there may be more stops than lists
+            return self._stops[:starts_length]
+        else:
+            return self._stops
 
     form_cls: Final = ListForm
 
@@ -477,6 +492,45 @@ class ListArray(ListMeta[Content], Content):
 
         return ListOffsetArray(offsets, nextcontent, parameters=self._parameters)
 
+    def _getitem_jagged_descend(
+        self, slicestarts: Index, slicestops: Index, slicecontent: Content
+    ) -> Index:
+        """
+        Returns the offsets of the output if the lists of the slice have the same
+        lengths as the lists of this array, and raises an error if they don't.
+        """
+        outoffsets = ak.index.Index64.empty(
+            slicestarts.length + 1,
+            self._backend.nplike,
+        )
+        assert (
+            outoffsets.nplike is self._backend.nplike
+            and slicestarts.nplike is self._backend.nplike
+            and slicestops.nplike is self._backend.nplike
+            and self._starts.nplike is self._backend.nplike
+            and self._stops.nplike is self._backend.nplike
+        )
+        self._maybe_index_error(
+            self._backend[
+                "awkward_ListArray_getitem_jagged_descend",
+                outoffsets.dtype.type,
+                slicestarts.dtype.type,
+                slicestops.dtype.type,
+                self._starts.dtype.type,
+                self._stops.dtype.type,
+            ](
+                outoffsets.data,
+                slicestarts.data,
+                slicestops.data,
+                slicestarts.length,
+                self._starts.data,
+                self._stops.data,
+            ),
+            slicer=ListArray(slicestarts, slicestops, slicecontent),
+        )
+
+        return outoffsets
+
     def _getitem_next_jagged(
         self, slicestarts: Index, slicestops: Index, slicecontent: Content, tail
     ) -> Content:
@@ -491,35 +545,25 @@ class ListArray(ListMeta[Content], Content):
                 f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length}",
             )
 
+        carrylen = None
+        if is_jagged_bool(slicecontent):
+            # missing values are passed through, also without an element to select
+            if not slicecontent.is_option:
+                self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
+            lists = normalise_jagged_bool(slicestarts, slicestops, slicecontent)
+            slicestarts, slicestops = lists.starts, lists.stops
+            slicecontent = lists.content
+            # every position selects an element
+            carrylen = slicecontent.length
+
+        elif slicecontent.is_option or slicecontent.is_list:
+            lists = normalise_jagged(slicestarts, slicestops, slicecontent)
+            slicestarts, slicestops = lists.starts, lists.stops
+            slicecontent = lists.content
+
         if isinstance(slicecontent, ak.contents.ListOffsetArray):
-            outoffsets = ak.index.Index64.empty(
-                slicestarts.length + 1,
-                self._backend.nplike,
-            )
-            assert (
-                outoffsets.nplike is self._backend.nplike
-                and slicestarts.nplike is self._backend.nplike
-                and slicestops.nplike is self._backend.nplike
-                and self._starts.nplike is self._backend.nplike
-                and self._stops.nplike is self._backend.nplike
-            )
-            self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_descend",
-                    outoffsets.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                    self._starts.dtype.type,
-                    self._stops.dtype.type,
-                ](
-                    outoffsets.data,
-                    slicestarts.data,
-                    slicestops.data,
-                    slicestarts.length,
-                    self._starts.data,
-                    self._stops.data,
-                ),
-                slicer=ListArray(slicestarts, slicestops, slicecontent),
+            outoffsets = self._getitem_jagged_descend(
+                slicestarts, slicestops, slicecontent
             )
 
             as_list_offset_array = self.to_ListOffsetArray64(False)
@@ -538,27 +582,28 @@ class ListArray(ListMeta[Content], Content):
             )
 
         elif isinstance(slicecontent, ak.contents.NumpyArray):
-            _carrylen = ak.index.Index64.empty(1, self._backend.nplike)
-            assert (
-                _carrylen.nplike is self._backend.nplike
-                and slicestarts.nplike is self._backend.nplike
-                and slicestops.nplike is self._backend.nplike
-            )
-            self._maybe_index_error(
-                self._backend[
-                    "awkward_ListArray_getitem_jagged_carrylen",
-                    _carrylen.dtype.type,
-                    slicestarts.dtype.type,
-                    slicestops.dtype.type,
-                ](
-                    _carrylen.data,
-                    slicestarts.data,
-                    slicestops.data,
-                    slicestarts.length,
-                ),
-                slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
-            )
-            carrylen = self._backend.nplike.index_as_shape_item(_carrylen[0])
+            if carrylen is None:
+                _carrylen = ak.index.Index64.empty(1, self._backend.nplike)
+                assert (
+                    _carrylen.nplike is self._backend.nplike
+                    and slicestarts.nplike is self._backend.nplike
+                    and slicestops.nplike is self._backend.nplike
+                )
+                self._maybe_index_error(
+                    self._backend[
+                        "awkward_ListArray_getitem_jagged_carrylen",
+                        _carrylen.dtype.type,
+                        slicestarts.dtype.type,
+                        slicestops.dtype.type,
+                    ](
+                        _carrylen.data,
+                        slicestarts.data,
+                        slicestops.data,
+                        slicestarts.length,
+                    ),
+                    slicer=ak.contents.ListArray(slicestarts, slicestops, slicecontent),
+                )
+                carrylen = self._backend.nplike.index_as_shape_item(_carrylen[0])
 
             sliceindex = ak.index.Index64(slicecontent._data)
             outoffsets = ak.index.Index64.empty(
@@ -690,6 +735,7 @@ class ListArray(ListMeta[Content], Content):
                 slicecontent._content,
                 ak.contents.ListOffsetArray,
             ):
+                self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
                 # Generate ranges between starts and stops
                 as_list_offset_array = self.to_ListOffsetArray64(True)
                 nextcontent = as_list_offset_array._content._carry(nextcarry, True)
@@ -927,6 +973,12 @@ class ListArray(ListMeta[Content], Content):
 
         elif isinstance(head, ak.index.Index64):
             lenstarts = self._starts.length
+            if "mask_length" in head.metadata:
+                self._maybe_mask_length_error(
+                    head.metadata["mask_length"],
+                    self._stops[:lenstarts].data - self._starts.data,
+                    head.data,
+                )
 
             nexthead, nexttail = ak._slicing.head_tail(tail)
             flathead = self._backend.nplike.reshape(
@@ -1370,8 +1422,8 @@ class ListArray(ListMeta[Content], Content):
 
     def _nbytes_part(self):
         return (
-            self.starts._nbytes_part()
-            + self.stops._nbytes_part()
+            self._starts._nbytes_part()
+            + self._stops._nbytes_part()
             + self.content._nbytes_part()
         )
 

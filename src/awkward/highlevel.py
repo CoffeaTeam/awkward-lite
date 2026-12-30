@@ -1171,7 +1171,8 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
             indexed_layout = prepare_layout(self._layout._getitem(where, NamedAxis))
 
-            if NamedAxis.mapping:
+            # a missing list has no axes
+            if NamedAxis.mapping and indexed_layout is not None:
                 return ak.operations.ak_with_named_axis._impl(
                     indexed_layout,
                     named_axis=NamedAxis.mapping,

@@ -634,6 +634,9 @@ class RegularArray(RegularMeta[Content], Content):
             return self._getitem_next_ellipsis(tail, advanced)
 
         elif isinstance(head, ak.index.Index64):
+            self._maybe_mask_length_error(
+                head.metadata.get("mask_length"), self._size, head.data
+            )
             head = head.to_nplike(nplike)
             flathead = nplike.reshape(nplike.asarray(head.data), (-1,))
             regular_flathead = ak.index.Index64.empty(flathead.shape[0], nplike)
@@ -746,25 +749,29 @@ class RegularArray(RegularMeta[Content], Content):
                     f"cannot fit jagged slice with length {head.length} into {type(self).__name__} of size {self._size}",
                 )
 
-            multistarts = ak.index.Index64.empty(head.length * self.length, nplike)
-            multistops = ak.index.Index64.empty(head.length * self.length, nplike)
+            if self.length is not unknown_length and self.length == 1:
+                # there is only one list, for which the slice is not repeated
+                multistarts, multistops = head.starts, head.stops
+            else:
+                multistarts = ak.index.Index64.empty(head.length * self.length, nplike)
+                multistops = ak.index.Index64.empty(head.length * self.length, nplike)
 
-            assert head.offsets.nplike is nplike
-            self._maybe_index_error(
-                self._backend[
-                    "awkward_RegularArray_getitem_jagged_expand",
-                    multistarts.dtype.type,
-                    multistops.dtype.type,
-                    head.offsets.dtype.type,
-                ](
-                    multistarts.data,
-                    multistops.data,
-                    head.offsets.data,
-                    head.length,
-                    self.length,
-                ),
-                slicer=head,
-            )
+                assert head.offsets.nplike is nplike
+                self._maybe_index_error(
+                    self._backend[
+                        "awkward_RegularArray_getitem_jagged_expand",
+                        multistarts.dtype.type,
+                        multistops.dtype.type,
+                        head.offsets.dtype.type,
+                    ](
+                        multistarts.data,
+                        multistops.data,
+                        head.offsets.data,
+                        head.length,
+                        self.length,
+                    ),
+                    slicer=head,
+                )
             down = self._content._getitem_next_jagged(
                 multistarts, multistops, head._content, tail
             )

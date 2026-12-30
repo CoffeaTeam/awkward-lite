@@ -296,6 +296,21 @@ class Content(Meta):
             message = self._backend.format_kernel_error(error)
             raise ak._errors.index_error(self, slicer, message)
 
+    def _maybe_mask_length_error(self, mask_length: ShapeItem | None, sizes, slicer):
+        nplike = self._backend.nplike
+        # an empty array selects nothing, whatever its type is
+        if (
+            mask_length is not None
+            and nplike.known_data
+            and mask_length != 0
+            and nplike.any(sizes != mask_length)
+        ):
+            raise ak._errors.index_error(
+                self,
+                slicer,
+                f"boolean array of length {mask_length} does not have the length of the dimension that it slices",
+            )
+
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise TypeError(
             "do not apply NumPy functions to low-level layouts (Content subclasses); put them in ak.highlevel.Array"
@@ -381,8 +396,6 @@ class Content(Meta):
         raw: Content,
         length: int,
     ) -> RegularArray:
-        # if this is in a tuple-slice and really should be 0, it will be trimmed later
-        length = 1 if length is not unknown_length and length == 0 else length
         index = head.index
         indexlength = index.length
         index = index.to_nplike(self._backend.nplike)
@@ -412,7 +425,7 @@ class Content(Meta):
             outindex, raw.content, parameters=self._parameters
         )
         return ak.contents.RegularArray(
-            out, indexlength, 1, parameters=self._parameters
+            out, indexlength, length, parameters=self._parameters
         )
 
     def _getitem_next_missing_jagged(
@@ -422,46 +435,20 @@ class Content(Meta):
         jagged = head.content.to_ListOffsetArray64()
         index = head._index
         content = that._getitem_at(0)
-        if self._backend.nplike.known_data and content.length < index.length:
+        if self._backend.nplike.known_data and content.length != index.length:
             raise ak._errors.index_error(
                 self,
                 head,
                 f"cannot fit masked jagged slice with length {index.length} into {type(that).__name__} of size {content.length}",
             )
 
-        outputmask = Index64.empty(index.length, self._backend.nplike)
-        starts = Index64.empty(index.length, self._backend.nplike)
-        stops = Index64.empty(index.length, self._backend.nplike)
-
-        assert (
-            index.nplike is self._backend.nplike
-            and jagged._offsets.nplike is self._backend.nplike
-            and outputmask.nplike is self._backend.nplike
-            and starts.nplike is self._backend.nplike
-            and stops.nplike is self._backend.nplike
+        # the slice has lists only for the elements that are not missing
+        nextcarry = Index64(self._backend.nplike.nonzero(index.data >= 0)[0])
+        tmp = content._carry(nextcarry, True)._getitem_next_jagged(
+            jagged.starts, jagged.stops, jagged.content, tail
         )
-        self._maybe_index_error(
-            self._backend[
-                "awkward_Content_getitem_next_missing_jagged_getmaskstartstop",
-                index.dtype.type,
-                jagged._offsets.dtype.type,
-                outputmask.dtype.type,
-                starts.dtype.type,
-                stops.dtype.type,
-            ](
-                index.data,
-                jagged._offsets.data,
-                outputmask.data,
-                starts.data,
-                stops.data,
-                index.length,
-            ),
-            slicer=head,
-        )
-
-        tmp = content._getitem_next_jagged(starts, stops, jagged.content, tail)
         out = ak.contents.IndexedOptionArray.simplified(
-            outputmask, tmp, parameters=self._parameters
+            index, tmp, parameters=self._parameters
         )
         return ak.contents.RegularArray(
             out, index.length, 1, parameters=self._parameters
@@ -695,12 +682,14 @@ class Content(Meta):
                 )
             elif np.issubdtype(where.dtype, np.bool_):
                 if len(where.data.shape) == 1:
+                    self._maybe_mask_length_error(
+                        data_as_index.shape[0], self.length, data_as_index
+                    )
                     where = self._backend.nplike.nonzero(data_as_index)[0]
                     carry = Index64(where, nplike=self._backend.nplike)
                     allow_lazy = "copied"  # True, but also can be modified in-place
                 else:
-                    wheres = self._backend.nplike.nonzero(data_as_index)
-                    return self._getitem(wheres, named_axis)
+                    return self._getitem((where,), named_axis)
             else:
                 raise TypeError(
                     "array slice must be an array of integers or booleans, not\n\n    {}".format(

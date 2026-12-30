@@ -1748,7 +1748,7 @@ kernels:
               if not ((0 <= regular_at) and (regular_at < length)):
                   raise ValueError("index out of range")
               tocarry[i] = fromstarts[i] + regular_at
-              toadvanced[i] = i
+              toadvanced[i] = fromadvanced[i]
     automatic-tests: true
 
   - name: awkward_ListArray_getitem_next_at
@@ -3113,7 +3113,7 @@ kernels:
       ):
           for i in range(length):
               tocarry[i] = (i * size) + fromarray[fromadvanced[i]]
-              toadvanced[i] = i
+              toadvanced[i] = fromadvanced[i]
     automatic-tests: true
 
   - name: awkward_RegularArray_getitem_next_array_regularize

@@ -45,7 +45,7 @@ from awkward.contents.content import (
 from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.forms.numpyform import NumpyForm
-from awkward.index import Index
+from awkward.index import Index, Index64
 from awkward.types.numpytype import dtype_to_primitive, primitive_to_dtype
 
 if TYPE_CHECKING:
@@ -452,6 +452,29 @@ class NumpyArray(NumpyMeta, Content):
         if head is NO_HEAD:
             return self
 
+        # NumPy would see only the positions of a boolean array and only the items of an
+        # array with several dimensions, and it has no lists or missing values.
+        if self._data.ndim > 1 and any(
+            isinstance(x, Content)
+            or (
+                isinstance(x, Index)
+                and (
+                    "mask_length" in x.metadata or len(x.metadata.get("shape", ())) > 1
+                )
+            )
+            for x in (head, *tail)
+        ):
+            return self.to_RegularArray()._getitem_next(head, tail, advanced)
+
+        # The first array has made one row for each of its items, so the other arrays
+        # give one item for each row.
+        if advanced is not None:
+            rows = self._backend.nplike.arange(self.length, dtype=np.int64)
+            head, *tail = (
+                Index64(x.data[advanced.data]) if isinstance(x, Index) else x
+                for x in (head, *tail)
+            )
+
         # Pass the raw buffers of any Index in the tail, not the Index itself:
         # indexing with an Index goes through __array_interface__ (see #2749).
         rawtail = tuple(x.data if isinstance(x, Index) else x for x in tail)
@@ -488,11 +511,7 @@ class NumpyArray(NumpyMeta, Content):
             if advanced is None:
                 where = (slice(None), head.data, *rawtail)
             else:
-                where = (
-                    self._backend.nplike.asarray(advanced.data),
-                    head.data,
-                    *rawtail,
-                )
+                where = (rows, head.data, *rawtail)
 
             try:
                 out = self._data[where]

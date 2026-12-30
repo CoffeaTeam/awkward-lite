@@ -36,7 +36,7 @@ def test_valid_array_indices(dtype, advanced):
     np.testing.assert_array_equal(
         carry, [7, 8] if advanced else [5, 7, 5, 7, 8, 10, 8, 10]
     )
-    np.testing.assert_array_equal(mapping, [0, 1] if advanced else [0, 1, 2, 3] * 2)
+    np.testing.assert_array_equal(mapping, [3, 0] if advanced else [0, 1, 2, 3] * 2)
 
 
 @pytest.mark.parametrize("dtype", [np.int32, np.uint32, np.int64])

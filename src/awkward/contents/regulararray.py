@@ -1367,7 +1367,10 @@ class RegularArray(RegularMeta[Content], Content):
                 return contents
 
     def _drop_none(self) -> Content:
-        return self.to_ListOffsetArray64()._drop_none()
+        if self._content.dimension_optiontype:
+            return self.to_ListOffsetArray64()._drop_none()
+        else:
+            return self
 
     def _recursively_apply(
         self,

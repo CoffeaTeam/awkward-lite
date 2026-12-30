@@ -87,8 +87,8 @@ def _impl(array, axis, highlevel, behavior, attrs):
     axis = regularize_axis(axis, none_allowed=True)
 
     if axis is None:
-        # if the outer layout is_option, drop_nones without affecting offsets
-        if layout.is_option:
+        # if the outer layout has nones, drop them without affecting offsets
+        if layout.dimension_optiontype:
             layout = layout.drop_none()
 
         def action(layout, continuation, **kwargs):
@@ -99,15 +99,6 @@ def _impl(array, axis, highlevel, behavior, attrs):
         if axis > max_axis:
             raise AxisError(f"axis={axis} exceeds the depth ({max_axis}) of this array")
 
-        def recompute_offsets(layout, depth, **kwargs):
-            posaxis = maybe_posaxis(layout, axis, depth)
-            if (posaxis == 0 and posaxis == depth - 1) or (
-                posaxis == depth and layout.is_list
-            ):
-                none_indexes = options["none_indexes"].pop(0)
-                out = layout._rebuild_without_nones(none_indexes, layout.content)
-                return out
-
         def action(layout, depth, **kwargs):
             if layout.is_record:
                 posaxises = {maybe_posaxis(x, axis, depth) for x in layout.contents}
@@ -117,22 +108,11 @@ def _impl(array, axis, highlevel, behavior, attrs):
                     )
             posaxis = maybe_posaxis(layout, axis, depth)
             if posaxis == 0:
-                if not layout.is_option:
-                    return layout
-                else:
-                    return layout.drop_none()
-            if posaxis == depth - 1 and layout.is_option:
-                _, _, none_indexes = layout._nextcarry_outindex()
-                options["none_indexes"].append(none_indexes)
-                return layout.drop_none()
-            if posaxis == depth - 1 and layout.is_list and layout.content.is_option:
+                return layout.drop_none() if layout.dimension_optiontype else layout
+            elif posaxis == depth and layout.is_list:
                 return layout.drop_none()
 
-    options = {"none_indexes": []}
-    out = ak._do.recursively_apply(layout, action, depth_context=options)
-
-    if len(options["none_indexes"]) > 0:
-        out = ak._do.recursively_apply(out, recompute_offsets, depth_context=options)
+    out = ak._do.recursively_apply(layout, action)
 
     return ctx.wrap(
         out,

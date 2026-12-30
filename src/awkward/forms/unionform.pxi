@@ -11,19 +11,19 @@ cdef class UnionForm(Form):
     cdef readonly list _contents
 
     is_union = True
-    _state_names = {
-        "_tags": "tags",
-        "_index": "index",
-        "_contents": "contents",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_tags", "_index", "_contents", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_UNION
 
     cdef list children(self):
         return self._contents
+
+    cdef int set_state(self, dict state) except -1:
+        self._tags = state["_tags"]
+        self._index = state["_index"]
+        self._contents = state["_contents"]
+        return Form.set_state(self, state)
 
     def __init__(
         self,

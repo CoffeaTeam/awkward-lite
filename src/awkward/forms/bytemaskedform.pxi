@@ -11,19 +11,19 @@ cdef class ByteMaskedForm(Form):
     cdef readonly object _valid_when
 
     is_option = True
-    _state_names = {
-        "_mask": "mask",
-        "_content": "content",
-        "_valid_when": "valid_when",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_mask", "_content", "_valid_when", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_OPTION
 
     cdef Meta child(self):
         return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._mask = state["_mask"]
+        self._content = state["_content"]
+        self._valid_when = state["_valid_when"]
+        return Form.set_state(self, state)
 
     def __init__(
         self,

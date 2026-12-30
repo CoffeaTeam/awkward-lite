@@ -476,6 +476,24 @@ def test_cloudpickle():
     assert zeros(2, Numpy.instance()).data.tolist() == [0, 0]
 
 
+@pytest.mark.parametrize("layout", layouts(), ids=lambda x: type(x).__name__)
+def test_unpickling_does_not_touch_typetracers(layout):
+    tracer, report = ak.typetracer.typetracer_with_report(
+        layout.form_with_key("node{id}")
+    )
+    for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1):
+        out, out_report = pickle.loads(pickle.dumps((tracer, report), protocol))
+        assert out.form == tracer.form
+        assert out_report.shape_touched == []
+        assert out_report.data_touched == []
+        # they still belong together
+        out._touch_data(recursive=True)
+        assert (out_report.data_touched == []) == (
+            type(layout) is ak.contents.EmptyArray
+        )
+    assert report.data_touched == []
+
+
 def test_changed_parameters_are_pickled():
     # the constructors refuse these parameters
     empty = ak.contents.EmptyArray()

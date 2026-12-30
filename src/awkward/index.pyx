@@ -498,12 +498,20 @@ cdef class Index:
 
     def __setstate__(self, state):
         state = dict(state)
-        Index.__init__(
-            self,
-            state.pop("_data"),
-            metadata=state.pop("_metadata"),
-            nplike=state.pop("_nplike"),
-        )
+        data = state.pop("_data")
+        metadata = state.pop("_metadata")
+        nplike = state.pop("_nplike")
+        if (
+            type(data) is TypeTracerArray
+            and self.tag != 0
+            and self.tag == tag_of_tracer(<TypeTracerArray>data)
+        ):
+            # the constructor would touch the shape
+            self._data = data
+            self._nplike = nplike
+            self._metadata = metadata
+        else:
+            Index.__init__(self, data, metadata=metadata, nplike=nplike)
         if state:
             self.__dict__.update(state)
 

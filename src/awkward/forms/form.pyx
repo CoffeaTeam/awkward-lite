@@ -439,6 +439,10 @@ cdef class Form(Meta):
         self.count_nesting()
         return 0
 
+    cdef int set_state(self, dict state) except -1:
+        self.key = state["_form_key"]
+        return Meta.set_state(self, state)
+
     @property
     def form_key(self):
         with cython.critical_section(self):

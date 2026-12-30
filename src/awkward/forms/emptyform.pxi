@@ -8,10 +8,7 @@ cdef class EmptyForm(Form):
 
     is_unknown = True
     is_leaf = True
-    _state_names = {
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_UNKNOWN

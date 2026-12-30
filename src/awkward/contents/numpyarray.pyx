@@ -218,11 +218,7 @@ cdef class NumpyArray(Content):
     is_numpy = True
     is_leaf = True
     form_cls = NumpyForm
-    _state_names = {
-        "_data": "data",
-        "_backend": "backend",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_data", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_NUMPY
@@ -245,6 +241,11 @@ cdef class NumpyArray(Content):
 
     cdef object maybe_length(self):
         return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
+
+    cdef int set_state(self, dict state) except -1:
+        self._data = state["_data"]
+        self.real = type(self._data) is cnp.ndarray
+        return Content.set_state(self, state)
 
     def __init__(self, data: ArrayLike, *, parameters=None, backend=None):
         if backend is None:

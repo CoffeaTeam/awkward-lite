@@ -10,12 +10,7 @@ cdef class RecordForm(Form):
     cdef readonly list _fields
 
     is_record = True
-    _state_names = {
-        "_contents": "contents",
-        "_fields": "fields",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_contents", "_fields", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_RECORD
@@ -29,6 +24,11 @@ cdef class RecordForm(Form):
     @property
     def is_leaf(self) -> bool:
         return len(self._contents) == 0
+
+    cdef int set_state(self, dict state) except -1:
+        self._contents = state["_contents"]
+        self._fields = state["_fields"]
+        return Form.set_state(self, state)
 
     def __init__(
         self,

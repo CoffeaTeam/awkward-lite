@@ -86,10 +86,7 @@ cdef class EmptyArray(Content):
     is_unknown = True
     is_leaf = True
     form_cls = EmptyForm
-    _state_names = {
-        "_backend": "backend",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_UNKNOWN

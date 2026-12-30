@@ -95,10 +95,7 @@ cdef class UnmaskedArray(Content):
     is_option = True
     is_unmasked = True
     form_cls = UnmaskedForm
-    _state_names = {
-        "_content": "content",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_content", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_OPTION | IS_UNMASKED
@@ -111,6 +108,10 @@ cdef class UnmaskedArray(Content):
 
     cdef object maybe_length(self):
         return self._content.maybe_length()
+
+    cdef int set_state(self, dict state) except -1:
+        self._content = state["_content"]
+        return Content.set_state(self, state)
 
     def __init__(self, content, *, parameters=None):
         if not isinstance(content, Content):

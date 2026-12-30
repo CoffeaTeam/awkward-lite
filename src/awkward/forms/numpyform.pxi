@@ -35,12 +35,7 @@ cdef class NumpyForm(Form):
 
     is_numpy = True
     is_leaf = True
-    _state_names = {
-        "_primitive": "primitive",
-        "_inner_shape": "inner_shape",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_primitive", "_inner_shape", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_NUMPY
@@ -50,6 +45,11 @@ cdef class NumpyForm(Form):
 
     cdef object leaf_dtype(self):
         return ak.types.numpytype.primitive_to_dtype(self._primitive)
+
+    cdef int set_state(self, dict state) except -1:
+        self._primitive = state["_primitive"]
+        self._inner_shape = state["_inner_shape"]
+        return Form.set_state(self, state)
 
     def __init__(
         self,

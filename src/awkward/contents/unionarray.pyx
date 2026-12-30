@@ -112,12 +112,7 @@ cdef class UnionArray(Content):
 
     is_union = True
     form_cls = UnionForm
-    _state_names = {
-        "_tags": "tags",
-        "_index": "index",
-        "_contents": "contents",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_tags", "_index", "_contents", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_UNION
@@ -130,6 +125,12 @@ cdef class UnionArray(Content):
 
     cdef object maybe_length(self):
         return self._tags.maybe_length()
+
+    cdef int set_state(self, dict state) except -1:
+        self._tags = state["_tags"]
+        self._index = state["_index"]
+        self._contents = state["_contents"]
+        return Content.set_state(self, state)
 
     def __init__(self, tags, index, contents, *, parameters=None):
         if not (isinstance(tags, Index) and (<Index>tags).tag == INDEX8):

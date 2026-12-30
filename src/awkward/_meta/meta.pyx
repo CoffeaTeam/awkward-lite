@@ -59,8 +59,8 @@ cdef class Meta:
     is_leaf = False
     is_unmasked = False
 
-    # the attributes in a pickle, and what they are called in the constructor
-    _state_names = {}
+    # the attributes in a pickle
+    _state_names = ()
 
     cdef Meta child(self):
         raise NotImplementedError
@@ -396,18 +396,18 @@ cdef class Meta:
         state.update(getattr(self, "__dict__", {}))
         return copyreg.__newobj__, (type(self),), state
 
+    cdef int set_state(self, dict state) except -1:
+        self._parameters = state["_parameters"]
+        self.count_nesting()
+        return 0
+
     def __setstate__(self, state):
-        names = self._state_names
-        # the constructor may refuse parameters that were changed later
-        state = dict(state)
-        parameters = state.pop("_parameters", None)
-        # and that of a Python subclass may have other arguments
-        for cls in type(self).__mro__:
-            if "_state_names" in cls.__dict__:
-                break
-        cls.__init__(self, **{names[k]: v for k, v in state.items() if k in names})
-        self._parameters = parameters
+        # The constructor would touch the shapes of typetracers, and refuse parameters
+        # that were changed later.
+        self.set_state(state)
+        # Python subclasses have a __dict__
         if hasattr(self, "__dict__"):
+            names = self._state_names
             self.__dict__.update({k: v for k, v in state.items() if k not in names})
 
 

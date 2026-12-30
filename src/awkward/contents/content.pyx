@@ -308,6 +308,10 @@ cdef class Content(Meta):
         self.count_nesting()
         return 0
 
+    cdef int set_state(self, dict state) except -1:
+        self._backend = state["_backend"]
+        return Meta.set_state(self, state)
+
     cdef object length_(self):
         raise NotImplementedError
 
@@ -1533,6 +1537,10 @@ cdef class LazyLengthContent(Content):
         # buffers and cannot be pickled
         self.generator = generator if length is unknown_length else None
         return 0
+
+    cdef int set_state(self, dict state) except -1:
+        self._length = state["_length"]
+        return Content.set_state(self, state)
 
     cdef object get_generator(self):
         with cython.critical_section(self):

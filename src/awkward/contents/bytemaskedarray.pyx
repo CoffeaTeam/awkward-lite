@@ -115,12 +115,7 @@ cdef class ByteMaskedArray(Content):
 
     is_option = True
     form_cls = ByteMaskedForm
-    _state_names = {
-        "_mask": "mask",
-        "_content": "content",
-        "_valid_when": "valid_when",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_mask", "_content", "_valid_when", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_OPTION
@@ -133,6 +128,12 @@ cdef class ByteMaskedArray(Content):
 
     cdef object maybe_length(self):
         return self._mask.maybe_length()
+
+    cdef int set_state(self, dict state) except -1:
+        self._mask = state["_mask"]
+        self._content = state["_content"]
+        self._valid_when = state["_valid_when"]
+        return Content.set_state(self, state)
 
     def __init__(self, mask, content, valid_when, *, parameters=None):
         if not (isinstance(mask, Index) and (<Index>mask).tag == INDEX8):

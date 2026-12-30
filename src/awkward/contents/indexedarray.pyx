@@ -112,11 +112,7 @@ cdef class IndexedArray(Content):
 
     is_indexed = True
     form_cls = IndexedForm
-    _state_names = {
-        "_index": "index",
-        "_content": "content",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_index", "_content", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_INDEXED
@@ -129,6 +125,11 @@ cdef class IndexedArray(Content):
 
     cdef object maybe_length(self):
         return self._index.maybe_length()
+
+    cdef int set_state(self, dict state) except -1:
+        self._index = state["_index"]
+        self._content = state["_content"]
+        return Content.set_state(self, state)
 
     def __init__(self, index, content, *, parameters=None):
         if not (isinstance(index, Index) and (<Index>index).tag & INDEX_32_OR_64):

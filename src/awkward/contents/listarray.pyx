@@ -143,12 +143,7 @@ cdef class ListArray(Content):
 
     is_list = True
     form_cls = ListForm
-    _state_names = {
-        "_starts": "starts",
-        "_stops": "stops",
-        "_content": "content",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_starts", "_stops", "_content", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_LIST
@@ -161,6 +156,12 @@ cdef class ListArray(Content):
 
     cdef object maybe_length(self):
         return self._starts.maybe_length()
+
+    cdef int set_state(self, dict state) except -1:
+        self._starts = state["_starts"]
+        self._stops = state["_stops"]
+        self._content = state["_content"]
+        return Content.set_state(self, state)
 
     def __init__(self, starts, stops, content, *, parameters=None):
         if not (isinstance(starts, Index) and (<Index>starts).tag & INDEX_32_OR_64):

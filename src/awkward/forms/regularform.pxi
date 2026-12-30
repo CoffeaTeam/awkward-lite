@@ -11,18 +11,18 @@ cdef class RegularForm(Form):
 
     is_list = True
     is_regular = True
-    _state_names = {
-        "_content": "content",
-        "_size": "size",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_content", "_size", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_LIST | IS_REGULAR
 
     cdef Meta child(self):
         return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._content = state["_content"]
+        self._size = state["_size"]
+        return Form.set_state(self, state)
 
     def __init__(self, content, size, *, parameters=None, form_key=None):
         if not isinstance(content, Form):

@@ -172,18 +172,18 @@ cdef class RegularArray(LazyLengthContent):
     is_list = True
     is_regular = True
     form_cls = RegularForm
-    _state_names = {
-        "_content": "content",
-        "_size": "size",
-        "_length": "zeros_length",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_content", "_size", "_length", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_LIST | IS_REGULAR
 
     cdef Meta child(self):
         return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._content = state["_content"]
+        self._size = state["_size"]
+        return LazyLengthContent.set_state(self, state)
 
     def __init__(
         self,

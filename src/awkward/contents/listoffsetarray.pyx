@@ -320,11 +320,7 @@ cdef class ListOffsetArray(Content):
 
     is_list = True
     form_cls = ListOffsetForm
-    _state_names = {
-        "_offsets": "offsets",
-        "_content": "content",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_offsets", "_content", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_LIST
@@ -337,6 +333,11 @@ cdef class ListOffsetArray(Content):
 
     cdef object maybe_length(self):
         return self._offsets.maybe_length() - 1
+
+    cdef int set_state(self, dict state) except -1:
+        self._offsets = state["_offsets"]
+        self._content = state["_content"]
+        return Content.set_state(self, state)
 
     def __init__(self, offsets, content, *, parameters=None):
         if not (

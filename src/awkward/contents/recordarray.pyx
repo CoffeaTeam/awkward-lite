@@ -239,13 +239,7 @@ cdef class RecordArray(LazyLengthContent):
 
     is_record = True
     form_cls = RecordForm
-    _state_names = {
-        "_contents": "contents",
-        "_fields": "fields",
-        "_length": "length",
-        "_backend": "backend",
-        "_parameters": "parameters",
-    }
+    _state_names = ("_contents", "_fields", "_length", "_backend", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_RECORD
@@ -255,6 +249,11 @@ cdef class RecordArray(LazyLengthContent):
 
     cdef list field_list(self):
         return self._fields
+
+    cdef int set_state(self, dict state) except -1:
+        self._contents = state["_contents"]
+        self._fields = state["_fields"]
+        return LazyLengthContent.set_state(self, state)
 
     def __init__(
         self,

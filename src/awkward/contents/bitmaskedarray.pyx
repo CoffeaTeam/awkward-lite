@@ -135,20 +135,28 @@ cdef class BitMaskedArray(LazyLengthContent):
 
     is_option = True
     form_cls = BitMaskedForm
-    _state_names = {
-        "_mask": "mask",
-        "_content": "content",
-        "_valid_when": "valid_when",
-        "_length": "length",
-        "_lsb_order": "lsb_order",
-        "_parameters": "parameters",
-    }
+    _state_names = (
+        "_mask",
+        "_content",
+        "_valid_when",
+        "_lsb_order",
+        "_length",
+        "_backend",
+        "_parameters",
+    )
 
     def __cinit__(self):
         self.flags = IS_OPTION
 
     cdef Meta child(self):
         return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._mask = state["_mask"]
+        self._content = state["_content"]
+        self._valid_when = state["_valid_when"]
+        self._lsb_order = state["_lsb_order"]
+        return LazyLengthContent.set_state(self, state)
 
     def __init__(
         self,

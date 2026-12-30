@@ -10,18 +10,18 @@ cdef class ListOffsetForm(Form):
     cdef readonly Form _content
 
     is_list = True
-    _state_names = {
-        "_offsets": "offsets",
-        "_content": "content",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_offsets", "_content", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_LIST
 
     cdef Meta child(self):
         return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._offsets = state["_offsets"]
+        self._content = state["_content"]
+        return Form.set_state(self, state)
 
     def __init__(
         self,

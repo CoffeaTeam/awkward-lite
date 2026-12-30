@@ -10,17 +10,17 @@ cdef class UnmaskedForm(Form):
 
     is_option = True
     is_unmasked = True
-    _state_names = {
-        "_content": "content",
-        "_parameters": "parameters",
-        "_form_key": "form_key",
-    }
+    _state_names = ("_content", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_OPTION | IS_UNMASKED
 
     cdef Meta child(self):
         return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._content = state["_content"]
+        return Form.set_state(self, state)
 
     def __init__(
         self,

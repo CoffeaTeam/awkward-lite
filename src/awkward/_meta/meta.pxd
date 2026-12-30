@@ -33,6 +33,8 @@ cdef class Meta:
 
     # Shared by layouts and forms: `x_()` is the C version of the property `x`
     cdef int count_nesting(self) except -1
+    # sets the fields from the state in a pickle
+    cdef int set_state(self, dict state) except -1
     cdef object parameter_(self, object key)
     cdef bint is_string_like(self) except -1
     cdef object purelist_parameters_(self, tuple keys)

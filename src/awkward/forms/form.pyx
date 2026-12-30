@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport MAX_NESTING, allow_patching
+from awkward._extension_types cimport MAX_NESTING
 from awkward._meta.meta cimport Meta
 
 import itertools
@@ -816,6 +816,3 @@ def form_with_unique_keys(form: Form, key: tuple) -> Form:
     form = ak.forms.from_dict(form.to_dict())
     _set_unique_form_keys(form, key)
     return form
-
-
-allow_patching(Form)

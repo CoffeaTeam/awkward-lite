@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport (
     IS_INDEXED,
     IS_OPTION,
@@ -640,6 +639,3 @@ cdef class UnmaskedArray(Content):
         ) and self._content._is_equal_to(
             other.content, index_dtype, numpyarray, all_parameters
         )
-
-
-allow_patching(UnmaskedArray)

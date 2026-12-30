@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport allow_patching, publish
+from awkward._extension_types cimport publish
 from awkward._nplikes.array_like cimport MaterializableArray
 
 import copy
@@ -472,6 +472,3 @@ cdef class VirtualNDArray(MaterializableArray):
 
     def __reduce__(self):
         return self.materialize().__reduce__()
-
-
-allow_patching(VirtualNDArray)

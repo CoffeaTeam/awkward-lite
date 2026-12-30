@@ -6,7 +6,7 @@ cimport cython
 cimport numpy as cnp
 from libc.string cimport memcmp
 
-from awkward._extension_types cimport allow_patching, publish
+from awkward._extension_types cimport publish
 from awkward._nplikes.typetracer cimport TypeTracerArray
 
 import copy
@@ -508,6 +508,3 @@ _dtype_key_to_index_cls: Final[dict[tuple[str, int], type[Index]]] = {
     (cls._expected_dtype.kind, cls._expected_dtype.itemsize): cls
     for cls in (Index8, IndexU8, Index32, IndexU32, Index64)
 }
-
-for _cls in (Index, Index8, IndexU8, Index32, IndexU32, Index64):
-    allow_patching(_cls)

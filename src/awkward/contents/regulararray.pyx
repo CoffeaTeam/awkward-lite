@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching, check_signals
+from awkward._extension_types cimport check_signals
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_LIST, IS_REGULAR, Meta
 from awkward._slicing cimport (
@@ -1519,6 +1519,3 @@ cdef class RegularArray(LazyLengthContent):
                 other._content, index_dtype, numpyarray, all_parameters
             )
         )
-
-
-allow_patching(RegularArray)

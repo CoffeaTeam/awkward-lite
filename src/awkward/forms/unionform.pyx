@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_UNION, Meta
 from awkward.forms.form cimport Form
 
@@ -236,6 +235,3 @@ cdef class UnionForm(Form):
                 for c in permutations(other.contents)
             )
         )
-
-
-allow_patching(UnionForm)

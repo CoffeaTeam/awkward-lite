@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport (
     IS_RECORD,
     Meta,
@@ -255,6 +254,3 @@ cdef class RecordForm(Form):
             )
             for field, these in self_by_field.items()
         )
-
-
-allow_patching(RecordForm)

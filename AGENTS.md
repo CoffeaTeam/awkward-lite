@@ -90,7 +90,7 @@ Names:
 Types and classes:
 
 - Values that users pass stay `object`. C types such as `dict`, `str` and `tuple` refuse subclasses, and a conversion to a C integer truncates floats. Use the checked cast `<Content?>x` for elements of lists that users can change, such as `contents`.
-- Contents, forms, `Index` and backends are `cdef` classes: instances get no new attributes, and Python cannot replace `cdef` methods. `_carry` and `IndexedArray.project` must stay `def` methods that are called through Python lookup, because vector's tests replace them. Attributes of the classes can be set because of `allow_patching`.
+- Contents, forms, `Index` and backends are `cdef` classes: instances get no new attributes, and Python cannot replace `cdef` methods. `_carry` and `IndexedArray.project` must stay `def` methods that are called through Python lookup, because vector's tests replace them. Attributes of the classes can be set, because they are heap types (`CYTHON_USE_TYPE_SPECS` in `CMakeLists.txt`). A class cannot be a static type if its base is a heap type, so the macro has to be the same for all modules.
 - `Index(data)` changes the class of the object to `Index64` and so on, so these subclasses can have no fields and no C methods that are not static.
 - A misspelled attribute compiles. Cython looks it up in Python, and it is an AttributeError at run time.
 - The first docstring line of a class is its signature for `inspect`: change it together with `__init__`.

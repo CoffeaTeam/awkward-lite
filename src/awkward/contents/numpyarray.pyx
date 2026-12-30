@@ -4,7 +4,6 @@ from __future__ import annotations
 
 cimport numpy as cnp
 
-from awkward._extension_types cimport allow_patching
 from awkward._backends.backend cimport Backend
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_NUMPY
@@ -1386,6 +1385,3 @@ cdef class NumpyArray(Content):
                 )
             )
         )
-
-
-allow_patching(NumpyArray)

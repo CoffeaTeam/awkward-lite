@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport allow_patching, check_signals, publish
+from awkward._extension_types cimport check_signals, publish
 from awkward._backends.backend cimport Backend
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport (
@@ -1430,9 +1430,6 @@ cdef class Content(Meta):
     @classmethod
     def _arrow_needs_option_type(cls):
         return cls.is_option  # is_option is a class property of Meta
-
-
-allow_patching(Content)
 
 
 cdef class LazyLengthContent(Content):

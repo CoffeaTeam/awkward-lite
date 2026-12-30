@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
@@ -1067,6 +1066,3 @@ cdef class IndexedArray(Content):
         # left and right trim
         content = self._content._getitem_range(min_idx, max_idx + 1)
         return IndexedArray(index, content, parameters=self._parameters)
-
-
-allow_patching(IndexedArray)

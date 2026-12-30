@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_NUMPY, Meta
 from awkward.forms.form cimport Form
 
@@ -287,6 +286,3 @@ cdef class NumpyForm(Form):
                 for x, y in zip(self._inner_shape, other._inner_shape, strict=True)
             )
         )
-
-
-allow_patching(NumpyForm)

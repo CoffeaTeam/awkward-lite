@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._nplikes.array_like cimport MaterializableArray
 
 from awkward._nplikes.array_like import maybe_materialize
@@ -237,6 +236,3 @@ cdef class PlaceholderArray(MaterializableArray):
             self.__init__(*[state.pop(name) for name in names])
         if state:
             self.__dict__.update(state)
-
-
-allow_patching(PlaceholderArray)

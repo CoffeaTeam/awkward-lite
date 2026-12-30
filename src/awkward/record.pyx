@@ -1,7 +1,6 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
-from awkward._extension_types cimport allow_patching
 from awkward.contents.content cimport Content
 from awkward.contents.recordarray cimport RecordArray
 
@@ -289,6 +288,3 @@ def find_record_backend(obj: type):
             return obj.backend
 
         return finder
-
-
-allow_patching(Record)

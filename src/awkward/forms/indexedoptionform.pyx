@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, Meta
 from awkward.forms.form cimport Form
 
@@ -186,6 +185,3 @@ cdef class IndexedOptionForm(Form):
             and self._index == other._index
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
-
-
-allow_patching(IndexedOptionForm)

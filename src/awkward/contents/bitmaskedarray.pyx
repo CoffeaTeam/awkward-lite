@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
@@ -908,6 +907,3 @@ cdef class BitMaskedArray(LazyLengthContent):
                 other.content, index_dtype, numpyarray, all_parameters
             )
         )
-
-
-allow_patching(BitMaskedArray)

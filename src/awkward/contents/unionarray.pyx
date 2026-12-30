@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_UNION
 from awkward._slicing cimport NO_HEAD
@@ -1703,6 +1702,3 @@ cdef class UnionArray(Content):
                 for i, content in enumerate(self.contents)
             )
         )
-
-
-allow_patching(UnionArray)

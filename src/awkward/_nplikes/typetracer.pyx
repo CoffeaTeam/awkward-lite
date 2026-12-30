@@ -5,7 +5,7 @@ from __future__ import annotations
 cimport cython
 cimport numpy as cnp
 
-from awkward._extension_types cimport MAX_NESTING, allow_patching
+from awkward._extension_types cimport MAX_NESTING
 from awkward._nplikes.array_like cimport ArrayOperators
 
 from collections.abc import Callable, Collection, Iterator, Sequence, Set
@@ -1945,6 +1945,3 @@ def typetracer_with_report(
     report.set_labels(form.expected_from_buffers(buffer_key))
 
     return layout, report
-
-
-allow_patching(TypeTracerArray)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._backends.backend cimport Backend
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_LIST, Meta
@@ -1606,6 +1605,3 @@ cdef class ListArray(Content):
                 other.content, index_dtype, numpyarray, all_parameters
             )
         )
-
-
-allow_patching(ListArray)

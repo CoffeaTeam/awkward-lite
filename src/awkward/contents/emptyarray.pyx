@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_UNKNOWN
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.content cimport Content
@@ -473,6 +472,3 @@ cdef class EmptyArray(Content):
         self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool
     ) -> bool:
         return self._is_equal_to_generic(other, all_parameters)
-
-
-allow_patching(EmptyArray)

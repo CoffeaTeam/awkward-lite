@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_UNKNOWN, Meta
 from awkward.forms.form cimport Form
 
@@ -113,6 +112,3 @@ cdef class EmptyForm(Form):
         return isinstance(other, type(self)) and not (
             form_key and self._form_key != other._form_key
         )
-
-
-allow_patching(EmptyForm)

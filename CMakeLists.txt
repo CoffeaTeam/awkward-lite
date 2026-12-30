@@ -230,7 +230,10 @@ foreach(source IN LISTS CYTHON_SOURCES)
   target_include_directories(${module} PRIVATE include)
   target_link_libraries(${module} PRIVATE Python::NumPy)
   target_compile_features(${module} PRIVATE cxx_std_17)
-  target_compile_definitions(${module} PRIVATE NPY_NO_DEPRECATED_API=NPY_2_0_API_VERSION)
+  # Heap types, so that Python code can set attributes of the classes: vector's tests
+  # replace methods, and dask-awkward sets `TypeTracerArray.runtime_typechecks`
+  target_compile_definitions(${module} PRIVATE NPY_NO_DEPRECATED_API=NPY_2_0_API_VERSION
+                                               CYTHON_USE_TYPE_SPECS=1)
   if(NOT MSVC)
     # Generated code has many warnings, but this one is a bug (of Cython 3.3)
     target_compile_options(

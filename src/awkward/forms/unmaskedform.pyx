@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_OPTION, IS_UNMASKED, Meta
 from awkward.forms.form cimport Form
 
@@ -157,6 +156,3 @@ cdef class UnmaskedForm(Form):
         return self._is_equal_to_generic(
             other, all_parameters, form_key
         ) and self._content._is_equal_to(other._content, all_parameters, form_key)
-
-
-allow_patching(UnmaskedForm)

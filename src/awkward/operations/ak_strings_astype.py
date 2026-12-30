@@ -65,14 +65,19 @@ def _impl(array, to, highlevel, behavior, attrs):
             layout.parameter("__array__") == "string"
             or layout.parameter("__array__") == "bytestring"
         ):
-            if layout.length == 0:
+            nplike = layout.backend.nplike
+            if not nplike.known_data or layout.length == 0:
+                layout._touch_data(recursive=True)
                 return ak.contents.NumpyArray(
-                    layout.backend.nplike.empty(0, dtype=np.dtype(to))
+                    nplike.empty(layout.length, dtype=np.dtype(to))
                 )
             layout = ak.operations.without_parameters(
                 layout, highlevel=False, behavior=behavior
             )
-            max_length = ak.operations.max(ak.operations.num(layout, behavior=behavior))
+            # NumPy has no strings of length zero
+            max_length = max(
+                1, ak.operations.max(ak.operations.num(layout, behavior=behavior))
+            )
             regulararray = ak._do.pad_none(layout, max_length, 1)
             maskedarray = ak.operations.to_numpy(regulararray, allow_missing=True)
             npstrings = maskedarray.data
@@ -89,5 +94,5 @@ def _impl(array, to, highlevel, behavior, attrs):
     with HighLevelContext(behavior=behavior, attrs=attrs) as ctx:
         layout = ctx.unwrap(array, allow_record=False, primitive_policy="error")
 
-    out = ak._do.recursively_apply(layout, action)
+    out = ak._do.recursively_apply_to_visible(layout, action)
     return ctx.wrap(out, highlevel=highlevel)

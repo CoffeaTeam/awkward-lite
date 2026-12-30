@@ -1780,6 +1780,9 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
                 dtype=self._index.dtype,
             )
             projected = self.project()
+            if projected.is_indexed:
+                # a lazy carry of records
+                projected = projected.project()
             return ak.contents.IndexedOptionArray(
                 ak.index.Index(new_index, nplike=self._backend.nplike),
                 projected.to_packed(True) if recursive else projected,

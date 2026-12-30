@@ -260,6 +260,69 @@ def num(layout, axis):
     return layout._num(axis, 0)
 
 
+def recursively_apply_to_visible(layout: Content, action: ActionType) -> Content:
+    """
+    Args:
+        layout: layout to recurse into
+        action: function to apply, see #ak._do.recursively_apply
+
+    Like #ak._do.recursively_apply, for an `action` that depends on the values that
+    it gets. Its layouts have only the elements that are visible to the user, and
+    not the ones that a missing value or an index hides.
+    """
+
+    def visible_action(
+        layout, depth, depth_context, lateral_context, options, **kwargs
+    ):
+        def descend(content):
+            return content._recursively_apply(
+                visible_action,
+                depth,
+                copy.copy(depth_context),
+                lateral_context,
+                options,
+            )
+
+        if layout.is_union:
+            packed = layout.to_packed(recursive=False)
+            return ak.contents.UnionArray.simplified(
+                packed.tags,
+                packed.index,
+                [descend(x) for x in packed.contents],
+                parameters=packed.parameters,
+            )
+        elif layout.is_indexed and layout.parameter("__array__") == "categorical":
+            nplike = layout.backend.nplike
+            index = layout.index.data
+            visible = nplike.unique_values(index[index >= 0])
+            nextindex = nplike.searchsorted(visible, index, side="left")
+            nextindex[index < 0] = -1
+            return layout.copy(
+                index=ak.index.Index64(nextindex),
+                content=descend(layout.content._carry(ak.index.Index(visible), False)),
+            )
+        elif layout.is_option:
+            packed = layout.to_IndexedOptionArray64().to_packed(recursive=False)
+            return ak.contents.IndexedOptionArray.simplified(
+                packed.index, descend(packed.content), parameters=packed.parameters
+            )
+        elif layout.is_indexed:
+            return descend(layout.project())
+        elif isinstance(layout, ak.contents.ListArray):
+            return descend(layout.to_packed(recursive=False))
+        else:
+            return action(
+                layout,
+                depth=depth,
+                depth_context=depth_context,
+                lateral_context=lateral_context,
+                options=options,
+                **kwargs,
+            )
+
+    return recursively_apply(layout, visible_action)
+
+
 def mergeable(
     one: Content | form.Form,
     two: Content | form.Form,

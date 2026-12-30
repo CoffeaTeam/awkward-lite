@@ -79,7 +79,7 @@ def _impl(array, axis, highlevel, behavior, attrs):
             if layout.is_list:
                 return continuation().to_RegularArray()
 
-        out = ak._do.recursively_apply(layout, action)
+        out = ak._do.recursively_apply_to_visible(layout, action)
 
     elif maybe_posaxis(layout, axis, 1) == 0:
         out = layout  # the top-level can only be regular (ArrayType)
@@ -96,6 +96,6 @@ def _impl(array, axis, highlevel, behavior, attrs):
                     f"axis={axis} exceeds the depth of this array ({depth})"
                 )
 
-        out = ak._do.recursively_apply(layout, action)
+        out = ak._do.recursively_apply_to_visible(layout, action)
 
     return ctx.wrap(out, highlevel=highlevel)

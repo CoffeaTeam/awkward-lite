@@ -139,6 +139,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         "_valid_when",
         "_lsb_order",
         "_length",
+        "_length_generator",
         "_backend",
         "_parameters",
     )

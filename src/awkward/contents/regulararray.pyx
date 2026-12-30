@@ -169,7 +169,14 @@ cdef class RegularArray(LazyLengthContent):
     is_list = True
     is_regular = True
     form_cls = RegularForm
-    _state_names = ("_content", "_size", "_length", "_backend", "_parameters")
+    _state_names = (
+        "_content",
+        "_size",
+        "_length",
+        "_zeros_length_generator",
+        "_backend",
+        "_parameters",
+    )
 
     def __cinit__(self):
         self.flags = IS_LIST | IS_REGULAR

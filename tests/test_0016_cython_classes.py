@@ -180,24 +180,6 @@ def test_pickle_of_reducers():
             reducer.__setstate__(None)
 
 
-@every_class
-def test_pickle_does_not_touch_typetracers(layout):
-    tracer, report = ak.typetracer.typetracer_with_report(
-        layout.form_with_key("node{id}")
-    )
-    for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1):
-        out, out_report = pickle.loads(pickle.dumps((tracer, report), protocol))
-        assert out.form == tracer.form
-        assert out_report.shape_touched == []
-        assert out_report.data_touched == []
-        # they still belong together
-        out._touch_data(recursive=True)
-        assert (out_report.data_touched == []) == (
-            type(layout) is ak.contents.EmptyArray
-        )
-    assert report.data_touched == []
-
-
 def test_cloudpickle():
     cloudpickle = pytest.importorskip("cloudpickle")
     layout = ak.Array([[1], [2, 3]]).layout

@@ -379,7 +379,7 @@ test-requires = ["pytest>=6"]
 test-command = """\
 pytest -p no:cacheprovider {project}/tests-cpu-kernels {project}/tests-cpu-kernels-explicit \
 {project}/tests/test_0016_cython_classes.py {project}/tests/test_0016_cython_no_crashes.py \
-{project}/tests/test_0016_cython_same_results.py"""
+{project}/tests/test_0016_cython_pickling.py {project}/tests/test_0016_cython_same_results.py"""
 
 [tool.cibuildwheel.environment]
 PIP_ONLY_BINARY = "cmake,numpy"

@@ -87,6 +87,25 @@ cdef class HighLevelContext:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.finalize()
 
+    def __reduce__(self):
+        state = (
+            self._behavior,
+            self._attrs,
+            self._is_finalized,
+            self._attrs_from_objects,
+            self._behavior_from_objects,
+        )
+        return type(self), (), state
+
+    def __setstate__(self, state):
+        (
+            self._behavior,
+            self._attrs,
+            self._is_finalized,
+            self._attrs_from_objects,
+            self._behavior_from_objects,
+        ) = state
+
     def _ensure_finalized(self):
         if not self._is_finalized:
             raise RuntimeError("HighLevelContext has not yet been finalized")

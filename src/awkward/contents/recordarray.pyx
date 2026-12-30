@@ -249,7 +249,14 @@ cdef class RecordArray(LazyLengthContent):
 
     is_record = True
     form_cls = RecordForm
-    _state_names = ("_contents", "_fields", "_length", "_backend", "_parameters")
+    _state_names = (
+        "_contents",
+        "_fields",
+        "_length",
+        "_length_generator",
+        "_backend",
+        "_parameters",
+    )
 
     def __cinit__(self):
         self.flags = IS_RECORD

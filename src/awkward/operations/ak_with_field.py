@@ -128,7 +128,7 @@ def _impl(base, what, where, highlevel, behavior, attrs):
                             backend.nplike.full(base.length, -1, dtype=np.int64),
                             nplike=backend.nplike,
                         ),
-                        ak.contents.EmptyArray(),
+                        ak.contents.EmptyArray(backend=backend),
                     )
                 elif not isinstance(what, ak.contents.Content):
                     what = ak.contents.NumpyArray(

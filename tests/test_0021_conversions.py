@@ -1,0 +1,81 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+import copy
+import itertools
+import pickle
+
+import numpy as np
+import pytest
+
+import awkward as ak
+
+
+@pytest.mark.parametrize("protocol", [2, 5])
+@pytest.mark.parametrize("dtype", ["datetime64[s]", "timedelta64[D]", "float64"])
+def test_pickle(dtype, protocol):
+    for data in (np.arange(6), np.arange(12).reshape(3, 4)[:, ::2], np.zeros((3, 0))):
+        array = ak.Array(data.astype(dtype))
+        result = pickle.loads(pickle.dumps(array, protocol))
+        assert result.type == array.type
+        assert ak.array_equal(result, array)
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_pickle_array_builder(protocol):
+    with pytest.raises(TypeError, match="cannot pickle"):
+        pickle.dumps(ak.ArrayBuilder(), protocol)
+
+
+def test_buffers_of_strided_arrays():
+    data = np.arange(12).reshape(4, 3)[:, ::2]
+    assert ak.from_buffers(*ak.to_buffers(ak.Array(data))).to_list() == data.tolist()
+
+
+@pytest.mark.parametrize(
+    "array",
+    [
+        ak.Array([[1.5], [2.5, 3.5], [], [4.5]]),
+        ak.Array([[1.5, None], None, [2.5]]),
+        ak.Array([1, "a", None]),
+        ak.unflatten(np.arange(16).reshape(4, 4), [1, 3]),
+        ak.Array(np.arange(6).reshape(3, 2)),
+    ],
+)
+def test_loaded_and_lazy_buffers(array):
+    form, length, container = ak.to_buffers(array)
+    for lazy in itertools.product([False, True], repeat=len(container)):
+        buffers = {
+            key: (lambda x=x: x) if is_lazy else x
+            for (key, x), is_lazy in zip(container.items(), lazy, strict=True)
+        }
+        result = ak.from_buffers(form, length, buffers)
+        assert ak.from_buffers(*ak.to_buffers(result)).to_list() == array.to_list()
+        assert result.to_list() == array.to_list()
+
+
+def test_typetracers():
+    def typetracer(array):
+        return ak.Array(array.layout.to_typetracer(forget_length=True))
+
+    strings, numbers = ak.Array(["a", "b"]), ak.Array(["1", "2"])
+    records = ak.Array([{"x": 1}])
+    nested = ak.to_regular(ak.Array([[True], [False]]))
+    lists = ak.concatenate([ak.Array([[1, 2], [3]]), ak.Array([["a"], []])])
+    for function, array in (
+        (lambda x: x == x, strings),
+        (lambda x: ak.full_like(x, "z"), strings),
+        (ak.run_lengths, strings),
+        (lambda x: ak.strings_astype(x, np.int64), numbers),
+        (lambda x: ak.with_field(x, None, "y"), records),
+        (lambda x: ak.where(x)[1], nested),
+        (ak.flatten, lists),
+    ):
+        result = function(typetracer(array))
+        assert result.type.content == function(array).type.content
+
+
+def test_copies_of_typetracers_share_the_report():
+    form = ak.Array([{"x": 1.0}]).layout.form_with_key("node{id}")
+    layout, report = ak.typetracer.typetracer_with_report(form)
+    copy.deepcopy(ak.Array(layout)).x + 1
+    assert report.data_touched == [form.content("x").form_key]

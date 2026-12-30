@@ -1292,7 +1292,7 @@ class RegularArray(RegularMeta[Content], Content):
 
         is_bytestring = self.parameter("__array__") == "bytestring"
 
-        akcontent = self._content[: self.length * self._size]
+        akcontent = self._content[: length * self._size]
 
         if is_bytestring:
             assert isinstance(akcontent, ak.contents.NumpyArray)
@@ -1305,16 +1305,18 @@ class RegularArray(RegularMeta[Content], Content):
                     mask_node,
                     self,
                 ),
-                self.length,
+                length,
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
-                    pyarrow.py_buffer(*maybe_materialize(akcontent._raw(numpy))),
+                    pyarrow.py_buffer(
+                        *maybe_materialize(akcontent.to_contiguous()._raw(numpy))
+                    ),
                 ],
             )
 
         else:
             paarray = akcontent._to_arrow(
-                pyarrow, None, None, self.length * self._size, options
+                pyarrow, None, None, length * self._size, options
             )
 
             content_type = pyarrow.list_(paarray.type).value_field.with_nullable(
@@ -1329,7 +1331,7 @@ class RegularArray(RegularMeta[Content], Content):
                     mask_node,
                     self,
                 ),
-                self.length,
+                length,
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
                 ],

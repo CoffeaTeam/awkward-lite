@@ -235,7 +235,10 @@ def frombuffer_or_empty(buffer, dtype):
     # (Feather) returns them as None, e.g. for an empty union inside a list.
     if buffer is None:
         return numpy.empty(0, dtype=dtype)
-    return numpy.frombuffer(buffer, dtype=dtype)
+    # Arrays with only missing values share one buffer for all types, so its size
+    # is not always a multiple of the item size.
+    count = memoryview(buffer).nbytes // np.dtype(dtype).itemsize
+    return numpy.frombuffer(buffer, dtype=dtype, count=count)
 
 
 def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitmasks):
@@ -315,6 +318,8 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
         out = ak.contents.RegularArray(
             akcontent,
             storage_type.list_size,
+            # only used when list_size == 0; popbuffers_finalize applies the offset
+            zeros_length=paarray.offset + len(paarray),
             parameters=node_parameters(awkwardarrow_type),
         )
         return popbuffers_finalize(
@@ -327,9 +332,9 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
         paoffsets = buffers.pop(0)
 
         if isinstance(storage_type, pyarrow.lib.LargeListType):
-            akoffsets = ak.index.Index64(numpy.frombuffer(paoffsets, dtype=np.int64))
+            akoffsets = ak.index.Index64(frombuffer_or_empty(paoffsets, dtype=np.int64))
         else:
-            akoffsets = ak.index.Index32(numpy.frombuffer(paoffsets, dtype=np.int32))
+            akoffsets = ak.index.Index32(frombuffer_or_empty(paoffsets, dtype=np.int32))
 
         a, b = to_awkwardarrow_storage_types(storage_type.value_type)
         akcontent = popbuffers(paarray.values, a, b, buffers, generate_bitmasks)
@@ -389,9 +394,9 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
         pacontent = buffers.pop(0)
 
         if storage_type in _string_like[::2]:
-            akoffsets = ak.index.Index32(numpy.frombuffer(paoffsets, dtype=np.int32))
+            akoffsets = ak.index.Index32(frombuffer_or_empty(paoffsets, dtype=np.int32))
         else:
-            akoffsets = ak.index.Index64(numpy.frombuffer(paoffsets, dtype=np.int64))
+            akoffsets = ak.index.Index64(frombuffer_or_empty(paoffsets, dtype=np.int64))
 
         parameters = node_parameters(awkwardarrow_type)
 
@@ -502,11 +507,12 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
             return revertable(empty_array, empty_array)
 
         # This is already an option-type and offsets-corrected, so no popbuffers_finalize.
-        return ak.contents.IndexedOptionArray(
+        out = ak.contents.IndexedOptionArray(
             ak.index.Index64(numpy.full(len(paarray), -1, dtype=np.int64)),
             empty_array,
             parameters=mask_parameters(awkwardarrow_type),
         )
+        return revertable(out, out)
 
     elif storage_type == pyarrow.bool_():
         assert storage_type.num_buffers == 2
@@ -533,7 +539,9 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
 
         to64, dt = _pyarrow_to_numpy_dtype.get(str(storage_type), (False, None))
         if to64:
-            data = numpy.astype(numpy.frombuffer(data, dtype=np.int32), dtype=np.int64)
+            data = numpy.astype(
+                frombuffer_or_empty(data, dtype=np.int32), dtype=np.int64
+            )
         if dt is None:
             if getattr(storage_type, "tz", None) is not None:
                 storage_type = pyarrow.lib.timestamp(storage_type.unit)
@@ -542,7 +550,7 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
                 dt = arrow_to_numpy_dtype(storage_type)
 
         out = ak.contents.NumpyArray(
-            numpy.frombuffer(data, dtype=dt),
+            frombuffer_or_empty(data, dtype=dt),
             parameters=node_parameters(awkwardarrow_type),
             backend=NumpyBackend.instance(),
         )
@@ -734,20 +742,19 @@ def form_popbuffers(awkwardarrow_type, storage_type):
         return form_popbuffers_finalize(out, awkwardarrow_type)
 
     elif storage_type == pyarrow.null():
+        empty_form = ak.forms.EmptyForm(parameters=node_parameters(awkwardarrow_type))
         if awkwardarrow_type is not None and awkwardarrow_type._is_nonnullable_nulltype:
             # Special case: pyarrow does not support a non-option null type,
             # So we short-cut the Option wrapper when _is_nonnullable_nulltype is True.
-            empty_form = ak.forms.EmptyForm(
-                parameters=node_parameters(awkwardarrow_type)
-            )
             return revertable(empty_form, empty_form)
 
         # This is already an option-type, so no form_popbuffers_finalize.
-        return ak.forms.IndexedOptionForm(
+        out = ak.forms.IndexedOptionForm(
             "i64",
-            ak.forms.EmptyForm(),
+            empty_form,
             parameters=mask_parameters(awkwardarrow_type),
         )
+        return revertable(out, out)
 
     elif isinstance(storage_type, pyarrow.lib.DataType):
         _, dt = _pyarrow_to_numpy_dtype.get(str(storage_type), (False, None))

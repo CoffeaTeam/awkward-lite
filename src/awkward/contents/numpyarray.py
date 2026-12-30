@@ -1160,7 +1160,8 @@ class NumpyArray(NumpyMeta, Content):
             return self.to_RegularArray()._to_arrow(
                 pyarrow, mask_node, validbytes, length, options
             )
-        (nparray,) = maybe_materialize(self._raw(numpy))
+        # Arrow buffers have no strides
+        (nparray,) = maybe_materialize(self.to_contiguous()._raw(numpy))
 
         if nparray.dtype.kind in "mM":
             unit, count = np.datetime_data(nparray.dtype)

@@ -1,9 +1,0 @@
-@@ -61,7 +61,7 @@
- - `contents/` — the layout node types (`NumpyArray`, `ListOffsetArray`, `RecordArray`, `IndexedOptionArray`, `UnionArray`, etc.), forming a tree that represents nested/ragged data columnar-wise. `index.pyx` holds the integer index buffers. `_do.pyx` contains cross-cutting operations on layouts.
- - `forms/` — metadata-only mirrors of each content type (the "form" = type + buffer structure without data), used for serialization and typetracer.
- - `_meta/meta.pyx` — `Meta`, the common base of contents and forms, with everything that can be said about a node's structure (depth, fields, mergeability) written once for both.
--- `_backends/` and `_nplikes/` — abstraction over array libraries: NumPy and **typetracer** (shape-only arrays with possibly-unknown lengths, used by dask-awkward to compute without data). Code in `contents/` must go through the nplike API. The exception is a fast path for plain `numpy.ndarray` buffers (`if self.real:`), which has to give the same result as the general path.
-+- `_backends/` and `_nplikes/` — abstraction over array libraries: NumPy and **typetracer** (shape-only arrays with possibly-unknown lengths, used by dask-awkward to compute without data). Code in `contents/` must go through the nplike API. The exception is a fast path for plain `numpy.ndarray` buffers (`type(self._data) is cnp.ndarray`), which has to give the same result as the general path.
- - `_cpp/kernels.pyx` (generated) — direct calls of the compiled kernels, one function per kernel name that picks the specialization from the types of its arrays.
- - `_kernels.pyx` + `_cpp/_kernel_signatures.py` — the same kernels through ctypes, for `backend[name, ...]` from Python and for the kernel tests.
- - `_connect/` — integrations: numba, pyarrow (Arrow/Parquet), numexpr, RDataFrame, cling/cppyy.

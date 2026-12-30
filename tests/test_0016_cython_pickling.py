@@ -153,7 +153,7 @@ def test_virtual_arrays_are_loaded(name):
         out = ak.to_layout(pickle.loads(pickle.dumps(virtual)))
         assert out.is_all_materialized
         assert out.to_list() == layout.to_list()
-    array = VirtualNDArray(numpy, (3,), np.int64, lambda: np.arange(3))
+    array = VirtualNDArray(numpy, (3,), np.int64, lambda: np.arange(3, dtype=np.int64))
     assert type(pickle.loads(pickle.dumps(array))) is np.ndarray
 
 

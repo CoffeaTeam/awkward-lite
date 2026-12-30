@@ -360,7 +360,6 @@ cache-keys = [
     { file = "src/**/*.cpp" },
     { file = "src/**/*.pyx" },
     { file = "src/**/*.pxd" },
-    { file = "src/**/*.pxi" },
     { file = "header-only/**/*.h" },
     { file = "dev/*.py" },
     { file = "kernel-specification.yml" },

@@ -1,72 +1,110 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-cdef class RegularForm(Form):
-    """RegularForm(content, size, *, parameters=None, form_key=None)
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_LIST, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._typing import (
+    Any,
+    DType,
+    Iterator,
+    JSONMapping,
+    Self,
+)
+from awkward._util import UNSET
+from awkward.forms.form import _SpecifierMatcher, index_to_dtype
+
+__all__ = ("ListOffsetForm",)
+
+np = NumpyMetadata.instance()
+
+
+cdef class ListOffsetForm(Form):
+    """ListOffsetForm(offsets, content, *, parameters=None, form_key=None)
 --
 
     """
 
+    cdef readonly object _offsets
     cdef readonly Form _content
-    cdef readonly object _size
 
     is_list = True
-    is_regular = True
-    _state_names = ("_content", "_size", "_form_key", "_parameters")
+    _state_names = ("_offsets", "_content", "_form_key", "_parameters")
 
     def __cinit__(self):
-        self.flags = IS_LIST | IS_REGULAR
+        self.flags = IS_LIST
 
     cdef Meta child(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
+        self._offsets = state["_offsets"]
         self._content = state["_content"]
-        self._size = state["_size"]
         return Form.set_state(self, state)
 
-    def __init__(self, content, size, *, parameters=None, form_key=None):
+    def __init__(
+        self,
+        offsets: str,
+        content: Form,
+        *,
+        parameters: JSONMapping | None = None,
+        form_key: str | None = None,
+    ):
+        if not isinstance(offsets, str):
+            raise TypeError(
+                f"{type(self).__name__} 'offsets' must be of type str, not {offsets!r}"
+            )
         if not isinstance(content, Form):
             raise TypeError(
                 f"{type(self).__name__} all 'contents' must be Form subclasses, not {content!r}"
             )
-        if not (size is unknown_length or (is_integer(size) and size >= 0)):
-            raise TypeError(
-                f"{type(self).__name__} 'size' must be a non-negative int or None, not {size!r}"
-            )
 
+        self._offsets = offsets
         self._content = content
-        self._size = size
         self._init(parameters, form_key)
+
+    @property
+    def offsets(self):
+        return self._offsets
 
     @property
     def content(self):
         return self._content
 
-    @property
-    def size(self):
-        return self._size
-
-    def copy(self, content=UNSET, size=UNSET, *, parameters=UNSET, form_key=UNSET):
-        return RegularForm(
+    def copy(
+        self,
+        offsets=UNSET,
+        content=UNSET,
+        *,
+        parameters=UNSET,
+        form_key=UNSET,
+    ):
+        return ListOffsetForm(
+            self._offsets if offsets is UNSET else offsets,
             self._content if content is UNSET else content,
-            self._size if size is UNSET else size,
             parameters=self._parameters if parameters is UNSET else parameters,
             form_key=self._form_key if form_key is UNSET else form_key,
         )
 
     @classmethod
-    def simplified(cls, content, size, *, parameters=None, form_key=None):
-        return cls(content, size, parameters=parameters, form_key=form_key)
+    def simplified(cls, offsets, content, *, parameters=None, form_key=None):
+        return cls(offsets, content, parameters=parameters, form_key=form_key)
 
     def __repr__(self):
-        args = [repr(self._content), repr(self._size), *self._repr_args()]
+        args = [repr(self._offsets), repr(self._content), *self._repr_args()]
         return "{}({})".format(type(self).__name__, ", ".join(args))
 
     def _to_dict_part(self, verbose, toplevel):
         return self._to_dict_extra(
             {
-                "class": "RegularArray",
-                "size": None if self._size is unknown_length else self._size,
+                "class": "ListOffsetArray",
+                "offsets": self._offsets,
                 "content": self._content._to_dict_part(verbose, toplevel=False),
             },
             verbose,
@@ -74,11 +112,7 @@ cdef class RegularForm(Form):
 
     @property
     def type(self):
-        return ak.types.RegularType(
-            self._content.type,
-            self._size,
-            parameters=self._parameters,
-        )
+        return ak.types.ListType(self._content.type, parameters=self._parameters)
 
     def _columns(self, path, output, list_indicator):
         if (
@@ -111,31 +145,27 @@ cdef class RegularForm(Form):
         else:
             # read data pickled in Awkward 1.x
 
-            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L692-L698
-            _has_identities, parameters, form_key, content, size = state
+            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L419-L425
+            _has_identities, parameters, form_key, offsets, content = state
 
             if form_key is not None:
                 form_key = "part0-" + form_key  # only the first partition
 
-            self.__init__(content, size, parameters=parameters, form_key=form_key)
+            self.__init__(offsets, content, parameters=parameters, form_key=form_key)
 
     def _expected_from_buffers(
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
+        yield (getkey(self, "offsets"), index_to_dtype[self._offsets])
         if recursive:
             yield from self._content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
         return (
             self._is_equal_to_generic(other, all_parameters, form_key)
-            and (
-                self._size is unknown_length
-                or other._size is unknown_length
-                or self._size == other._size
-            )
+            and self._offsets == other._offsets
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
 
 
-awkward_set_name(RegularForm, b"awkward.forms.regularform.RegularForm")
-allow_patching(RegularForm)
+allow_patching(ListOffsetForm)

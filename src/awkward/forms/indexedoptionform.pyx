@@ -1,82 +1,91 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-cdef class ByteMaskedForm(Form):
-    """ByteMaskedForm(mask, content, valid_when, *, parameters=None, form_key=None)
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._parameters import (
+    parameters_union,
+)
+from awkward._typing import Any, DType, Iterator, Self
+from awkward._util import UNSET
+from awkward.forms.form import _SpecifierMatcher, index_to_dtype
+
+__all__ = ("IndexedOptionForm",)
+
+np = NumpyMetadata.instance()
+
+
+cdef class IndexedOptionForm(Form):
+    """IndexedOptionForm(index, content, *, parameters=None, form_key=None)
 --
 
     """
 
-    cdef readonly object _mask
+    cdef readonly object _index
     cdef readonly Form _content
-    cdef readonly object _valid_when
 
+    is_indexed = True
     is_option = True
-    _state_names = ("_mask", "_content", "_valid_when", "_form_key", "_parameters")
+    _state_names = ("_index", "_content", "_form_key", "_parameters")
 
     def __cinit__(self):
-        self.flags = IS_OPTION
+        self.flags = IS_INDEXED | IS_OPTION
 
     cdef Meta child(self):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
-        self._mask = state["_mask"]
+        self._index = state["_index"]
         self._content = state["_content"]
-        self._valid_when = state["_valid_when"]
         return Form.set_state(self, state)
 
     def __init__(
         self,
-        mask,
+        index,
         content,
-        valid_when,
         *,
         parameters=None,
         form_key=None,
     ):
-        if not isinstance(mask, str):
+        if not isinstance(index, str):
             raise TypeError(
-                f"{type(self).__name__} 'mask' must be of type str, not {mask!r}"
+                f"{type(self).__name__} 'index' must be of type str, not {index!r}"
             )
         if not isinstance(content, Form):
             raise TypeError(
                 f"{type(self).__name__} all 'contents' must be Form subclasses, not {content!r}"
             )
-        if not isinstance(valid_when, bool):
-            raise TypeError(
-                f"{type(self).__name__} 'valid_when' must be bool, not {valid_when!r}"
-            )
 
-        self._mask = mask
+        self._index = index
         self._content = content
-        self._valid_when = valid_when
         self._init(parameters, form_key)
 
     @property
-    def mask(self):
-        return self._mask
+    def index(self):
+        return self._index
 
     @property
     def content(self):
         return self._content
 
-    @property
-    def valid_when(self):
-        return self._valid_when
-
     def copy(
         self,
-        mask=UNSET,
+        index=UNSET,
         content=UNSET,
-        valid_when=UNSET,
         *,
         parameters=UNSET,
         form_key=UNSET,
     ):
-        return ByteMaskedForm(
-            self._mask if mask is UNSET else mask,
+        return IndexedOptionForm(
+            self._index if index is UNSET else index,
             self._content if content is UNSET else content,
-            self._valid_when if valid_when is UNSET else valid_when,
             parameters=self._parameters if parameters is UNSET else parameters,
             form_key=self._form_key if form_key is UNSET else form_key,
         )
@@ -84,45 +93,36 @@ cdef class ByteMaskedForm(Form):
     @classmethod
     def simplified(
         cls,
-        mask,
+        index,
         content,
-        valid_when,
         *,
         parameters=None,
         form_key=None,
     ):
-        if content.is_union:
-            return content._union_of_optionarrays("i64", parameters)
+        is_cat = parameters is not None and parameters.get("__array__") == "categorical"
+
+        if content.is_union and not is_cat:
+            return content._union_of_optionarrays(index, parameters)
+
         elif content.is_indexed or content.is_option:
             return ak.forms.IndexedOptionForm.simplified(
                 "i64",
-                content,
-                parameters=parameters,
-            )
-        else:
-            return cls(
-                mask, content, valid_when, parameters=parameters, form_key=form_key
+                content.content,
+                parameters=parameters_union(content._parameters, parameters),
             )
 
-    @property
-    def is_identity_like(self) -> bool:
-        return False
+        else:
+            return cls(index, content, parameters=parameters, form_key=form_key)
 
     def __repr__(self):
-        args = [
-            repr(self._mask),
-            repr(self._content),
-            repr(self._valid_when),
-            *self._repr_args(),
-        ]
+        args = [repr(self._index), repr(self._content), *self._repr_args()]
         return "{}({})".format(type(self).__name__, ", ".join(args))
 
     def _to_dict_part(self, verbose, toplevel):
         return self._to_dict_extra(
             {
-                "class": "ByteMaskedArray",
-                "mask": self._mask,
-                "valid_when": self._valid_when,
+                "class": "IndexedOptionArray",
+                "index": self._index,
                 "content": self._content._to_dict_part(verbose, toplevel=False),
             },
             verbose,
@@ -130,8 +130,16 @@ cdef class ByteMaskedForm(Form):
 
     @property
     def type(self):
+        if self.parameter("__array__") == "categorical":
+            parameters = dict(self._parameters)
+            del parameters["__array__"]
+            parameters["__categorical__"] = True
+        else:
+            parameters = self._parameters
+
         return ak.types.OptionType(
-            self._content.type, parameters=self._parameters
+            self._content.type,
+            parameters=parameters,
         ).simplify_option_union()
 
     def _columns(self, path, output, list_indicator):
@@ -157,31 +165,27 @@ cdef class ByteMaskedForm(Form):
         else:
             # read data pickled in Awkward 1.x
 
-            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L206-L213
-            _has_identities, parameters, form_key, mask, content, valid_when = state
+            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L324-L330
+            _has_identities, parameters, form_key, index, content = state
 
             if form_key is not None:
                 form_key = "part0-" + form_key  # only the first partition
 
-            self.__init__(
-                mask, content, valid_when, parameters=parameters, form_key=form_key
-            )
+            self.__init__(index, content, parameters=parameters, form_key=form_key)
 
     def _expected_from_buffers(
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
-        yield (getkey(self, "mask"), index_to_dtype[self._mask])
+        yield (getkey(self, "index"), index_to_dtype[self._index])
         if recursive:
             yield from self._content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
         return (
             self._is_equal_to_generic(other, all_parameters, form_key)
-            and self._mask == other._mask
-            and self._valid_when == other._valid_when
+            and self._index == other._index
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
 
 
-awkward_set_name(ByteMaskedForm, b"awkward.forms.bytemaskedform.ByteMaskedForm")
-allow_patching(ByteMaskedForm)
+allow_patching(IndexedOptionForm)

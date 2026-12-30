@@ -1,5 +1,25 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_UNKNOWN, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._nplikes.shape import ShapeItem
+from awkward._typing import DType, Iterator, Self
+from awkward._util import UNSET, Sentinel
+from awkward.forms.form import Any, JSONMapping, _SpecifierMatcher
+
+__all__ = ("EmptyForm",)
+
+np = NumpyMetadata.instance()
+
+
 cdef class EmptyForm(Form):
     """EmptyForm(*, parameters=None, form_key=None)
 --
@@ -95,5 +115,4 @@ cdef class EmptyForm(Form):
         )
 
 
-awkward_set_name(EmptyForm, b"awkward.forms.emptyform.EmptyForm")
 allow_patching(EmptyForm)

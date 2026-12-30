@@ -1,5 +1,25 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_UNION, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable, Iterable
+from itertools import permutations
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._typing import Any, DType, Iterator, Self
+from awkward._util import UNSET
+from awkward.forms.form import _SpecifierMatcher, index_to_dtype
+
+__all__ = ("UnionForm",)
+
+np = NumpyMetadata.instance()
+
+
 cdef class UnionForm(Form):
     """UnionForm(tags, index, contents, *, parameters=None, form_key=None)
 --
@@ -218,5 +238,4 @@ cdef class UnionForm(Form):
         )
 
 
-awkward_set_name(UnionForm, b"awkward.forms.unionform.UnionForm")
 allow_patching(UnionForm)

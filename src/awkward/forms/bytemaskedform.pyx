@@ -1,7 +1,26 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-cdef class BitMaskedForm(Form):
-    """BitMaskedForm(mask, content, valid_when, lsb_order, *, parameters=None, form_key=None)
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_OPTION, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._typing import Any, DType, Iterator, Self
+from awkward._util import UNSET
+from awkward.forms.form import _SpecifierMatcher, index_to_dtype
+
+__all__ = ("ByteMaskedForm",)
+
+np = NumpyMetadata.instance()
+
+
+cdef class ByteMaskedForm(Form):
+    """ByteMaskedForm(mask, content, valid_when, *, parameters=None, form_key=None)
 --
 
     """
@@ -9,17 +28,9 @@ cdef class BitMaskedForm(Form):
     cdef readonly object _mask
     cdef readonly Form _content
     cdef readonly object _valid_when
-    cdef readonly object _lsb_order
 
     is_option = True
-    _state_names = (
-        "_mask",
-        "_content",
-        "_valid_when",
-        "_lsb_order",
-        "_form_key",
-        "_parameters",
-    )
+    _state_names = ("_mask", "_content", "_valid_when", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_OPTION
@@ -31,7 +42,6 @@ cdef class BitMaskedForm(Form):
         self._mask = state["_mask"]
         self._content = state["_content"]
         self._valid_when = state["_valid_when"]
-        self._lsb_order = state["_lsb_order"]
         return Form.set_state(self, state)
 
     def __init__(
@@ -39,7 +49,6 @@ cdef class BitMaskedForm(Form):
         mask,
         content,
         valid_when,
-        lsb_order,
         *,
         parameters=None,
         form_key=None,
@@ -56,15 +65,10 @@ cdef class BitMaskedForm(Form):
             raise TypeError(
                 f"{type(self).__name__} 'valid_when' must be bool, not {valid_when!r}"
             )
-        if not isinstance(lsb_order, bool):
-            raise TypeError(
-                f"{type(self).__name__} 'lsb_order' must be bool, not {lsb_order!r}"
-            )
 
         self._mask = mask
         self._content = content
         self._valid_when = valid_when
-        self._lsb_order = lsb_order
         self._init(parameters, form_key)
 
     @property
@@ -79,25 +83,19 @@ cdef class BitMaskedForm(Form):
     def valid_when(self):
         return self._valid_when
 
-    @property
-    def lsb_order(self):
-        return self._lsb_order
-
     def copy(
         self,
         mask=UNSET,
         content=UNSET,
         valid_when=UNSET,
-        lsb_order=UNSET,
         *,
         parameters=UNSET,
         form_key=UNSET,
     ):
-        return BitMaskedForm(
+        return ByteMaskedForm(
             self._mask if mask is UNSET else mask,
             self._content if content is UNSET else content,
             self._valid_when if valid_when is UNSET else valid_when,
-            self._lsb_order if lsb_order is UNSET else lsb_order,
             parameters=self._parameters if parameters is UNSET else parameters,
             form_key=self._form_key if form_key is UNSET else form_key,
         )
@@ -108,7 +106,6 @@ cdef class BitMaskedForm(Form):
         mask,
         content,
         valid_when,
-        lsb_order,
         *,
         parameters=None,
         form_key=None,
@@ -123,20 +120,18 @@ cdef class BitMaskedForm(Form):
             )
         else:
             return cls(
-                mask,
-                content,
-                valid_when,
-                lsb_order,
-                parameters=parameters,
-                form_key=form_key,
+                mask, content, valid_when, parameters=parameters, form_key=form_key
             )
+
+    @property
+    def is_identity_like(self) -> bool:
+        return False
 
     def __repr__(self):
         args = [
             repr(self._mask),
             repr(self._content),
             repr(self._valid_when),
-            repr(self._lsb_order),
             *self._repr_args(),
         ]
         return "{}({})".format(type(self).__name__, ", ".join(args))
@@ -144,10 +139,9 @@ cdef class BitMaskedForm(Form):
     def _to_dict_part(self, verbose, toplevel):
         return self._to_dict_extra(
             {
-                "class": "BitMaskedArray",
+                "class": "ByteMaskedArray",
                 "mask": self._mask,
                 "valid_when": self._valid_when,
-                "lsb_order": self._lsb_order,
                 "content": self._content._to_dict_part(verbose, toplevel=False),
             },
             verbose,
@@ -182,27 +176,14 @@ cdef class BitMaskedForm(Form):
         else:
             # read data pickled in Awkward 1.x
 
-            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L155-L163
-            (
-                _has_identities,
-                parameters,
-                form_key,
-                mask,
-                content,
-                valid_when,
-                lsb_order,
-            ) = state
+            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L206-L213
+            _has_identities, parameters, form_key, mask, content, valid_when = state
 
             if form_key is not None:
                 form_key = "part0-" + form_key  # only the first partition
 
             self.__init__(
-                mask,
-                content,
-                valid_when,
-                lsb_order,
-                parameters=parameters,
-                form_key=form_key,
+                mask, content, valid_when, parameters=parameters, form_key=form_key
             )
 
     def _expected_from_buffers(
@@ -217,10 +198,8 @@ cdef class BitMaskedForm(Form):
             self._is_equal_to_generic(other, all_parameters, form_key)
             and self._mask == other._mask
             and self._valid_when == other._valid_when
-            and self._lsb_order == other._lsb_order
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
 
 
-awkward_set_name(BitMaskedForm, b"awkward.forms.bitmaskedform.BitMaskedForm")
-allow_patching(BitMaskedForm)
+allow_patching(ByteMaskedForm)

@@ -1,5 +1,28 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_NUMPY, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable, Iterable, Iterator
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._nplikes.shape import unknown_length
+from awkward._typing import TYPE_CHECKING, Any, DType, JSONMapping, Self
+from awkward._util import UNSET
+from awkward.forms.form import _SpecifierMatcher
+
+__all__ = ("NumpyForm",)
+
+if TYPE_CHECKING:
+    from awkward.forms.regularform import RegularForm
+
+np = NumpyMetadata.instance()
+
+
 def from_dtype(
     dtype,
     parameters: JSONMapping | None = None,
@@ -266,5 +289,4 @@ cdef class NumpyForm(Form):
         )
 
 
-awkward_set_name(NumpyForm, b"awkward.forms.numpyform.NumpyForm")
 allow_patching(NumpyForm)

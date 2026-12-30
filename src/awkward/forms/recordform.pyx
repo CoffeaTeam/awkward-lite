@@ -1,5 +1,31 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport (
+    IS_RECORD,
+    Meta,
+    field_to_index,
+    has_field,
+    index_to_field,
+    select_content,
+)
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable, Iterable, Iterator
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._typing import Any, DType, Self
+from awkward._util import UNSET, contents_by_field
+from awkward.forms.form import _SpecifierMatcher
+
+__all__ = ("RecordForm",)
+
+np = NumpyMetadata.instance()
+
+
 cdef class RecordForm(Form):
     """RecordForm(contents, fields, *, parameters=None, form_key=None)
 --
@@ -231,5 +257,4 @@ cdef class RecordForm(Form):
         )
 
 
-awkward_set_name(RecordForm, b"awkward.forms.recordform.RecordForm")
 allow_patching(RecordForm)

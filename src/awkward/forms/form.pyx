@@ -5,22 +5,7 @@ from __future__ import annotations
 cimport cython
 
 from awkward._extension_types cimport MAX_NESTING, allow_patching
-from awkward._meta.meta cimport (
-    IS_INDEXED,
-    IS_LIST,
-    IS_NUMPY,
-    IS_OPTION,
-    IS_RECORD,
-    IS_REGULAR,
-    IS_UNION,
-    IS_UNKNOWN,
-    IS_UNMASKED,
-    Meta,
-    field_to_index,
-    has_field,
-    index_to_field,
-    select_content,
-)
+from awkward._meta.meta cimport Meta
 
 import itertools
 import json
@@ -30,19 +15,17 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from fnmatch import fnmatchcase
 from glob import escape as escape_glob
-from itertools import permutations
 
 import awkward as ak
 from awkward._backends.dispatch import regularize_backend
 from awkward._backends.numpy import NumpyBackend
 from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._parameters import (
     parameters_are_equal,
     parameters_union,
     type_parameters_equal,
 )
-from awkward._regularize import is_integer
 from awkward._typing import (
     Any,
     DType,
@@ -52,7 +35,6 @@ from awkward._typing import (
     Self,
     TypeAlias,
 )
-from awkward._util import UNSET, Sentinel, contents_by_field
 
 __all__ = ("Form", "from_dict", "from_json", "from_type", "reserved_nominal_parameters")
 
@@ -421,9 +403,6 @@ index_to_dtype: Final[dict[str, DType]] = {
 
 
 cdef class Form(Meta):
-    # it can be changed, so it is only used with a lock; see `form_key`
-    cdef object key
-
     cdef int _init(self, object parameters, object form_key) except -1:
         if parameters is not None and not isinstance(parameters, dict):
             raise TypeError(
@@ -840,29 +819,3 @@ def form_with_unique_keys(form: Form, key: tuple) -> Form:
 
 
 allow_patching(Form)
-
-
-cdef extern from *:
-    """
-    static void awkward_set_name(PyObject* cls, const char* name) {
-        ((PyTypeObject*)cls)->tp_name = name;
-        PyType_Modified((PyTypeObject*)cls);
-    }
-    """
-    void awkward_set_name(object, const char*)
-
-
-# Every class has its own file, as in Python, and is imported from a module of that name.
-# Pickles contain these names, so that other versions of awkward can read them.
-include "numpyform.pxi"
-include "emptyform.pxi"
-include "regularform.pxi"
-include "listform.pxi"
-include "listoffsetform.pxi"
-include "indexedform.pxi"
-include "indexedoptionform.pxi"
-include "bytemaskedform.pxi"
-include "bitmaskedform.pxi"
-include "unmaskedform.pxi"
-include "recordform.pxi"
-include "unionform.pxi"

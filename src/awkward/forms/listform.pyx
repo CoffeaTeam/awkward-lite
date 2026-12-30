@@ -1,16 +1,36 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-cdef class ListOffsetForm(Form):
-    """ListOffsetForm(offsets, content, *, parameters=None, form_key=None)
+from __future__ import annotations
+
+from awkward._extension_types cimport allow_patching
+from awkward._meta.meta cimport IS_LIST, Meta
+from awkward.forms.form cimport Form
+
+from collections.abc import Callable
+
+import awkward as ak
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._typing import Any, DType, Iterator, Self
+from awkward._util import UNSET
+from awkward.forms.form import _SpecifierMatcher, index_to_dtype
+
+__all__ = ("ListForm",)
+
+np = NumpyMetadata.instance()
+
+
+cdef class ListForm(Form):
+    """ListForm(starts, stops, content, *, parameters=None, form_key=None)
 --
 
     """
 
-    cdef readonly object _offsets
+    cdef readonly object _starts
+    cdef readonly object _stops
     cdef readonly Form _content
 
     is_list = True
-    _state_names = ("_offsets", "_content", "_form_key", "_parameters")
+    _state_names = ("_starts", "_stops", "_content", "_form_key", "_parameters")
 
     def __cinit__(self):
         self.flags = IS_LIST
@@ -19,34 +39,45 @@ cdef class ListOffsetForm(Form):
         return self._content
 
     cdef int set_state(self, dict state) except -1:
-        self._offsets = state["_offsets"]
+        self._starts = state["_starts"]
+        self._stops = state["_stops"]
         self._content = state["_content"]
         return Form.set_state(self, state)
 
     def __init__(
         self,
-        offsets: str,
-        content: Form,
+        starts,
+        stops,
+        content,
         *,
-        parameters: JSONMapping | None = None,
-        form_key: str | None = None,
+        parameters=None,
+        form_key=None,
     ):
-        if not isinstance(offsets, str):
+        if not isinstance(starts, str):
             raise TypeError(
-                f"{type(self).__name__} 'offsets' must be of type str, not {offsets!r}"
+                f"{type(self).__name__} 'starts' must be of type str, not {starts!r}"
+            )
+        if not isinstance(stops, str):
+            raise TypeError(
+                f"{type(self).__name__} 'stops' must be of type str, not {stops!r}"
             )
         if not isinstance(content, Form):
             raise TypeError(
                 f"{type(self).__name__} all 'contents' must be Form subclasses, not {content!r}"
             )
 
-        self._offsets = offsets
+        self._starts = starts
+        self._stops = stops
         self._content = content
         self._init(parameters, form_key)
 
     @property
-    def offsets(self):
-        return self._offsets
+    def starts(self):
+        return self._starts
+
+    @property
+    def stops(self):
+        return self._stops
 
     @property
     def content(self):
@@ -54,32 +85,48 @@ cdef class ListOffsetForm(Form):
 
     def copy(
         self,
-        offsets=UNSET,
+        starts=UNSET,
+        stops=UNSET,
         content=UNSET,
         *,
         parameters=UNSET,
         form_key=UNSET,
     ):
-        return ListOffsetForm(
-            self._offsets if offsets is UNSET else offsets,
+        return ListForm(
+            self._starts if starts is UNSET else starts,
+            self._stops if stops is UNSET else stops,
             self._content if content is UNSET else content,
             parameters=self._parameters if parameters is UNSET else parameters,
             form_key=self._form_key if form_key is UNSET else form_key,
         )
 
     @classmethod
-    def simplified(cls, offsets, content, *, parameters=None, form_key=None):
-        return cls(offsets, content, parameters=parameters, form_key=form_key)
+    def simplified(
+        cls,
+        starts,
+        stops,
+        content,
+        *,
+        parameters=None,
+        form_key=None,
+    ):
+        return cls(starts, stops, content, parameters=parameters, form_key=form_key)
 
     def __repr__(self):
-        args = [repr(self._offsets), repr(self._content), *self._repr_args()]
+        args = [
+            repr(self._starts),
+            repr(self._stops),
+            repr(self._content),
+            *self._repr_args(),
+        ]
         return "{}({})".format(type(self).__name__, ", ".join(args))
 
     def _to_dict_part(self, verbose, toplevel):
         return self._to_dict_extra(
             {
-                "class": "ListOffsetArray",
-                "offsets": self._offsets,
+                "class": "ListArray",
+                "starts": self._starts,
+                "stops": self._stops,
                 "content": self._content._to_dict_part(verbose, toplevel=False),
             },
             verbose,
@@ -87,7 +134,10 @@ cdef class ListOffsetForm(Form):
 
     @property
     def type(self):
-        return ak.types.ListType(self._content.type, parameters=self._parameters)
+        return ak.types.ListType(
+            self._content.type,
+            parameters=self._parameters,
+        )
 
     def _columns(self, path, output, list_indicator):
         if (
@@ -120,28 +170,31 @@ cdef class ListOffsetForm(Form):
         else:
             # read data pickled in Awkward 1.x
 
-            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L419-L425
-            _has_identities, parameters, form_key, offsets, content = state
+            # https://github.com/scikit-hep/awkward/blob/main-v1/src/python/forms.cpp#L374-L381
+            _has_identities, parameters, form_key, starts, stops, content = state
 
             if form_key is not None:
                 form_key = "part0-" + form_key  # only the first partition
 
-            self.__init__(offsets, content, parameters=parameters, form_key=form_key)
+            self.__init__(
+                starts, stops, content, parameters=parameters, form_key=form_key
+            )
 
     def _expected_from_buffers(
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
-        yield (getkey(self, "offsets"), index_to_dtype[self._offsets])
+        yield (getkey(self, "starts"), index_to_dtype[self._starts])
+        yield (getkey(self, "stops"), index_to_dtype[self._stops])
         if recursive:
             yield from self._content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
         return (
             self._is_equal_to_generic(other, all_parameters, form_key)
-            and self._offsets == other._offsets
+            and self._starts == other._starts
+            and self._stops == other._stops
             and self._content._is_equal_to(other._content, all_parameters, form_key)
         )
 
 
-awkward_set_name(ListOffsetForm, b"awkward.forms.listoffsetform.ListOffsetForm")
-allow_patching(ListOffsetForm)
+allow_patching(ListForm)

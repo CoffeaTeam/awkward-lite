@@ -27,7 +27,7 @@ python -m pip install -v -e .
 ```
 
 - `nox -s prepare` runs the generation scripts without building; it accepts `--headers --signatures --tests --docs` to select targets (`--docs` data is the only target the build doesn't cover). `noxfile.py` is a uv script (`./noxfile.py -s prepare` also works without nox installed); `nox -R -s ...` reuses the session venv.
-- Changes to `.py` files need no rebuild (editable install). Rebuilding is only needed when C++, Cython (`.pyx`, `.pxd`, `.pxi`) or the kernel spec changes; the CMake build directory is kept in `build/`, so rebuilds are incremental. For fast iteration install the build deps (including `cython`, `pyyaml` and `numpy`) and use `pip install --no-build-isolation --check-build-dependencies -e .`.
+- Changes to `.py` files need no rebuild (editable install). Rebuilding is only needed when C++, Cython (`.pyx`, `.pxd`) or the kernel spec changes; the CMake build directory is kept in `build/`, so rebuilds are incremental. For fast iteration install the build deps (including `cython`, `pyyaml` and `numpy`) and use `pip install --no-build-isolation --check-build-dependencies -e .`.
 
 ## Testing
 
@@ -70,7 +70,7 @@ There is also `nox -s pylint`.
 
 ### Cython
 
-The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file; the forms are `.pxi` files included by `forms/form.pyx`. The high-level layer is Python. **Changes to Cython files need a rebuild**, also with an editable install.
+The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file. The high-level layer is Python. **Changes to Cython files need a rebuild**, also with an editable install.
 
 - Contents, forms, `Index` and backends are `cdef` classes: no new attributes on instances, and C methods cannot be overridden from Python. `_carry` and `IndexedArray.project` must stay `def` methods that are called through Python lookup, because vector's tests replace them.
 - C functions and methods take keyword arguments, at no cost, so calls can look like in Python. Only an optional argument in the middle cannot be left out.

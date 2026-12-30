@@ -13,7 +13,7 @@ import shutil
 
 FUNCTION = re.compile(r"^( *)(def|cpdef) ")
 C_ONLY = re.compile(
-    r"^ *(cdef (?!class )|cimport |include |from \S+ cimport |@cython|def __cinit__)"
+    r"^ *(cdef (?!class )|cimport |from \S+ cimport |@cython|def __cinit__)"
 )
 
 
@@ -132,7 +132,7 @@ def write_sources(package, destination):
         if path.suffix == ".py":
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
-    for path in sorted([*package.rglob("*.pyx"), *package.rglob("*.pxi")]):
+    for path in sorted(package.rglob("*.pyx")):
         target = (destination / path.relative_to(package)).with_suffix(".py")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(stub(path.read_text(encoding="utf-8")), encoding="utf-8")
@@ -144,7 +144,5 @@ def original_path(path, package, destination):
     path = package / pathlib.Path(path).resolve().relative_to(
         pathlib.Path(destination).resolve()
     )
-    for suffix in (".pyx", ".pxi"):
-        if path.with_suffix(suffix).exists():
-            return path.with_suffix(suffix)
-    return path
+    cython = path.with_suffix(".pyx")
+    return cython if cython.exists() else path

@@ -1,6 +1,7 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
+import operator
 from collections.abc import Mapping
 from functools import reduce
 
@@ -186,14 +187,10 @@ def cartesian(
         can be grouped by `one` (adding 1 more dimension):
 
         >>> ak.cartesian([one, two, three], axis=0, nested=[0]).show()
-        [[(1, 1.1, 'a'), (1, 1.1, 'b'), (1, 2.2, 'a')],
-         [(1, 2.2, 'b'), (1, 3.3, 'a'), (1, 3.3, 'b')],
-         [(2, 1.1, 'a'), (2, 1.1, 'b'), (2, 2.2, 'a')],
-         [(2, 2.2, 'b'), (2, 3.3, 'a'), (2, 3.3, 'b')],
-         [(3, 1.1, 'a'), (3, 1.1, 'b'), (3, 2.2, 'a')],
-         [(3, 2.2, 'b'), (3, 3.3, 'a'), (3, 3.3, 'b')],
-         [(4, 1.1, 'a'), (4, 1.1, 'b'), (4, 2.2, 'a')],
-         [(4, 2.2, 'b'), (4, 3.3, 'a'), (4, 3.3, 'b')]]
+        [[(1, 1.1, 'a'), (1, 1.1, 'b'), (1, ...), ..., (1, 3.3, 'a'), (1, 3.3, 'b')],
+         [(2, 1.1, 'a'), (2, 1.1, 'b'), (2, ...), ..., (2, 3.3, 'a'), (2, 3.3, 'b')],
+         [(3, 1.1, 'a'), (3, 1.1, 'b'), (3, ...), ..., (3, 3.3, 'a'), (3, 3.3, 'b')],
+         [(4, 1.1, 'a'), (4, 1.1, 'b'), (4, ...), ..., (4, 3.3, 'a'), (4, 3.3, 'b')]]
 
         can be grouped by `one` and `two` (adding 2 more dimensions):
 
@@ -237,6 +234,17 @@ def _add_outer_dimensions(layout: ak.contents.Content, n: int) -> ak.contents.Co
         return layout
     else:
         return ak.contents.RegularArray(_add_outer_dimensions(layout, n - 1), 1, 0)
+
+
+def _has_missing_lists(layout, posaxis):
+    if layout.is_option:
+        return True
+    elif layout.is_indexed:
+        return _has_missing_lists(layout.content, posaxis)
+    elif layout.is_list and posaxis > 1:
+        return _has_missing_lists(layout.content, posaxis - 1)
+    else:
+        return False
 
 
 def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attrs):
@@ -351,9 +359,17 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
         ]
 
         result = ak.contents.RecordArray(outs, fields, parameters=parameters)
-        for i in range(len(array_layouts))[::-1]:
+        # an array that is not nested forms one group with the arrays after it
+        lengths = [layout.length for layout in layouts]
+        size = lengths[-1]
+        for i in range(len(layouts) - 1)[::-1]:
             if i in nested_as_index:
-                result = ak.contents.RegularArray(result, layouts[i + 1].length, 0)
+                result = ak.contents.RegularArray(
+                    result, size, reduce(operator.mul, lengths[: i + 1])
+                )
+                size = lengths[i]
+            else:
+                size = size * lengths[i]
 
     else:
         # Translate nested field names to nested field indices
@@ -361,6 +377,25 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
             nested_as_index = [i for i, name in enumerate(fields) if name in nested]
         else:
             nested_as_index = nested
+
+        def apply_missing_lists(inputs, depth, **kwargs):
+            if depth == posaxis and not any(
+                x.is_option or x.is_indexed for x in inputs
+            ):
+                return tuple(inputs)
+
+        # A missing list makes the product a missing list, whichever array it is in
+        if any(_has_missing_lists(x, posaxis) for x in layouts):
+            depth_context, lateral_context = NamedAxesWithDims.prepare_contexts(
+                list(arrays.values()) if isinstance(arrays, Mapping) else list(arrays)
+            )
+            layouts = ak._broadcasting.broadcast_and_apply(
+                layouts,
+                apply_missing_lists,
+                depth_context=depth_context,
+                lateral_context=lateral_context,
+                right_broadcast=False,
+            )
 
         def apply_pad_inner_list(layout, depth, lateral_context, **kwargs):
             """

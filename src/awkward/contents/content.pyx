@@ -238,10 +238,6 @@ cdef class Content(Meta):
     cdef object maybe_length(self):
         raise NotImplementedError
 
-    def _maybe_length(self):
-        """The length if it is known without resolving a virtual array's shape."""
-        return self.maybe_length()
-
     @property
     def backend(self) -> Backend:
         return self._backend

@@ -2,10 +2,10 @@ from awkward._layout cimport HighLevelContext
 
 import json
 import threading
+from dataclasses import dataclass
 
 import awkward as ak
 import awkward._typing as tp
-from awkward._behavior import highlevel_types
 from awkward._layout import _neg2pos_axis
 from awkward._nplikes.typetracer import MaybeNone
 from awkward._regularize import is_integer
@@ -107,9 +107,7 @@ def _get_named_axis(ctx: tp.Any, allow_any: bool = False) -> AxisMapping:
     """
     if isinstance(ctx, HighLevelContext):
         attrs = ctx.attrs
-    elif isinstance(ctx, highlevel_types()):
-        if isinstance(ctx, ak.highlevel.ArrayBuilder) and not allow_any:
-            return {}
+    elif isinstance(ctx, ak.highlevel.Array) or isinstance(ctx, ak.highlevel.Record):
         attrs = ctx._attrs
     elif allow_any:
         attrs = ctx.attrs if hasattr(ctx, "attrs") else ctx
@@ -521,8 +519,6 @@ def _adjust_pos_axis(
         {"x": 0, "z": -1}
     """
     assert direction in (-1, +1), f"Invalid direction: {direction}"
-    if not named_axis:
-        return {}
 
     def _adjust(pos: int, axis: int, direction: int) -> int:
         # positive axis
@@ -585,15 +581,6 @@ def _add_named_axis(
     return _adjust_pos_axis(named_axis, axis, total, direction=+1)
 
 
-def _get_axis_name(
-    axis_mapping: AxisMapping, positional_axis: int
-) -> AxisName | None:
-    for name, position in axis_mapping.items():
-        if position == positional_axis:
-            return name
-    return None
-
-
 def _unify_named_axis(
     named_axis1: AxisMapping,
     named_axis2: AxisMapping,
@@ -641,6 +628,14 @@ def _unify_named_axis(
     if not named_axis1 and not named_axis2:
         return {}
 
+    def _get_axis_name(
+        axis_mapping: AxisMapping, positional_axis: int
+    ) -> AxisName | None:
+        for name, position in axis_mapping.items():
+            if position == positional_axis:
+                return name
+        return None
+
     unified_named_axis = {}
     all_positional_axes = set(named_axis1.values()) | set(named_axis2.values())
     for position in all_positional_axes:
@@ -659,9 +654,10 @@ def _unify_named_axis(
     return unified_named_axis
 
 
-cdef class NamedAxesWithDims:
+@dataclass
+class NamedAxesWithDims:
     """
-    Stores the named axis and their corresponding dimensions.
+    A dataclass that stores the named axis and their corresponding dimensions.
     This is a helper class to store the named axis mapping and the number of
     dimensions of each named axis, which is useful for broadcasting.
 
@@ -670,28 +666,14 @@ cdef class NamedAxesWithDims:
         ndims (Tuple[int]): The number of dimensions of the named axis.
     """
 
-    cdef public list named_axis
-    cdef public list ndims
+    named_axis: list[AxisMapping]
+    ndims: list[int | None]
 
-    def __init__(self, named_axis: list[AxisMapping], ndims: list[int | None]):
-        self.named_axis = named_axis
-        self.ndims = ndims
+    def __post_init__(self):
         if len(self.named_axis) != len(self.ndims):
             raise ValueError(
                 "The number of dimensions must match the number of named axis mappings."
             )
-
-    # actions of `ak.transform` find it in their contexts, and may copy or compare those
-    def __reduce__(self):
-        return type(self), (self.named_axis, self.ndims)
-
-    def __eq__(self, other):
-        if type(other) is not type(self):
-            return NotImplemented
-        return self.named_axis == other.named_axis and self.ndims == other.ndims
-
-    def __repr__(self) -> str:
-        return f"{type(self).__name__}(named_axis={self.named_axis!r}, ndims={self.ndims!r})"
 
     def __iter__(self) -> tp.Iterator[tuple[AxisMapping, int | None]]:
         yield from zip(self.named_axis, self.ndims, strict=True)

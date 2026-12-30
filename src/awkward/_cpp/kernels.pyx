@@ -88,7 +88,7 @@ cdef long double longdouble(object x) except? -1:
 cdef object touch(tuple args):
     for arg in args:
         if isinstance(arg, TypeTracerArray):
-            (<TypeTracerArray>arg).mark_data()
+            (<TypeTracerArray>arg).touch_data()
 
 
 cdef extern from "awkward/kernels.h" nogil:

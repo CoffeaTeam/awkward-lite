@@ -200,6 +200,26 @@ def maybe_length_of(
     Useful for example in `__init__` methods and `__repr__` where we don't want to
     materialize the virtual array shapes.
     """
-    if not (isinstance(obj, ak.contents.Content) or isinstance(obj, ak.index.Index)):
+    if isinstance(obj, (ak.contents.NumpyArray, ak.index.Index)):
+        return maybe_shape_of(obj._data)[0]
+    elif isinstance(obj, ak.contents.ListOffsetArray):
+        return maybe_length_of(obj._offsets) - 1
+    elif isinstance(obj, ak.contents.ListArray):
+        return maybe_length_of(obj._starts)
+    elif isinstance(
+        obj,
+        (ak.contents.RecordArray, ak.contents.RegularArray, ak.contents.BitMaskedArray),
+    ):
+        return obj._length
+    elif isinstance(obj, ak.contents.ByteMaskedArray):
+        return maybe_length_of(obj._mask)
+    elif isinstance(obj, (ak.contents.IndexedArray, ak.contents.IndexedOptionArray)):
+        return maybe_length_of(obj._index)
+    elif isinstance(obj, ak.contents.UnionArray):
+        return maybe_length_of(obj._tags)
+    elif isinstance(obj, ak.contents.UnmaskedArray):
+        return maybe_length_of(obj._content)
+    elif isinstance(obj, ak.contents.EmptyArray):
+        return 0
+    else:
         raise TypeError(f"Invalid type {type(obj)} for length calculation")
-    return obj._maybe_length()

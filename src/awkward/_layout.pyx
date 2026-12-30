@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-cimport cython
-
-from awkward._extension_types cimport publish
 from awkward.contents.content cimport Content
 
 from collections.abc import Mapping, Sequence
@@ -52,11 +49,11 @@ def merge_mappings(
     if len(mappings) == 0:
         return default
     first = mappings[0]
-    for mapping in mappings:
-        if mapping is not first:
-            return {k: v for mapping in mappings for k, v in mapping.items()}
-    # the common case: all inputs carry the same behavior or attrs object
-    return first
+    if all([mapping is first for mapping in mappings]):
+        # the common case: all inputs carry the same behavior or attrs object
+        return first
+    else:
+        return {k: v for mapping in mappings for k, v in mapping.items()}
 
 
 cdef class HighLevelContext:
@@ -101,13 +98,7 @@ cdef class HighLevelContext:
     @property
     def attrs(self) -> Mapping:
         self._ensure_finalized()
-        if self._attrs is None:
-            attrs = {}
-            with cython.critical_section(self):
-                if self._attrs is None:
-                    publish()
-                    self._attrs = attrs
-        return self._attrs
+        return {} if self._attrs is None else self._attrs
 
     @property
     def behavior(self) -> Mapping | None:
@@ -243,7 +234,15 @@ def wrap_layout(
             return ak.highlevel.Array(content, behavior=behavior, attrs=attrs)
         elif isinstance(content, Record):
             return ak.highlevel.Record(content, behavior=behavior, attrs=attrs)
-    return content
+        elif allow_other:
+            return content
+        else:
+            raise AssertionError
+
+    elif is_layout or isinstance(content, Record) or allow_other:
+        return content
+    else:
+        raise AssertionError
 
 
 def maybe_highlevel_to_lowlevel(obj):

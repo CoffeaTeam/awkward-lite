@@ -2,14 +2,16 @@
 
 from collections.abc import MutableMapping
 
-from awkward._behavior import highlevel_types
+import awkward as ak
 from awkward._typing import Any, JSONMapping
 
 
 def attrs_of_obj(obj, attrs: MutableMapping | None = None) -> MutableMapping | None:
     if attrs is not None:
         return attrs
-    elif isinstance(obj, highlevel_types()):
+    elif isinstance(
+        obj, (ak.highlevel.Array, ak.highlevel.Record, ak.highlevel.ArrayBuilder)
+    ):
         return obj._attrs
     else:
         return None
@@ -57,11 +59,7 @@ def serializable_attrs_of(obj) -> "JSONMapping | None":
 
 class Attrs(MutableMapping):
     def __init__(self, data: MutableMapping[str, Any]):
-        if type(data) is Attrs:
-            # its keys have been checked
-            self._data = dict(data._data)
-        else:
-            self._data = {_enforce_str_key(k): v for k, v in data.items()}
+        self._data = {_enforce_str_key(k): v for k, v in data.items()}
 
     def __getitem__(self, key: str):
         return self._data[key]

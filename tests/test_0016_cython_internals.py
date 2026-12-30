@@ -1031,9 +1031,6 @@ def test_python_subclasses_are_freed():
     ]
     gc.collect()
     assert [x() for x in references] == [None] * 4
-    cls = type("Subclass", (ak._backends.numpy.NumpyBackend,), {})
-    assert cls.instance() is cls.instance()
-    assert cls.instance() is not ak._backends.numpy.NumpyBackend.instance()
 
 
 def test_index_of_memory_that_is_not_aligned():

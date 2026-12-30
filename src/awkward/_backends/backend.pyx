@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from cpython.object cimport Py_TPFLAGS_HEAPTYPE
-
-import threading
-
 import awkward as ak
 from awkward._kernels import KernelError, KernelKeyType
 from awkward._nplikes.numpy import Numpy
@@ -17,10 +13,6 @@ numpy = Numpy.instance()
 
 
 KernelType: TypeAlias = "Callable[..., KernelError | None]"
-
-# the instances of the compiled backend classes
-_instances: dict[type[Backend], Backend] = {}
-_instances_lock = threading.Lock()
 
 
 cdef class Backend:
@@ -37,25 +29,22 @@ cdef class Backend:
             f"internal_error: {type(self).__name__} class should never be directly instantiated."
         )
 
+    # as `PublicSingleton`, which a `cdef class` cannot inherit from
+    @classmethod
+    def _new(cls) -> Backend:
+        cls._instance = cls.__new__(cls)
+        return cls._instance
+
+    @classmethod
+    def _ensure_instance(cls) -> Backend:
+        try:
+            return cls._instance
+        except AttributeError:
+            return cls._new()
+
     @classmethod
     def instance(cls) -> Backend:
-        try:
-            return _instances[cls]
-        except KeyError:
-            pass
-        with _instances_lock:
-            instance = _instances.get(cls) or cls.__dict__.get("_instance")
-            if instance is None:
-                instance = cls.__new__(cls)
-                if cls.__flags__ & Py_TPFLAGS_HEAPTYPE:
-                    # a Python class can be deleted, so nothing else may hold on to it
-                    cls._instance = instance
-                else:
-                    _instances[cls] = instance
-        return instance
-
-    # this name is in pickled layouts
-    _ensure_instance = instance
+        return cls._ensure_instance()
 
     def __reduce__(self):
         return type(self)._ensure_instance, ()

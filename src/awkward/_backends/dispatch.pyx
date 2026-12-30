@@ -106,29 +106,20 @@ def backend_of(
     suitable backend is found, return the `default` value, or raise a `ValueError` if
     no default is given.
     """
-    first = None
+    # usually it is one, so this is not a set
+    unique_backends = []
     for obj in objects:
-        backend = backend_of_obj(obj, None)
-        if backend is None or backend is first:
-            continue
-        elif first is None:
-            first = backend
-        else:
-            break
-    else:
-        # the usual case: one backend
-        if first is not None:
-            return first
-
-    unique_backends = frozenset(
-        [b for b in [backend_of_obj(o, None) for o in objects] if b is not None]
-    )
+        backend = backend_of_obj(obj, default=None)
+        if backend is not None and backend not in unique_backends:
+            unique_backends.append(backend)
 
     if len(unique_backends) == 0:
         if default is UNSET:
             raise ValueError("could not find backend for", objects)
         else:
             return cast(D, default)
+    elif len(unique_backends) == 1:
+        return unique_backends[0]
     elif coerce_to_common:
         return common_backend(unique_backends)
     else:

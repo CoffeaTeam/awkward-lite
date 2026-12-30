@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from awkward._meta.meta cimport Meta
-
 from collections import ChainMap
 from collections.abc import Callable, Mapping
 
@@ -34,34 +32,29 @@ def overlay_behavior(behavior: Mapping | None) -> Mapping:
         return ChainMap(behavior, ak.behavior)  # type: ignore[arg-type]
 
 
-cdef object class_from_behavior(object key, object behavior, object base):
-    cls = overlay_behavior(behavior).get(key)
-    return cls if isinstance(cls, type) and issubclass(cls, base) else None
-
-
 def get_array_class(layout: Content, behavior: Mapping | None) -> type[Array]:
-    cdef Meta meta = layout if isinstance(layout, Meta) else layout.array
-    Array = highlevel_types()[0]
+    Array = ak.highlevel.Array
 
-    list_name = meta.parameter_("__list__")
+    list_name = layout.parameter("__list__")
     if isinstance(list_name, str):
-        cls = class_from_behavior(list_name, behavior, Array)
-        if cls is not None:
+        cls = overlay_behavior(behavior).get(list_name)
+        if isinstance(cls, type) and issubclass(cls, Array):
             return cls
-    deep_list_record_name = meta.purelist_parameters_(("__record__", "__list__"))
+    deep_list_record_name = layout.purelist_parameters("__record__", "__list__")
     if isinstance(deep_list_record_name, str):
-        cls = class_from_behavior(("*", deep_list_record_name), behavior, Array)
-        if cls is not None:
+        cls = overlay_behavior(behavior).get(("*", deep_list_record_name))
+        if isinstance(cls, type) and issubclass(cls, Array):
             return cls
     return Array
 
 
 def get_record_class(layout: Record, behavior: Mapping | None) -> type[HighLevelRecord]:
-    Record = highlevel_types()[1]
+    Record = ak.highlevel.Record
+
     rec = layout.parameter("__record__")
     if isinstance(rec, str):
-        cls = class_from_behavior(rec, behavior, Record)
-        if cls is not None:
+        cls = overlay_behavior(behavior).get(rec)
+        if isinstance(cls, type) and issubclass(cls, Record):
             return cls
     return Record
 

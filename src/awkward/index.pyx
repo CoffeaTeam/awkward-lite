@@ -256,7 +256,7 @@ cdef class Index:
                 self.real = True
             else:
                 # Not the same object: its form key and report can be changed
-                (<TypeTracerArray>data).mark_shape()
+                (<TypeTracerArray>data).touch_shape()
                 self._data = (<TypeTracerArray>data).with_shape(
                     (<TypeTracerArray>data)._shape
                 )
@@ -342,16 +342,13 @@ cdef class Index:
             return first_dimension(<cnp.ndarray>self._data)
         elif isinstance(self._data, TypeTracerArray):
             data = <TypeTracerArray>self._data
-            data.mark_shape()
+            data.touch_shape()
             return data._shape[0]
         else:
             return self._data.shape[0]
 
     cdef object maybe_length(self):
         return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
-
-    def _maybe_length(self):
-        return self.maybe_length()
 
     @property
     def length(self) -> ShapeItem:

@@ -8,15 +8,10 @@ cdef class TypeTracerArray(ArrayOperators):
     # reading it from Python as `shape` reports it as touched
     cdef readonly tuple _shape
     # They can be changed, so they are only used with a lock
-    cdef object key
-    cdef object touch_report
+    cdef object _form_key
+    cdef object _report
 
-    cdef int mark_shape(self) except -1
-    cdef int mark_data(self) except -1
+    cpdef object touch_shape(self)
+    cpdef object touch_data(self)
     # the same dtype and buffer, with another shape
     cdef TypeTracerArray with_shape(self, tuple shape)
-
-
-cdef TypeTracerArray new_tracer(
-    object dtype, tuple shape, object form_key=*, object report=*
-)

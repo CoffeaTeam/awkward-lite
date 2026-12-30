@@ -297,6 +297,8 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
     _numbaview = _cpp_type = _generator = _lookup = None
     # see `_has_plain_setattr`
     _plain_setattr = True
+    # no overload, which `ak.*` functions would otherwise ask `__getattr__` for
+    __awkward_function__ = None
 
     def __init__(
         self,
@@ -391,6 +393,17 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
     def __dask_tokenize__(self):
         return id(self)
+
+    @staticmethod
+    def _from_layout(layout, behavior, attrs):
+        """`Array(layout, behavior=behavior, attrs=attrs)` with valid arguments."""
+        self = object.__new__(Array)
+        self._set_state(layout, behavior, None if attrs is None else Attrs(attrs))
+        docstr = layout.purelist_parameter("__doc__")
+        if isinstance(docstr, str):
+            self.__doc__ = docstr
+        self._update_class()
+        return self
 
     def _set_state(self, layout, behavior, attrs):
         # skip `__setattr__`'s per-name checks, see `_has_plain_setattr`
@@ -1154,6 +1167,21 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
         acting at the last level, while the higher levels of the indexer all
         have the same dimension as the array being indexed.
         """
+        if type(where) is str:
+            # the most common slice by far, so take a shortcut for fields
+            attrs = self._attrs
+            if attrs is None or attrs.get(NAMED_AXIS_KEY) is None:
+                try:
+                    layout = prepare_layout(self._layout._getitem_field(where))
+                except Exception:
+                    # the code below raises it again, with a message about the slice
+                    pass
+                else:
+                    if isinstance(layout, ak.contents.Content):
+                        return Array._from_layout(layout, self._behavior, attrs)
+                    else:
+                        return layout
+
         with ak._errors.SlicingErrorContext(self, where):
             # Handle named axis
             attrs = self._attrs
@@ -1892,6 +1920,8 @@ class Record(NDArrayOperatorsMixin):
     _numbaview = None  # lazily built cache, reset by `_update_class`
     # see `_has_plain_setattr`
     _plain_setattr = True
+    # no overload, which `ak.*` functions would otherwise ask `__getattr__` for
+    __awkward_function__ = None
 
     def __init__(
         self,

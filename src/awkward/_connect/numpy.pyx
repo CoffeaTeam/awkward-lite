@@ -187,8 +187,8 @@ def _array_ufunc_custom_cast(inputs, behavior: Mapping | None, backend):
         # `to_layout` would do the same, but slower
         if type(x) in (float, int, bool):
             maybe_layout = x
-        elif isinstance(x, ak.highlevel.Array) and not hasattr(
-            type(x), "__awkward_function__"
+        elif (
+            isinstance(x, ak.highlevel.Array) and type(x).__awkward_function__ is None
         ):
             maybe_layout = x._layout
         else:

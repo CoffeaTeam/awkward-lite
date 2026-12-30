@@ -232,7 +232,7 @@ def wrap_layout(
             behavior = behavior_of(like)
 
         if isinstance(content, Content):
-            return ak.highlevel.Array._from_layout(content, behavior, attrs)
+            return ak.highlevel.Array(content, behavior=behavior, attrs=attrs)
         elif isinstance(content, Record):
             return ak.highlevel.Record(content, behavior=behavior, attrs=attrs)
         elif allow_other:

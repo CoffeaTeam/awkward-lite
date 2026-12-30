@@ -394,20 +394,6 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
     def __dask_tokenize__(self):
         return id(self)
 
-    @staticmethod
-    def _from_layout(layout, behavior, attrs):
-        """`Array(layout, behavior=behavior, attrs=attrs)` for `wrap_layout`."""
-        if attrs is not None and not isinstance(attrs, Mapping):
-            raise TypeError("attrs must be None or a mapping")
-
-        self = object.__new__(Array)
-        self._set_state(layout, behavior, None if attrs is None else Attrs(attrs))
-        docstr = layout.purelist_parameter("__doc__")
-        if isinstance(docstr, str):
-            self.__doc__ = docstr
-        self._update_class()
-        return self
-
     def _set_state(self, layout, behavior, attrs):
         # skip `__setattr__`'s per-name checks, see `_has_plain_setattr`
         if self._plain_setattr:

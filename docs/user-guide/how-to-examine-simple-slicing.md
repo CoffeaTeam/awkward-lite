@@ -161,7 +161,7 @@ ragged_array[ak.num(ragged_array) > 1, 1:]
 When working with boolean arrays for slicing, the arrays can include `None` (missing) values. Awkward Array handles missing data gracefully during boolean slicing:
 
 ```{code-cell} ipython3
-bool_mask = ak.Array([True, None, False, True])
+bool_mask = ak.Array([True, None, False, True, False, False, None, False, False, True])
 array[bool_mask]
 ```
 

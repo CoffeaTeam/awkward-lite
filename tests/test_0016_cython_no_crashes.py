@@ -8,6 +8,7 @@ not crash, read or write memory of others, leak, or hang.
 from __future__ import annotations
 
 import gc
+import platform
 import signal
 import sys
 import threading
@@ -218,8 +219,11 @@ def test_what_becomes_a_layout_or_form_has_at_most_400_levels():
 @pytest.mark.thread_unsafe(reason="starts its own thread")
 @pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
 def test_nested_layouts_fit_into_a_small_stack():
+    # Python 3.13 has a fixed limit of 1000 calls in C there
+    few_calls = sys.version_info[:2] == (3, 13) and platform.machine() == "ARM64"
+    levels = 300 if few_calls else 380
     layout = ak.contents.NumpyArray(np.arange(1))
-    for _ in range(380):
+    for _ in range(levels):
         layout = ak.contents.RegularArray(layout, 1)
     array = ak.Array(layout)
     results = []
@@ -245,7 +249,7 @@ def test_nested_layouts_fit_into_a_small_stack():
     finally:
         threading.stack_size(previous_size)
         sys.setrecursionlimit(previous_limit)
-    assert results == [381] * 4
+    assert results == [levels + 1] * 4
 
 
 # Threads: without the GIL, a field that changes must not be read without a lock

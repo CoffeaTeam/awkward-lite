@@ -24,7 +24,7 @@ from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.regulararray cimport RegularArray
-from awkward.index cimport INDEX64, Index, Index64, Index8
+from awkward.index cimport Index, Index64, Index8
 
 import copy
 import json
@@ -631,10 +631,11 @@ cdef class RecordArray(LazyLengthContent):
             if allow_lazy != "copied":
                 where = where.copy()
 
+            # look at the array and not at the tag: users can change the dtype of a buffer
             if (
-                (<Index>carry).real
-                and (<Index>carry).tag == INDEX64
-                and cnp.PyArray_ISWRITEABLE(<cnp.ndarray>where)
+                type(where) is cnp.ndarray
+                and cnp.PyArray_TYPE(<cnp.ndarray>where) == cnp.NPY_INT64
+                and cnp.PyArray_ISCARRAY(<cnp.ndarray>where)
             ):
                 if not wrap_negative(<cnp.ndarray>where, self.length_()):
                     raise ak._errors.index_error(self, where)

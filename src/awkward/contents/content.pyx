@@ -172,13 +172,21 @@ cdef class Continuation:
     def __call__(self):
         return self.descend()
 
+    # Python does not copy functions either
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
     cdef object descend(self):
         cdef bint return_array = self.options["return_array"]
         if return_array:
             self.layout.check_apply(self.options)
         cdef list contents = [
             apply_recursively(
-                <Content>content,
+                # users can put anything into the lists of records and unions
+                <Content?>content,
                 self.action,
                 self.depth,
                 copy_context(self.depth_context),

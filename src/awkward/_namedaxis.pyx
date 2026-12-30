@@ -681,6 +681,18 @@ cdef class NamedAxesWithDims:
                 "The number of dimensions must match the number of named axis mappings."
             )
 
+    # actions of `ak.transform` find it in their contexts, and may copy or compare those
+    def __reduce__(self):
+        return type(self), (self.named_axis, self.ndims)
+
+    def __eq__(self, other):
+        if type(other) is not type(self):
+            return NotImplemented
+        return self.named_axis == other.named_axis and self.ndims == other.ndims
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(named_axis={self.named_axis!r}, ndims={self.ndims!r})"
+
     def __iter__(self) -> tp.Iterator[tuple[AxisMapping, int | None]]:
         yield from zip(self.named_axis, self.ndims, strict=True)
 

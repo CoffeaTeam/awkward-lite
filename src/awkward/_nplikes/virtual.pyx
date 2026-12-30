@@ -186,10 +186,12 @@ cdef class VirtualNDArray(MaterializableArray):
                 return self.known_shape
             generator = self.shape_generator
         if generator is None:
-            self.materialize()
-            return self.known_shape
-
-        shape = generator()
+            shape = self.materialize().shape
+            # it is still unknown if a subclass or a patch replaces `materialize`
+            if self.known_shape is not None:
+                return self.known_shape
+        else:
+            shape = generator()
         self.check_shape(shape)
         if not all([is_integer(dim) for dim in shape]):
             raise ValueError(

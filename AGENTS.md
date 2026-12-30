@@ -78,7 +78,7 @@ The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file;
 - Do not write `isinstance(x, (A, B))` with classes that are not cimported: Cython does not check that call for errors, so an exception in it (Ctrl-C, for the high-level classes) is lost. Use one call for each class, or a tuple in a variable.
 - Compiled functions that call themselves crash when they run out of stack. Layouts and forms are limited to `MAX_NESTING` levels for that reason; recursion on anything else needs its own limit.
 - `auto_pickle` is off. A class that can be pickled needs a `__reduce__`, which must not return a bound class method (cloudpickle cannot pickle it).
-- Buffers come from users: they can be misaligned, read-only, byte-swapped or change their shape. Look at `real` and the flags before using a pointer.
+- Buffers come from users: they can be misaligned, read-only, byte-swapped or change their shape and dtype. Look at the type and the flags of the array itself (`Index.tag` and `real` are from the time when it was made) before using a pointer.
 - After changes to pointers, casts or kernel calls, run the tests with a build that has `-fsanitize=address,undefined`, and `PYTHONMALLOC=malloc`.
 - The first docstring line of a class (`Name(...)`, then `--`) is its signature for `inspect`. Keep it in line with `__init__`.
 - The content modules cimport each other's types. This works because `contents/__init__.py` loads `content` first; do not import between them in Python at module level.

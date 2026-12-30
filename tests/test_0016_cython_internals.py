@@ -654,6 +654,19 @@ def test_contents_of_another_backend_are_refused():
             ak.transform(function, x)
 
 
+def test_broadcast_records_without_fields_keep_their_backend():
+    for array in (
+        ak.Array([{}, {}, {}]),
+        ak.Array([[{}], [{}, {}]]),
+        ak.to_regular(ak.Array([[{}, {}], [{}, {}]])),
+    ):
+        tracer = ak.Array(array.layout.to_typetracer(forget_length=True))
+        out = ak.isclose(tracer, 1)
+        assert out.layout.backend.name == "typetracer"
+        assert out.layout.form == ak.isclose(array, 1).layout.form
+        assert ak.isclose(out, 1).layout.backend.name == "typetracer"
+
+
 @pytest.mark.thread_unsafe(reason="starts its own threads")
 @pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
 def test_lengths_are_computed_from_many_threads():
@@ -692,10 +705,16 @@ def test_wrong_objects_do_not_crash():
         repr(record)
     record = ak.contents.RecordArray([ak.contents.NumpyArray(np.arange(3))], ["x"])
     record.contents.append(5)
+    tracer = ak.contents.RecordArray([ak.contents.EmptyArray()], ["x"]).to_typetracer()
+    tracer.contents.append(5)
+    union = layouts()[-1]
+    union.contents.append(5)
     for function in (
         lambda: record.minmax_depth,
         lambda: record[0:1],
         lambda: ak._do.recursively_apply(record, lambda layout, **kwargs: None),
+        lambda: ak._do.recursively_apply(tracer, lambda layout, **kwargs: None),
+        lambda: ak._do.recursively_apply(union, lambda layout, **kwargs: None),
     ):
         with pytest.raises((AttributeError, TypeError)):
             function()
@@ -865,6 +884,55 @@ def test_shape_of_a_buffer_is_changed():
     for x in (index, layout):
         with pytest.raises(IndexError):
             len(x)
+
+
+def test_dtype_of_a_buffer_is_changed():
+    values = np.array([0, 2, 3], dtype=np.int64)
+    data = values.copy()
+    index = ak.index.Index64(data)
+    numbers = ak.contents.NumpyArray(np.arange(100))
+    changed = ak.Array(ak.contents.ListOffsetArray(index, numbers))
+    lists = ak.Array(ak.contents.ListOffsetArray(ak.index.Index64(values), numbers))
+    with warnings.catch_warnings():
+        # deprecated since NumPy 2.5
+        warnings.simplefilter("ignore", DeprecationWarning)
+        data.dtype = np.int8
+    # pointers to int64 would read, and write, beyond the buffer
+    record = ak.contents.RecordArray([numbers], ["x"])
+    for x in (record._carry(index, True).index, index[:]):
+        assert type(x) is ak.index.Index64
+        assert x.data.dtype == np.dtype(np.int64)
+        assert x.data.tolist() == values.view(np.int8).tolist()
+    with pytest.raises(ValueError, match="cannot broadcast"):
+        lists + changed
+
+
+def test_materialize_of_a_subclass():
+    class Subclass(ak._nplikes.virtual.VirtualNDArray):
+        def materialize(self):
+            return np.arange(3)
+
+    unknown = ak._nplikes.shape.unknown_length
+    array = Subclass(Numpy.instance(), (unknown,), np.int64, lambda: None)
+    assert array.shape == (3,)
+    assert len(array) == 3
+
+
+def test_actions_can_copy_what_they_get():
+    copies = []
+
+    def action(layouts, **kwargs):
+        for value in kwargs.values():
+            copy.copy(value)
+            copy.deepcopy(value)
+        copies.append(copy.deepcopy(kwargs["depth_context"]))
+        assert copies[-1] == kwargs["depth_context"]
+
+    array = ak.with_named_axis(ak.Array([[1, 2], [3]]), ("x", "y"))
+    ak.transform(action, array)
+    ak.transform(action, array, array)
+    (named_axes,) = copies[-1].values()
+    assert "named_axis=[{'x': 0, 'y': 1}, {'x': 0, 'y': 1}]" in repr(named_axes)
 
 
 def test_virtual_array_is_loaded_while_it_is_copied():

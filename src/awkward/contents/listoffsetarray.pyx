@@ -242,6 +242,7 @@ cdef ListOffsetArray new_listoffsetarray(
     """ListOffsetArray(offsets, content, parameters=parameters) with valid arguments."""
     if parameters is not None and parameters.get("__array__") is not None:
         return ListOffsetArray(offsets, content, parameters=parameters)
+    assert offsets._nplike is content._backend.nplike
     cdef ListOffsetArray out = ListOffsetArray.__new__(ListOffsetArray)
     out._offsets = offsets
     out._content = content

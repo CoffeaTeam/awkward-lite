@@ -443,6 +443,13 @@ cdef class Step:
     def __call__(self):
         return broadcast_any(self)
 
+    # Python does not copy functions either
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
 
 cdef class Action:
     cdef tuple run(self, Step step):
@@ -787,6 +794,8 @@ cdef tuple broadcast_any_record(Step step):
                 None if first_record.tuple_like() else first_record.field_names(),
                 step.length,
                 parameters=p,
+                # records without fields have no contents to take it from
+                backend=step.backend,
             )
             for i, p in enumerate(parameters)
         ]

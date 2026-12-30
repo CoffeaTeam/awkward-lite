@@ -1139,13 +1139,7 @@ class NumpyArray(NumpyMeta, Content):
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 != depth:
             raise AxisError(f"axis={axis} exceeds the depth of this array ({depth})")
-        if not clip:
-            if self.length is unknown_length or target < self.length:
-                return self
-            else:
-                return self._pad_none(target, axis, depth, clip=True)
-        else:
-            return self._pad_none_axis0(target, clip=True)
+        return self._pad_none_axis0(target, clip)
 
     def _nbytes_part(self):
         return self.data.nbytes

@@ -1368,6 +1368,8 @@ class UnionArray(UnionMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._combinations_axis0(n, replacement, recordlookup, parameters)
         else:
+            if n != 1:
+                self._check_same_level(axis, depth)
             contents = []
             for content in self._contents:
                 contents.append(
@@ -1537,6 +1539,8 @@ class UnionArray(UnionMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         else:
+            if clip:
+                self._check_same_level(axis, depth, target)
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))

@@ -370,7 +370,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
         if valid_when == self._valid_when:
             return self._mask.raw(self._backend.nplike) != 0
         else:
-            return self._mask.raw(self._backend.nplike) != 1
+            return self._mask.raw(self._backend.nplike) == 0
 
     def _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
@@ -398,7 +398,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             where += self.length
         if self._backend.nplike.known_data and not 0 <= where < self.length:
             raise ak._errors.index_error(self, where)
-        if self._mask[where] == self._valid_when:
+        if (self._mask[where] != 0) == self._valid_when:
             return self._content._getitem_at(where)
         else:
             return None

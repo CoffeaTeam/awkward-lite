@@ -902,6 +902,8 @@ class RecordArray(RecordMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._combinations_axis0(n, replacement, recordlookup, parameters)
         else:
+            if n != 1:
+                self._check_same_level(axis, depth)
             contents = []
             for content in self._contents:
                 contents.append(
@@ -1090,6 +1092,8 @@ class RecordArray(RecordMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         else:
+            if clip:
+                self._check_same_level(axis, depth, target)
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))
@@ -1149,7 +1153,10 @@ class RecordArray(RecordMeta[Content], Content):
         )
 
     def _to_backend_array(self, allow_missing, backend):
-        contents = [x._to_backend_array(allow_missing, backend) for x in self._contents]
+        contents = [
+            self.content(i)._to_backend_array(allow_missing, backend)
+            for i in range(len(self._contents))
+        ]
         if any(len(x.shape) != 1 for x in contents):
             raise ValueError(f"cannot convert {self} into np.ndarray")
 

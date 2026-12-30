@@ -59,12 +59,12 @@ def _calculate_regulararray_length(
         length_of_content = content.length
     else:
         length_of_content = ak._util.maybe_length_of(content)
-    if length_of_content is unknown_length or size is unknown_length:
-        length = unknown_length
-    elif size != 0:
-        length = content.length // size  # floor division
-    else:
+    if size is not unknown_length and size == 0:
         length = zeros_length
+    elif length_of_content is unknown_length or size is unknown_length:
+        length = unknown_length
+    else:
+        length = content.length // size  # floor division
 
     return length
 

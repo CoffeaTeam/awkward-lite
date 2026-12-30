@@ -144,6 +144,10 @@ def combinations(
 
 
 def is_unique(layout, axis: Integral | None = None) -> bool:
+    if not (axis == -1 or axis is None):
+        raise AxisError(
+            f"is_unique expects axis 'None' or '-1', got axis={axis} that is not supported yet"
+        )
     negaxis = axis if axis is None else -axis
     starts = ak.index.Index64.zeros(1, nplike=layout._backend.nplike)
     offsets = ak.index.Index64([0, layout.length], nplike=layout.backend.nplike)

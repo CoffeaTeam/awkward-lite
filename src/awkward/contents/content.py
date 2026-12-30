@@ -56,6 +56,7 @@ from awkward._typing import (
     TypedDict,
 )
 from awkward._util import UNSET
+from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 from awkward.index import Index, Index64
 
@@ -1056,6 +1057,24 @@ class Content(Meta):
 
         return ak.contents.IndexedOptionArray.simplified(index, self)
 
+    def _check_same_level(self, axis, depth, target=None):
+        # A negative axis can be at the level of this node for some of its contents.
+        # The node only needs them to be long enough, if their length is the target.
+        for content in self._contents:
+            posaxis = maybe_posaxis(content, axis, depth)
+            length = self.length if self.is_record else content.length
+            if (
+                posaxis is not None
+                and posaxis + 1 == depth
+                and (
+                    target is None or (length is not unknown_length and target < length)
+                )
+            ):
+                raise AxisError(
+                    f"axis={axis} implies different levels in the contents of a record "
+                    "or union that would give them different lengths, which is impossible"
+                )
+
     def _pad_none(self, target: int, axis: int, depth: int, clip: bool) -> Content:
         raise NotImplementedError
 
@@ -1330,7 +1349,8 @@ class Content(Meta):
         else:
             parameters = copy.copy(self._parameters)
         parameters[key] = value
-        out._parameters = parameters
+        # this also checks whether the layout can have the parameter
+        out._init(parameters, self._backend)
 
         return out
 

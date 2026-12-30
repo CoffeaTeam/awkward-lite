@@ -1468,7 +1468,13 @@ class ListArray(ListMeta[Content], Content):
                 # TODO: Replace the kernel call with below code once typtracer supports '-'
                 # min_ = self._backend.nplike.min(self._stops.data - self._starts.data)
                 if min_ is not unknown_length and target < min_:
-                    return self
+                    # the type must not depend on the lengths of the lists
+                    return ak.contents.ListArray(
+                        self._starts,
+                        self._stops,
+                        ak.contents.UnmaskedArray.simplified(self._content),
+                        parameters=self._parameters,
+                    )
                 else:
                     _tolength = ak.index.Index64.empty(1, self._backend.nplike)
                     assert (

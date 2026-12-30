@@ -547,9 +547,7 @@ class ListArray(ListMeta[Content], Content):
 
         carrylen = None
         if is_jagged_bool(slicecontent):
-            # missing values are passed through, also without an element to select
-            if not slicecontent.is_option:
-                self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
+            self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
             lists = normalise_jagged_bool(slicestarts, slicestops, slicecontent)
             slicestarts, slicestops = lists.starts, lists.stops
             slicecontent = lists.content

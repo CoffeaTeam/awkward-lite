@@ -74,17 +74,21 @@ def test_masks_of_wrong_length():
         (jagged, (slice(None), np.array([True, False]))),
         (jagged, ak.Array([[True, False], [], [True, True]])),
         (jagged, ak.Array([[True, False, True], [True], [True, True]])),
+        (flat, ak.Array([True, None])),
+        (regular, (slice(None), ak.Array([True, None]))),
+        (jagged, ak.Array([[False, True, True], [None], [None, True]])),
+        (jagged, ak.Array([[False, None], [], [None, True]])),
     ):
         with pytest.raises(IndexError):
             ak.Array(array)[where]
 
-    # an empty array selects nothing, and None is passed through
+    # an empty array selects nothing, as in NumPy, and None is passed through
     assert flat[np.array([], dtype=np.bool_)].to_list() == []
-    assert flat[ak.Array([True, None])].to_list() == [1, None]
-    assert jagged[ak.Array([[False, True, True], [None], [None]])].to_list() == [
-        [2, 3],
-        [None],
-        [None],
+    assert flat[ak.Array([True, None, False])].to_list() == [1, None]
+    assert jagged[ak.Array([[False, True, None], [], None])].to_list() == [
+        [2, None],
+        [],
+        None,
     ]
 
 

@@ -476,7 +476,7 @@ class Content(Meta):
             return self._getitem_next_missing_jagged(head, tail, advanced, self)
 
         if isinstance(head.content, ak.contents.NumpyArray):
-            headcontent = Index64(head.content.data)
+            headcontent = Index64(head.content.data, metadata=head.index.metadata)
             nextcontent = self._getitem_next(headcontent, tail, advanced)
         else:
             nextcontent = self._getitem_next(head.content, tail, advanced)

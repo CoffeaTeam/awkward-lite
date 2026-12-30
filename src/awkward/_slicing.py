@@ -291,7 +291,10 @@ def normalise_item(item, backend: Backend) -> SliceItem:
         if isinstance(out, ak.contents.NumpyArray):
             return out.to_backend(backend).data
         elif out.is_option and out.content.is_numpy:
-            return _normalise_item_bool_to_int(out, backend)
+            nextout = _normalise_item_bool_to_int(out, backend)
+            if is_jagged_bool(out):
+                nextout.index.metadata["mask_length"] = out.length
+            return nextout
         else:
             return out.to_backend(backend)
 

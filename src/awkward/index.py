@@ -42,6 +42,16 @@ def _form_to_zero_length(form: str) -> Index:
 class Index:
     _expected_dtype: DType | None = None
 
+    def __new__(cls, data=None, *args, **kwargs):
+        if cls is Index:
+            # Usually, the dtype is known here. Changing the class in `__init__` stops
+            # all threads of free-threaded Python.
+            dtype = getattr(data, "dtype", None)
+            if isinstance(dtype, np.dtype) and dtype.isnative:
+                key = (dtype.kind, dtype.itemsize)
+                return object.__new__(_dtype_key_to_index_cls.get(key, Index))
+        return object.__new__(cls)
+
     def __init__(
         self,
         data,

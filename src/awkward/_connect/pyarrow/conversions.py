@@ -119,6 +119,19 @@ def revertable(modified, original):
 def popbuffers_finalize(
     out, array, validbits, awkwardarrow_type, generate_bitmasks, fix_offsets=True
 ):
+    # Arrow has elements for missing values, but an unknown type cannot have elements.
+    # So the lists and records of it can be too short if all of them are missing.
+    start = array.offset if fix_offsets else 0
+    if len(out) < start + len(array) and array.null_count == len(array):
+        return revertable(
+            ak.contents.IndexedOptionArray.simplified(
+                ak.index.Index64(numpy.full(len(array), -1, dtype=np.int64)),
+                out,
+                parameters=mask_parameters(awkwardarrow_type),
+            ),
+            out,
+        )
+
     # Every buffer from Arrow must be offsets-corrected.
     if fix_offsets and (array.offset != 0 or len(array) != len(out)):
         out = out[array.offset : array.offset + len(array)]
@@ -449,7 +462,7 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
         out = ak.contents.RecordArray(
             contents,
             keys,
-            length=len(paarray),
+            length=min([len(paarray), *(len(x) for x in contents)]),
             parameters=node_parameters(awkwardarrow_type),
         )
         return popbuffers_finalize(

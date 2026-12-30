@@ -35,6 +35,28 @@ def test_nulls():
         assert ak.from_arrow(pa.nulls(3, type_)).to_list() == [None, None, None]
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        ak.contents.RegularArray(ak.contents.EmptyArray(), 2),
+        ak.contents.RegularArray(
+            ak.contents.RegularArray(ak.contents.EmptyArray(), 2), 1
+        ),
+        ak.contents.RecordArray(
+            [ak.contents.RegularArray(ak.contents.EmptyArray(), 2)], ["x"]
+        ),
+    ],
+)
+def test_only_missing_values_of_unknown_type(content):
+    index = ak.index.Index64(np.array([-1, -1, -1]))
+    array = ak.Array(ak.contents.IndexedOptionArray(index, content))
+    arrow = ak.to_arrow(array)
+    for x, length in ((arrow, 3), (arrow[1:], 2)):
+        result = ak.from_arrow(x)
+        assert result.to_list() == [None] * length
+        assert result.type.content == array.type.content
+
+
 def test_masked_regular_array():
     content = ak.contents.RegularArray(ak.contents.NumpyArray(np.arange(8)), 2)
     mask = ak.index.Index8(np.array([1, 0, 1]))

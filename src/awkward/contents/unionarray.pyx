@@ -15,7 +15,7 @@ from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.unmaskedarray cimport UnmaskedArray
-from awkward.index cimport INDEX8, INDEX_32_OR_64, Index, Index64, Index8
+from awkward.index cimport Index, Index32, Index64, Index8, IndexU32
 
 import copy
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
@@ -127,12 +127,12 @@ cdef class UnionArray(Content):
         return Content.set_state(self, state)
 
     def __init__(self, tags, index, contents, *, parameters=None):
-        if not (isinstance(tags, Index) and (<Index>tags).tag == INDEX8):
+        if not isinstance(tags, Index8):
             raise TypeError(
                 f"{type(self).__name__} 'tags' must be an Index with dtype=int8, not {tags!r}"
             )
 
-        if not (isinstance(index, Index) and (<Index>index).tag & INDEX_32_OR_64):
+        if not isinstance(index, (Index64, Index32, IndexU32)):
             raise TypeError(
                 f"{type(self).__name__} 'index' must be an Index with dtype in (int32, uint32, int64), "
                 f"not {index!r}"

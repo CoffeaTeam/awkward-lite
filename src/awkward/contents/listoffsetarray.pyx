@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching, check_signals
+cimport numpy as cnp
+
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_LIST, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
@@ -15,10 +17,11 @@ from awkward.contents.recordarray cimport RecordArray
 from awkward.contents.regulararray cimport RegularArray
 from awkward.contents.unionarray cimport UnionArray
 from awkward.index cimport (
-    INDEX_32_OR_64,
     Index,
+    Index32,
     Index64,
     Index8,
+    IndexU32,
     first_of,
     last_of,
 )
@@ -153,9 +156,7 @@ cdef class ListOffsetArray(Content):
         return Content.set_state(self, state)
 
     def __init__(self, offsets, content, *, parameters=None):
-        if not (
-            isinstance(offsets, Index) and (<Index>offsets).tag & INDEX_32_OR_64
-        ):
+        if not isinstance(offsets, (Index64, Index32, IndexU32)):
             raise TypeError(
                 f"{type(self).__name__} 'offsets' must be an Index with dtype in (int32, uint32, int64), "
                 f"not {offsets!r}"
@@ -1886,13 +1887,13 @@ cdef class ListOffsetArray(Content):
     ) -> Content | None:
         if self._backend.known_data:
             offsetsmin = first_of(self._offsets)
-            offsets = (
-                self._offsets
-                if offsetsmin == 0
-                else Index(
+            if offsetsmin == 0 and type(self._offsets._data) is cnp.ndarray:
+                # shared with the result, which saves a copy
+                offsets = self._offsets
+            else:
+                offsets = Index(
                     self._offsets._data - offsetsmin, nplike=self._backend.nplike
                 )
-            )
             content = self._content[offsetsmin : last_of(self._offsets)]
         else:
             self._touch_data(recursive=False)

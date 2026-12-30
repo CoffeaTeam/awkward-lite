@@ -81,7 +81,7 @@ The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file.
 - Compiled functions that call themselves crash when they run out of stack. Layouts and forms are limited to `MAX_NESTING` levels for that reason; recursion on anything else needs its own limit.
 - `auto_pickle` is off: a class that can be pickled needs a `__reduce__`.
 - `binding` is off, so that `Index64.to64(5)` raises a TypeError and does not crash. Functions that get attributes, for example from `functools.wraps`, need `binding=True`, as in `_connect/numpy.pyx`.
-- Buffers come from users: they can be misaligned, read-only, byte-swapped or change their shape and dtype. Look at the type and the flags of the array itself (`Index.tag` and `real` are from the time when it was made) before using a pointer.
+- Buffers come from users: they can be misaligned, read-only, byte-swapped or change their shape and dtype. Look at the type and the flags of the array itself (`class_of` in `index.pyx`) before using a pointer.
 - After changes to pointers, casts or kernel calls, run the tests with a build that has `-fsanitize=address,undefined`, and `PYTHONMALLOC=malloc`.
 - The first docstring line of a class (`Name(...)`, then `--`) is its signature for `inspect`. Keep it in line with `__init__`.
 - The content modules cimport each other's types. This works because `contents/__init__.py` loads `content` first; do not import between them in Python at module level.

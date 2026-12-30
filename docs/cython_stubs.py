@@ -106,6 +106,9 @@ def stub(source):
         elif line.startswith('    """') and lines[i + 1] == "--":
             # the first line has the signature of an extension type for `inspect`
             out[i:after] = ['    """', "", *lines[i + 2 : after]]
+        elif line.lstrip().startswith("@") and C_ONLY.match(lines[after]):
+            # the decorator of a C function
+            pass
         elif (
             line.lstrip().startswith(('"""', "@"))
             or re.match(r"^(import|from) ", line)

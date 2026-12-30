@@ -6,8 +6,6 @@ from awkward.contents.content cimport Content
 
 cdef class NumpyArray(Content):
     cdef readonly object _data
-    # is the data a plain numpy.ndarray?
-    cdef bint real
 
 
 cdef NumpyArray new_numpyarray(object data, object parameters, Backend backend)

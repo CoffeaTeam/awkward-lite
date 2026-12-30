@@ -16,7 +16,7 @@ from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.recordarray cimport RecordArray
 from awkward.contents.unionarray cimport UnionArray
 from awkward.contents.unmaskedarray cimport UnmaskedArray
-from awkward.index cimport INDEX_32_OR_64, Index, Index64, empty_index64
+from awkward.index cimport Index, Index32, Index64, IndexU32
 
 import copy
 from collections.abc import MutableMapping, Sequence
@@ -124,7 +124,7 @@ cdef class IndexedArray(Content):
         return Content.set_state(self, state)
 
     def __init__(self, index, content, *, parameters=None):
-        if not (isinstance(index, Index) and (<Index>index).tag & INDEX_32_OR_64):
+        if not isinstance(index, (Index64, Index32, IndexU32)):
             raise TypeError(
                 f"{type(self).__name__} 'index' must be an Index with dtype in (int32, uint32, int64), "
                 f"not {index!r}"
@@ -384,7 +384,7 @@ cdef class IndexedArray(Content):
                 f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
             )
 
-        nextcarry = empty_index64(self.length_(), self._backend.nplike)
+        nextcarry = Index64.empty(self.length_(), self._backend.nplike)
         assert (
             nextcarry._nplike is self._backend.nplike
             and self._index._nplike is self._backend.nplike
@@ -424,7 +424,7 @@ cdef class IndexedArray(Content):
         ):
             _nexthead, _nexttail = head_tail(tail)
 
-            nextcarry = empty_index64(self._index.length_(), self._backend.nplike)
+            nextcarry = Index64.empty(self._index.length_(), self._backend.nplike)
             assert (
                 nextcarry._nplike is self._backend.nplike
                 and self._index._nplike is self._backend.nplike

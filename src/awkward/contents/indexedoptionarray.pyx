@@ -17,7 +17,7 @@ from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.regulararray cimport RegularArray
 from awkward.contents.unionarray cimport UnionArray
 from awkward.contents.unmaskedarray cimport UnmaskedArray
-from awkward.index cimport INDEX32, INDEX64, Index, Index64, Index8
+from awkward.index cimport Index, Index32, Index64, Index8
 
 import copy
 from collections.abc import MutableMapping, Sequence
@@ -123,7 +123,7 @@ cdef class IndexedOptionArray(Content):
         return Content.set_state(self, state)
 
     def __init__(self, index, content, *, parameters=None):
-        if not (isinstance(index, Index) and (<Index>index).tag & (INDEX32 | INDEX64)):
+        if not isinstance(index, (Index64, Index32)):
             raise TypeError(
                 f"{type(self).__name__} 'index' must be an Index with dtype in (int32, int64), "
                 f"not {index!r}"

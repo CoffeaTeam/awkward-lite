@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import abc
 import collections
 import copy
 import gc
@@ -275,26 +274,14 @@ def test_kernels_do_not_truncate_floats():
 
 
 @pytest.mark.parametrize("dtype", [np.int64, np.longlong, np.int32])
-def test_contents_refuse_an_index_with_swapped_bytes(dtype):
-    # kernels would read it as other numbers
-    index = ak.index.Index(np.array([0, 2, 3]).astype(np.dtype(dtype).newbyteorder()))
-    assert index.data.tolist() == [0, 2, 3]
+def test_index_converts_swapped_bytes(dtype):
+    # kernels would read them as other numbers
+    data = np.array([0, 2, 3], dtype).astype(np.dtype(dtype).newbyteorder())
+    index = ak.index.Index(data)
+    assert index.dtype.isnative
+    assert type(index) is type(ak.index.Index(np.array([0, 2, 3], dtype)))
     content = ak.contents.NumpyArray(np.arange(3))
-    with pytest.raises(TypeError, match="must be an Index with dtype in"):
-        ak.contents.ListOffsetArray(index, content)
-    with pytest.raises(TypeError, match="must be an Index with dtype in"):
-        ak.contents.IndexedArray(index, content)
-    assert ak.contents.ListOffsetArray(index[:], content).to_list() == [[0, 1], [2]]
-
-
-def test_python_subclass_of_index():
-    class PythonIndex(ak.index.Index, metaclass=abc.ABCMeta):
-        pass
-
-    content = ak.contents.NumpyArray(np.arange(3))
-    for index in (PythonIndex(np.array([0, 2, 3])), PythonIndex(np.arange(9))[:3]):
-        layout = ak.contents.ListOffsetArray(index, content)
-        assert layout.length == 2
+    assert ak.contents.ListOffsetArray(index, content).to_list() == [[0, 1], [2]]
 
 
 def test_forms_are_in_the_modules_that_old_pickles_name():
@@ -599,6 +586,31 @@ def test_index_initialized_twice():
     assert index.length == 5
 
 
+def test_python_subclasses_of_index():
+    class NoType(ak.index.Index):
+        pass
+
+    # it cannot become an Index64, because its objects have a `__dict__`
+    with pytest.raises(TypeError, match="layout differs"):
+        NoType(np.array([0, 2, 3]))
+
+    class Offsets(ak.index.Index64):
+        pass
+
+    content = ak.contents.NumpyArray(np.arange(3))
+    offsets = Offsets(np.array([0, 2, 3]))
+    assert type(offsets[1:]) is Offsets
+    assert ak.contents.ListOffsetArray(offsets, content).to_list() == [[0, 1], [2]]
+    stops = ak.index.Index64(np.array([2, 3]))
+    assert ak.contents.ListArray(offsets[:-1], stops, content).to_list() == [
+        [0, 1],
+        [2],
+    ]
+    assert ak.contents.ListArray(stops, offsets[1:], content).to_list() == [[], []]
+    with pytest.raises(TypeError, match="same dtype"):
+        ak.contents.ListArray(offsets, ak.index.Index32(np.array([2, 3, 3])), content)
+
+
 def test_python_subclass_of_index_with_dtype_and_constructor():
     class Subclass(ak.index.Index):
         _expected_dtype = np.dtype(np.int32)
@@ -611,6 +623,16 @@ def test_python_subclass_of_index_with_dtype_and_constructor():
     assert index.dtype == np.dtype(np.int32)
     assert index[1:].name == "x"
     assert index[1:].data.tolist() == [1, 2]
+
+
+def test_results_do_not_keep_virtual_offsets():
+    form, length, container = ak.to_buffers(ak.Array([[1.5], [None], [], [2.5]]))
+    lazy = {k: (lambda v=v: v) for k, v in container.items()}
+    array = ak.from_buffers(form, length, lazy)
+    out = ak.fill_none(array, 0)
+    assert type(out.layout.offsets.data) is np.ndarray
+    # it could not be loaded again if it had both lazy and loaded buffers
+    assert ak.from_buffers(*ak.to_buffers(out)).to_list() == [[1.5], [0], [], [2.5]]
 
 
 def test_patched_materialize(monkeypatch):

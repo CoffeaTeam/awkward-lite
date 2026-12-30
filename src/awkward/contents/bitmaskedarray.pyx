@@ -10,7 +10,7 @@ from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content, copy_context, LazyLengthContent
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
-from awkward.index cimport INDEXU8, Index, Index64, Index8, IndexU8
+from awkward.index cimport Index, Index64, Index8, IndexU8
 
 import copy
 import json
@@ -167,7 +167,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         *,
         parameters=None,
     ):
-        if not (isinstance(mask, Index) and (<Index>mask).tag == INDEXU8):
+        if not isinstance(mask, IndexU8):
             raise TypeError(
                 f"{type(self).__name__} 'mask' must be an Index with dtype=uint8, not {mask!r}"
             )

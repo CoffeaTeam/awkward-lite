@@ -12,7 +12,7 @@ from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.regulararray cimport RegularArray
-from awkward.index cimport INDEX8, Index, Index64, Index8, IndexU8
+from awkward.index cimport Index, Index64, Index8, IndexU8
 
 import copy
 import json
@@ -128,7 +128,7 @@ cdef class ByteMaskedArray(Content):
         return Content.set_state(self, state)
 
     def __init__(self, mask, content, valid_when, *, parameters=None):
-        if not (isinstance(mask, Index) and (<Index>mask).tag == INDEX8):
+        if not isinstance(mask, Index8):
             raise TypeError(
                 f"{type(self).__name__} 'mask' must be an Index with dtype=int8, not {mask!r}"
             )

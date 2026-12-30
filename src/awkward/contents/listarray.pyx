@@ -19,7 +19,6 @@ from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.regulararray cimport RegularArray
 from awkward.index cimport (
-    INDEX_32_OR_64,
     Index,
     Index32,
     Index64,
@@ -150,12 +149,15 @@ cdef class ListArray(Content):
         return Content.set_state(self, state)
 
     def __init__(self, starts, stops, content, *, parameters=None):
-        if not (isinstance(starts, Index) and (<Index>starts).tag & INDEX_32_OR_64):
+        if not isinstance(starts, (Index64, Index32, IndexU32)):
             raise TypeError(
                 f"{type(self).__name__} 'starts' must be an Index with dtype in (int32, uint32, int64), "
                 f"not {starts!r}"
             )
-        if not (isinstance(stops, Index) and (<Index>starts).tag == (<Index>stops).tag):
+        if not (
+            type(stops) is type(starts)
+            or (isinstance(stops, Index) and starts.dtype == stops.dtype)
+        ):
             raise TypeError(
                 f"{type(self).__name__} 'stops' must be an Index with the same dtype as 'starts' ({starts.dtype!r}), "
                 f"not {stops!r}"

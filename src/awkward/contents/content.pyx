@@ -29,7 +29,7 @@ from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.recordarray cimport RecordArray
 from awkward.contents.regulararray cimport RegularArray, new_regulararray
-from awkward.index cimport Index, Index64, empty_index64
+from awkward.index cimport Index, Index64
 
 import copy
 import math
@@ -481,9 +481,9 @@ cdef class Content(Meta):
                 f"cannot fit masked jagged slice with length {index.length} into {type(that).__name__} of size {content.length}",
             )
 
-        outputmask = empty_index64(index.length, self._backend.nplike)
-        starts = empty_index64(index.length, self._backend.nplike)
-        stops = empty_index64(index.length, self._backend.nplike)
+        outputmask = Index64.empty(index.length, self._backend.nplike)
+        starts = Index64.empty(index.length, self._backend.nplike)
+        stops = Index64.empty(index.length, self._backend.nplike)
 
         assert (
             index.nplike is self._backend.nplike
@@ -787,7 +787,7 @@ cdef class Content(Meta):
 
         elif isinstance(where, EmptyArray):
             return self._carry(
-                empty_index64(0, self._backend.nplike),
+                Index64.empty(0, self._backend.nplike),
                 allow_lazy=True,
             )
 
@@ -813,7 +813,7 @@ cdef class Content(Meta):
 
             elif len(where) == 0:
                 return self._carry(
-                    empty_index64(0, self._backend.nplike),
+                    Index64.empty(0, self._backend.nplike),
                     allow_lazy=True,
                 )
             # Normally we would be worried about np.array et al. being treated
@@ -895,7 +895,7 @@ cdef class Content(Meta):
 
     def _local_index_axis0(self) -> NumpyArray:
         cdef Index localindex
-        localindex = empty_index64(self.length_(), self._backend.nplike)
+        localindex = Index64.empty(self.length_(), self._backend.nplike)
         self._backend.maybe_kernel_error(
             kernels.awkward_localindex(
                 self._backend,

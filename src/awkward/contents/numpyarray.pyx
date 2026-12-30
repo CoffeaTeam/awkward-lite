@@ -152,7 +152,6 @@ cdef NumpyArray trusted_numpyarray(object data, object parameters, Backend backe
     """The same for a buffer that has been the data of a NumpyArray."""
     cdef NumpyArray out = NumpyArray.__new__(NumpyArray)
     out._data = data
-    out.real = type(data) is cnp.ndarray
     out._parameters = parameters
     out._backend = backend
     return out
@@ -225,7 +224,7 @@ cdef class NumpyArray(Content):
 
     cdef Py_ssize_t leaf_ndim(self) except -1:
         # ndim is known even when a virtual buffer's shape needs materialization.
-        if self.real:
+        if type(self._data) is cnp.ndarray:
             return cnp.PyArray_NDIM(<cnp.ndarray>self._data)
         else:
             return self._data.ndim
@@ -235,7 +234,6 @@ cdef class NumpyArray(Content):
 
     cdef int set_state(self, dict state) except -1:
         self._data = state["_data"]
-        self.real = type(self._data) is cnp.ndarray
         return Content.set_state(self, state)
 
     def __init__(self, data: ArrayLike, *, parameters=None, backend=None):
@@ -243,11 +241,10 @@ cdef class NumpyArray(Content):
             backend = backend_of_obj(data, default=NumpyBackend.instance())
 
         self._data = backend.nplike.asarray(data)
-        self.real = type(self._data) is cnp.ndarray
 
         # booleans and common numbers are allowed
         if not (
-            self.real
+            type(self._data) is cnp.ndarray
             and cnp.PyArray_TYPE(<cnp.ndarray>self._data) <= cnp.NPY_DOUBLE
             and cnp.PyArray_ISNOTSWAPPED(<cnp.ndarray>self._data)
         ):
@@ -373,13 +370,15 @@ cdef class NumpyArray(Content):
             self._data.touch_shape()
 
     cdef object length_(self):
-        if self.real:
+        if type(self._data) is cnp.ndarray:
             return first_dimension(<cnp.ndarray>self._data)
         else:
             return self._data.shape[0]
 
     cdef object maybe_length(self):
-        return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
+        if type(self._data) is cnp.ndarray:
+            return self.length_()
+        return ak._util.maybe_shape_of(self._data)[0]
 
     def __repr__(self):
         return self._repr("", "", "")

@@ -24,14 +24,8 @@ from awkward._nplikes.virtual import VirtualNDArray
 from awkward._typing import Any, DType, Final, Self, cast
 
 np: Final = NumpyMetadata.instance()
-numpy: Final = Numpy.instance()
-typetracer: Final = TypeTracer.instance()
-# where `int64` is `longlong` (Windows, 32 bit) there is nothing to convert
-_longlong_num: Final[int] = (
-    -1
-    if np.dtype(np.longlong).num == np.dtype(np.int64).num
-    else np.dtype(np.longlong).num
-)
+cdef object numpy = Numpy.instance()
+cdef object typetracer = TypeTracer.instance()
 
 
 _dtype_to_form: Final[dict[DType, str]] = {
@@ -53,163 +47,73 @@ def _form_to_zero_length(form: str) -> Index:
     return Index(numpy.zeros(0, dtype=dtype))
 
 
-cdef extern from "Python.h":
-    void Py_SET_TYPE(object, type)
-
-
-# by kind and width rather than by dtype, because `int64` and `longlong` compare
-# (and hash) equal, and rather than by `dtype.num`, because the same width has
-# different numbers across platforms (`int32` is NPY_INT or NPY_LONG)
-cdef dict dtype_to_tag = {
-    ("i", 1): INDEX8,
-    ("u", 1): INDEXU8,
-    ("i", 4): INDEX32,
-    ("u", 4): INDEXU32,
-    ("i", 8): INDEX64,
-}
-
-
-cdef int tag_of(object dtype) except -1:
-    try:
-        return dtype_to_tag[dtype.kind, dtype.itemsize]
-    except KeyError:
-        raise TypeError(
-            "Index data must be int8, uint8, int32, uint32, int64, not " + repr(dtype)
-        ) from None
-
-
-cdef int tag_of_array(cnp.ndarray data) noexcept:
-    """The tag of an array that needs no conversion to be the data of an Index, or 0."""
-    if cnp.PyArray_NDIM(data) != 1 or not cnp.PyArray_ISCARRAY_RO(data):
-        return 0
-    cdef int num = cnp.PyArray_TYPE(data)
+cdef type class_of(object data, object nplike):
+    """
+    The subclass of Index for data that needs no conversion, or None. Look at the data
+    again before using a pointer: users can change the shape and dtype of their arrays.
+    """
+    cdef int num
+    if (
+        nplike is numpy
+        and type(data) is cnp.ndarray
+        and cnp.PyArray_NDIM(<cnp.ndarray>data) == 1
+        # contiguous, aligned and native
+        and cnp.PyArray_ISCARRAY_RO(<cnp.ndarray>data)
+    ):
+        num = cnp.PyArray_TYPE(<cnp.ndarray>data)
+    elif (
+        nplike is typetracer
+        and type(data) is TypeTracerArray
+        and len((<TypeTracerArray>data)._shape) == 1
+        and (<TypeTracerArray>data)._dtype.isnative
+    ):
+        num = (<TypeTracerArray>data)._dtype.num
+    else:
+        return None
     if num == cnp.NPY_INT64:
-        return INDEX64
-    elif num == cnp.NPY_INT8:
-        return INDEX8
-    elif num == cnp.NPY_INT32:
-        return INDEX32
-    elif num == cnp.NPY_UINT32:
-        return INDEXU32
-    elif num == cnp.NPY_UINT8:
-        return INDEXU8
-    else:
-        return 0
-
-
-cdef int tag_of_tracer(TypeTracerArray data) except -1:
-    """The same for a typetracer array"""
-    if len(data._shape) != 1:
-        return 0
-    dtype = data._dtype
-    if not dtype.isnative or dtype.num == _longlong_num:
-        return 0
-    return dtype_to_tag.get((dtype.kind, dtype.itemsize), 0)
-
-
-cdef type class_of(int tag):
-    if tag == INDEX64:
         return Index64
-    elif tag == INDEX8:
+    elif num == cnp.NPY_INT8:
         return Index8
-    elif tag == INDEX32:
+    elif num == cnp.NPY_INT32:
         return Index32
-    elif tag == INDEXU32:
+    elif num == cnp.NPY_UINT32:
         return IndexU32
-    else:
+    elif num == cnp.NPY_UINT8:
         return IndexU8
-
-
-cdef Index new_index(object data, object nplike):
-    """`Index(data, nplike=nplike)` for data that comes from an Index or a kernel."""
-    cdef int tag = tag_of_array(<cnp.ndarray>data) if type(data) is cnp.ndarray else 0
-    if tag == 0:
-        return Index(data, nplike=nplike)
-    cdef type cls = class_of(tag)
-    cdef Index out = <Index>cls.__new__(cls)
-    out._data = data
-    out._nplike = nplike
-    out.real = True
-    return out
-
-
-cdef Index64 empty_index64(object length, object nplike):
-    """`Index64.empty(length, nplike)`"""
-    cdef Index64 out
-    cdef cnp.npy_intp size
-    if nplike is numpy and type(length) is int:
-        size = length
-        out = <Index64>Index64.__new__(Index64)
-        out._data = cnp.PyArray_EMPTY(1, &size, cnp.NPY_INT64, 0)
-        out._nplike = nplike
-        out.real = True
-        return out
-    return new_index(nplike.empty(length, dtype=np.int64), nplike)
+    else:
+        return None
 
 
 cdef bint same_index(Index a, Index b) except -1:
     """Do two Indexes of the same nplike have equal values?"""
-    if a is b or a._data is b._data:
+    if a._data is b._data:
         return True
+    cdef type cls = class_of(a._data, numpy)
     cdef cnp.ndarray x, y
-    cdef int tag
-    if a.real and b.real:
+    if cls is not None and cls is class_of(b._data, numpy):
         x, y = a._data, b._data
-        tag = tag_of_array(x)
-        if tag != 0 and tag == tag_of_array(y):
-            return (
-                cnp.PyArray_NBYTES(x) == cnp.PyArray_NBYTES(y)
-                and memcmp(
-                    cnp.PyArray_DATA(x), cnp.PyArray_DATA(y), cnp.PyArray_NBYTES(x)
-                )
-                == 0
-            )
+        return (
+            cnp.PyArray_NBYTES(x) == cnp.PyArray_NBYTES(y)
+            and memcmp(cnp.PyArray_DATA(x), cnp.PyArray_DATA(y), cnp.PyArray_NBYTES(x))
+            == 0
+        )
     return a._nplike.array_equal(a._data, b._data)
 
 
-cdef bint has_int64(Index self) except -1:
-    """
-    Can the data be read through a pointer to int64? The tag is not enough: users can
-    give us memory that is not aligned, and change the dtype of their array later.
-    """
-    return self.real and tag_of_array(<cnp.ndarray>self._data) == INDEX64
-
-
 cdef object first_of(Index self):
-    """`self[0]`"""
-    if has_int64(self) and cnp.PyArray_SIZE(<cnp.ndarray>self._data) > 0:
+    """`self[0]`, as a Python integer"""
+    if class_of(self._data, numpy) is Index64 and self.length_() > 0:
         return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[0]
     return self[0]
 
 
 cdef object last_of(Index self):
-    """`self[-1]`"""
-    cdef cnp.npy_intp length
-    if has_int64(self):
-        length = cnp.PyArray_SIZE(<cnp.ndarray>self._data)
-        if length > 0:
-            return (<cnp.npy_int64*>cnp.PyArray_DATA(<cnp.ndarray>self._data))[
-                length - 1
-            ]
+    """`self[-1]`, as a Python integer"""
+    cdef cnp.ndarray data
+    if class_of(self._data, numpy) is Index64 and self.length_() > 0:
+        data = <cnp.ndarray>self._data
+        return (<cnp.npy_int64*>cnp.PyArray_DATA(data))[cnp.PyArray_DIM(data, 0) - 1]
     return self[-1]
-
-
-cdef Index new_like(Index self, object data):
-    """An Index of the same type, for a contiguous part of the data."""
-    cls = type(self)
-    if (
-        # a Python subclass can have an `__init__`
-        cls is not class_of(self.tag)
-        # the array may have been given another shape or dtype
-        or tag_of_array(<cnp.ndarray>data) != self.tag
-    ):
-        return cls(data, metadata=self._metadata, nplike=self._nplike)
-    cdef Index out = <Index>cls.__new__(cls)
-    out._data = data
-    out._nplike = self._nplike
-    out._metadata = self._metadata
-    out.real = True
-    return out
 
 
 cdef class Index:
@@ -228,8 +132,6 @@ cdef class Index:
         nplike: NumpyLike | None = None,
     ):
         assert not isinstance(data, Index)
-        cdef int tag = 0
-        cdef bint native = True
         if nplike is None:
             self._nplike = cast(
                 "NumpyLike[ArrayLike]", nplike_of_obj(data, default=numpy)
@@ -241,56 +143,58 @@ cdef class Index:
             raise TypeError("Index metadata must be None or a dict")
         self._metadata = metadata
 
-        if type(data) is cnp.ndarray and self._nplike is numpy:
-            tag = tag_of_array(<cnp.ndarray>data)
-        elif type(data) is TypeTracerArray and self._nplike is typetracer:
-            tag = tag_of_tracer(<TypeTracerArray>data)
-        self.real = False
-        if tag != 0 and (
-            self.tag == tag
-            or (type(self) is Index or self._expected_dtype is None)
-            and self.tag == 0
-        ):
-            if type(data) is cnp.ndarray:
-                self._data = data
-                self.real = True
-            else:
+        cdef type cls = class_of(data, self._nplike)
+        if cls is not None and (type(self) is cls or type(self) is Index):
+            if type(data) is TypeTracerArray:
                 # Not the same object: its form key and report can be changed
                 (<TypeTracerArray>data).touch_shape()
-                self._data = (<TypeTracerArray>data).with_shape(
+                data = (<TypeTracerArray>data).with_shape(
                     (<TypeTracerArray>data)._shape
                 )
-        else:
-            # We don't care about F, C (it's one dimensional), but we do need
-            # the array to be contiguous. This should _not_ return a copy if already
-            data = self._nplike.ascontiguousarray(
-                self._nplike.asarray(data, dtype=self._expected_dtype)
+            self._data = data
+            if type(self) is Index:
+                self.__class__ = cls
+            return
+
+        # We don't care about F, C (it's one dimensional), but we do need
+        # the array to be contiguous. This should _not_ return a copy if already
+        self._data = self._nplike.ascontiguousarray(
+            self._nplike.asarray(data, dtype=self._expected_dtype)
+        )
+
+        if self._data.ndim != 1:
+            raise TypeError("Index data must be one-dimensional")
+
+        dtype = self._data.dtype
+        if not dtype.isnative:
+            # kernels would misread swapped bytes
+            dtype = dtype.newbyteorder("=")
+            self._data = self._nplike.asarray(self._data, dtype=dtype)
+
+        if dtype.num == _longlong_num:
+            assert np.dtype(np.longlong).itemsize == 8, (
+                "longlong is always 64-bit, right?"
             )
 
-            if data.ndim != 1:
-                raise TypeError("Index data must be one-dimensional")
+            self._data = self._data.view(np.int64)
+            dtype = self._data.dtype
 
-            if data.dtype.num == _longlong_num and data.dtype.isnative:
-                assert np.dtype(np.longlong).itemsize == 8, (
-                    "longlong is always 64-bit, right?"
-                )
-                data = data.view(np.int64)
-
-            self._data = data
-            native = data.dtype.isnative
-            self.real = native and type(data) is cnp.ndarray
-            tag = tag_of(data.dtype)
-            if self.tag != 0 and self.tag != tag:
+        if self._expected_dtype is None:
+            # This changes the type but not the C struct or the table of C methods, so the
+            # subclasses can have no fields, and no C methods that are not static
+            try:
+                self.__class__ = _dtype_key_to_index_cls[dtype.kind, dtype.itemsize]
+            except KeyError:
+                raise TypeError(
+                    "Index data must be int8, uint8, int32, uint32, int64, not "
+                    + repr(dtype)
+                ) from None
+        else:
+            if self._data.dtype != self._expected_dtype:
+                # self._data = self._data.astype(self._expected_dtype)   # copy/convert
                 raise NotImplementedError(
                     "while developing, we want to catch these errors"
                 )
-
-        if type(self) is Index:
-            # Index(data) is an Index64, Index32, etc. The subclasses have no
-            # fields of their own, so only the type of the object has to change.
-            Py_SET_TYPE(self, class_of(tag))
-        # Contents refuse an Index without a tag: kernels would misread its data
-        self.tag = tag if native else 0
 
     @classmethod
     def zeros(
@@ -298,17 +202,15 @@ cdef class Index:
     ) -> Index:
         if dtype is None:
             dtype = cls._expected_dtype
-        return new_index(nplike.zeros(length, dtype=dtype), nplike)
+        return Index(nplike.zeros(length, dtype=dtype), nplike=nplike)
 
     @classmethod
     def empty(
         cls, length: ShapeItem, nplike: NumpyLike, dtype: DType | None = None
     ) -> Index:
-        if cls is Index64 and (dtype is None or dtype is np.int64):
-            return empty_index64(length, nplike)
         if dtype is None:
             dtype = cls._expected_dtype
-        return new_index(nplike.empty(length, dtype=dtype), nplike)
+        return Index(nplike.empty(length, dtype=dtype), nplike=nplike)
 
     @property
     def data(self) -> ArrayLike:
@@ -337,18 +239,15 @@ cdef class Index:
         return self._nplike.memory_ptr(self._data)
 
     cdef object length_(self):
-        cdef TypeTracerArray data
-        if self.real:
+        if type(self._data) is cnp.ndarray:
             return first_dimension(<cnp.ndarray>self._data)
-        elif isinstance(self._data, TypeTracerArray):
-            data = <TypeTracerArray>self._data
-            data.touch_shape()
-            return data._shape[0]
         else:
             return self._data.shape[0]
 
     cdef object maybe_length(self):
-        return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
+        if type(self._data) is cnp.ndarray:
+            return self.length_()
+        return ak._util.maybe_shape_of(self._data)[0]
 
     @property
     def length(self) -> ShapeItem:
@@ -442,13 +341,11 @@ cdef class Index:
     def form(self) -> str:
         return _dtype_to_form[self._data.dtype]
 
-    cdef Index range_(self, object start, object stop):
-        return self[start:stop]
-
     def __getitem__(self, where):
         if isinstance(where, slice):
-            if self.real and where.step is None:
-                return new_like(self, (<cnp.ndarray>self._data)[where])
+            if type(self._data) is cnp.ndarray and where.step is None:
+                out = (<cnp.ndarray>self._data)[where]
+                return type(self)(out, metadata=self._metadata, nplike=self._nplike)
             elif self._nplike.known_data:
                 # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
                 # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
@@ -500,11 +397,7 @@ cdef class Index:
         data = state.pop("_data")
         metadata = state.pop("_metadata")
         nplike = state.pop("_nplike")
-        if (
-            type(data) is TypeTracerArray
-            and self.tag != 0
-            and self.tag == tag_of_tracer(<TypeTracerArray>data)
-        ):
+        if type(data) is TypeTracerArray and class_of(data, nplike) is type(self):
             # the constructor would touch the shape
             self._data = data
             self._nplike = nplike
@@ -549,9 +442,6 @@ cdef class Index8(Index):
 
     _expected_dtype = np.dtype(np.int8)
 
-    def __cinit__(self):
-        self.tag = INDEX8
-
 
 cdef class IndexU8(Index):
     """IndexU8(data, *, metadata=None, nplike=None)
@@ -560,9 +450,6 @@ cdef class IndexU8(Index):
     """
 
     _expected_dtype = np.dtype(np.uint8)
-
-    def __cinit__(self):
-        self.tag = INDEXU8
 
 
 cdef class Index32(Index):
@@ -573,9 +460,6 @@ cdef class Index32(Index):
 
     _expected_dtype = np.dtype(np.int32)
 
-    def __cinit__(self):
-        self.tag = INDEX32
-
 
 cdef class IndexU32(Index):
     """IndexU32(data, *, metadata=None, nplike=None)
@@ -584,9 +468,6 @@ cdef class IndexU32(Index):
     """
 
     _expected_dtype = np.dtype(np.uint32)
-
-    def __cinit__(self):
-        self.tag = INDEXU32
 
 
 cdef class Index64(Index):
@@ -597,9 +478,36 @@ cdef class Index64(Index):
 
     _expected_dtype = np.dtype(np.int64)
 
-    def __cinit__(self):
-        self.tag = INDEX64
+    # Code that cimports Index64 calls these instead of the class methods of Index
 
+    @staticmethod
+    cdef Index64 zeros(object length, object nplike, object dtype=None):
+        assert dtype is None or dtype is np.int64
+        return Index64(nplike.zeros(length, dtype=np.int64), nplike=nplike)
+
+    @staticmethod
+    cdef Index64 empty(object length, object nplike, object dtype=None):
+        assert dtype is None or dtype is np.int64
+        cdef Index64 out
+        cdef cnp.npy_intp size
+        if nplike is not numpy or type(length) is not int:
+            return Index64(nplike.empty(length, dtype=np.int64), nplike=nplike)
+        # the same without the overhead of `numpy.empty`
+        size = length
+        out = Index64.__new__(Index64)
+        out._data = cnp.PyArray_EMPTY(1, &size, cnp.NPY_INT64, 0)
+        out._nplike = nplike
+        return out
+
+
+_longlong_num: Final[int] = np.dtype(np.longlong).num
+# keyed by kind and width rather than by dtype, because `int64` and `longlong`
+# compare (and hash) equal, and rather than by `dtype.num`, because the same width
+# has different numbers across platforms (`int32` is NPY_INT or NPY_LONG)
+_dtype_key_to_index_cls: Final[dict[tuple[str, int], type[Index]]] = {
+    (cls._expected_dtype.kind, cls._expected_dtype.itemsize): cls
+    for cls in (Index8, IndexU8, Index32, IndexU32, Index64)
+}
 
 for _cls in (Index, Index8, IndexU8, Index32, IndexU32, Index64):
     allow_patching(_cls)

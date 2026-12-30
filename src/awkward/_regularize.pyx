@@ -23,20 +23,22 @@ def is_sized_iterable(obj) -> bool:
     return isinstance(obj, Iterable) and isinstance(obj, Sized)
 
 
-def is_integer(x) -> bool:
+cpdef bint is_integer(object x) except -1:
     # `numbers.Integral` is an ABC, so check the common cases without it
-    return (
-        type(x) is int
-        or isinstance(x, np.integer)
-        or (isinstance(x, numbers.Integral) and not isinstance(x, bool))
+    if type(x) is int:
+        return True
+    elif x is None:
+        return False
+    return isinstance(x, np.integer) or (
+        isinstance(x, numbers.Integral) and not isinstance(x, bool)
     )
 
 
-def is_array_like(x) -> bool:
+cpdef bint is_array_like(object x) except -1:
     return hasattr(x, "shape") and hasattr(x, "dtype") and hasattr(x, "T")
 
 
-def is_integer_like(x) -> bool:
+cpdef bint is_integer_like(object x) except -1:
     if type(x) is int:
         return True
     elif x is None or x is Ellipsis or type(x) in (slice, str, tuple, list):

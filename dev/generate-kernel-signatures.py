@@ -238,15 +238,12 @@ def by_signature(lib):
 
 
 def parse_type(typename):
-    """The C type, the number of pointers and whether it is const."""
-    is_const = typename.startswith("Const[")
-    if is_const:
-        typename = typename[len("Const[") : -1]
+    """The C type and the number of pointers."""
     pointers = typename.count("List[")
-    return typename.replace("List[", "").rstrip("]"), pointers, is_const
+    return typename.replace("Const[", "").replace("List[", "").rstrip("]"), pointers
 
 
-# NumPy type codes of awkward._cpp.kernels, see `init_codes` there
+# the names of the types in awkward._cpp.kernels
 type_to_code = {
     "bool": "BOOL",
     "int8_t": "INT8",
@@ -262,164 +259,29 @@ type_to_code = {
     "long double": "LONGDOUBLE",
 }
 
-KERNELS_PXD = """
-from libc.stdint cimport int64_t
 
-from awkward._backends.backend cimport Backend
-
-
-cdef class KernelError:
-    cdef readonly bytes str
-    cdef readonly bytes filename
-    cdef readonly int64_t id
-    cdef readonly int64_t attempt
+def cython_type(typename):
+    """How Cython sees a type of the specification: all pointers are the same."""
+    typename, pointers = parse_type(typename)
+    if pointers:
+        return "void*"
+    return "bint" if typename == "bool" else typename
 
 
-"""
-
-KERNELS_PYX = """
-cimport numpy as cnp
-from cpython.number cimport PyNumber_Index
-from libc.stdint cimport (
-    int8_t,
-    int16_t,
-    int32_t,
-    int64_t,
-    uint8_t,
-    uint16_t,
-    uint32_t,
-    uint64_t,
-)
-from libcpp cimport bool as cbool
-
-from awkward._backends.backend cimport Backend
-from awkward._nplikes.array_like cimport MaterializableArray
-from awkward._nplikes.typetracer cimport TypeTracerArray
-
-import numpy
-
-cnp.import_array()
+def convert(name, typename):
+    """The conversion of a Python object to a C number."""
+    if typename == "long double":
+        return f"longdouble({name})"
+    elif typename in ("bint", "float", "double"):
+        return name
+    else:
+        return f"integer({name})"
 
 
-cdef enum:
-    UNSUPPORTED = 0
-    BOOL
-    INT8
-    UINT8
-    INT16
-    UINT16
-    INT32
-    UINT32
-    INT64
-    UINT64
-    FLOAT32
-    FLOAT64
-    LONGDOUBLE
-
-cdef enum:
-    NUM_TYPES = 24  # NPY_NTYPES_LEGACY
-
-cdef int codes[NUM_TYPES]
-
-
-cdef init_codes():
-    # by kind and width: the same width has different numbers across platforms
-    supported = {
-        "b1": BOOL,
-        "i1": INT8,
-        "u1": UINT8,
-        "i2": INT16,
-        "u2": UINT16,
-        "i4": INT32,
-        "u4": UINT32,
-        "i8": INT64,
-        "u8": UINT64,
-        "f4": FLOAT32,
-        "f8": FLOAT64,
-        # kernels treat dates and times as integers
-        "M8": INT64,
-        "m8": INT64,
-    }
-    cdef int num
-    for num in range(NUM_TYPES):
-        codes[num] = UNSUPPORTED
-    for char in numpy.typecodes["All"]:
-        dtype = numpy.dtype(char)
-        codes[dtype.num] = supported.get(f"{dtype.kind}{dtype.itemsize}", UNSUPPORTED)
-    codes[numpy.dtype(numpy.longdouble).num] = LONGDOUBLE
-
-
-init_codes()
-
-
-cdef inline int code(cnp.ndarray x) noexcept:
-    cdef int num = cnp.PyArray_TYPE(x)
-    return codes[num] if 0 <= num < NUM_TYPES else UNSUPPORTED
-
-
-cdef cnp.ndarray buffer(object x):
-    if type(x) is not cnp.ndarray and isinstance(x, MaterializableArray):
-        x = x.materialize()
-    if not isinstance(x, cnp.ndarray):
-        raise AssertionError(
-            f"Only NumPy buffers should be passed to Numpy Kernels, received {x}"
-        )
-    assert cnp.PyArray_IS_C_CONTIGUOUS(<cnp.ndarray>x), "kernel expects contiguous array"
-    return <cnp.ndarray>x
-
-
-cdef inline object integer(object x):
-    # a C conversion would truncate a float instead of refusing it
-    return x if type(x) is int else PyNumber_Index(x)
-
-
-cdef long double longdouble(object x) except? -1:
-    # not by way of a Python float, which is a double
-    cdef cnp.ndarray array = numpy.asarray(x, dtype=numpy.longdouble)
-    return (<long double*>cnp.PyArray_DATA(array))[0]
-
-
-cdef object touch(tuple args):
-    for arg in args:
-        if isinstance(arg, TypeTracerArray):
-            (<TypeTracerArray>arg).mark_data()
-
-
-cdef class KernelError:
-    pass
-
-
-cdef object failure(ERROR err):
-    cdef KernelError out = KernelError.__new__(KernelError)
-    out.str = err.str
-    out.filename = NULL_or_bytes(err.filename)
-    out.id = err.identity
-    out.attempt = err.attempt
-    return out
-
-
-cdef bytes NULL_or_bytes(const char* x):
-    return None if x == NULL else <bytes>x
-
-
-cdef object no_kernel(str name, tuple arrays):
-    raise KeyError((name, *[x.dtype.type for x in arrays]))
-
-
-cdef extern from "awkward/kernels.h" nogil:
-    ctypedef struct ERROR:
-        const char* str
-        const char* filename
-        int64_t identity
-        int64_t attempt
-
-"""
-
-
-def kernels_pyx(specification):
-    """Cython declarations of all kernels, and one function for each kernel name
-    that picks the specialization by the types of its arrays."""
-    print("Generating src/awkward/_cpp/kernels.pyx and kernels.pxd...")
+def kernels_pxi(specification):
+    """The generated parts of awkward._cpp.kernels: one function for each kernel name,
+    which picks the specialization by the types of its arrays."""
+    print("Generating src/awkward/_cpp/_kernel_{declarations,calls}.pxi...")
 
     banner = f"""# AUTO GENERATED ON {reproducible_datetime()}
 # DO NOT EDIT BY HAND!
@@ -429,103 +291,93 @@ def kernels_pyx(specification):
 #     python dev/generate-kernel-signatures.py
 #
 # (It is usually run as part of pip install . or localbuild.py.)
+
 """
     directory = os.path.join(CURRENT_DIR, "..", "src", "awkward", "_cpp")
     with (
-        write_if_changed(os.path.join(directory, "kernels.pxd")) as pxd,
-        write_if_changed(os.path.join(directory, "kernels.pyx")) as pyx,
+        write_if_changed(
+            os.path.join(directory, "_kernel_declarations.pxi")
+        ) as declarations,
+        write_if_changed(os.path.join(directory, "_kernel_calls.pxi")) as calls,
     ):
-        pxd.write(banner + KERNELS_PXD)
-        pyx.write(banner + KERNELS_PYX)
+        declarations.write(banner)
+        calls.write(banner + 'cdef extern from "awkward/kernels.h" nogil:\n')
 
         for spec in specification["kernels"]:
             for childfunc in spec["specializations"]:
-                args = ", ".join(
-                    type_to_ctype(x["type"]).replace("bool", "cbool")
-                    for x in childfunc["args"]
-                )
-                # a kernel can have the same name as the function that dispatches to it
+                # a kernel can have the same name as the function that calls it
                 name = childfunc["name"]
-                pyx.write(f'    ERROR c_{name} "{name}"({args})\n')
+                args = ", ".join(cython_type(x["type"]) for x in childfunc["args"])
+                calls.write(f'    ERROR c_{name} "{name}"({args})\n')
 
         for spec in specification["kernels"]:
-            write_dispatch(spec, pxd, pyx)
+            args = ", ".join(
+                f"object {x['name']}" for x in spec["specializations"][0]["args"]
+            )
+            signature = f"cdef object {spec['name']}(\n    Backend backend, {args}\n)"
+            declarations.write(signature + "\n")
+            calls.write(f"\n\n{signature}:\n")
+            write_call(spec, calls)
 
-    print("           src/awkward/_cpp/kernels.pyx and kernels.pxd.")
+    print("           src/awkward/_cpp/_kernel_{declarations,calls}.pxi.")
 
 
-def write_dispatch(spec, pxd, pyx):
+def write_call(spec, file):
     functions = spec["specializations"]
     names = [x["name"] for x in functions[0]["args"]]
     # the types of each argument, one for each specialization
-    types = [
-        [parse_type(function["args"][i]["type"]) for function in functions]
-        for i in range(len(names))
-    ]
-    arrays = [i for i in range(len(names)) if types[i][0][1] > 0]
-    scalars = [i for i in range(len(names)) if types[i][0][1] == 0]
+    types = {
+        name: [x["args"][i]["type"] for x in functions] for i, name in enumerate(names)
+    }
+    pointers = {name: parse_type(types[name][0])[1] for name in names}
+    arrays = [name for name in names if pointers[name]]
     # what an array of pointers points to cannot be seen in the array
-    keys = [i for i in arrays if types[i][0][1] == 1]
-    signature = f"cdef object {spec['name']}(\n    Backend backend, {', '.join('object ' + x for x in names)}\n)"
+    keys = [name for name in names if pointers[name] == 1]
+    numbers = [name for name in names if not pointers[name]]
+    # numbers that have another type in each specialization
+    varying = [name for name in numbers if len(set(types[name])) > 1]
 
-    def convert(i, typename):
-        if typename == "long double":
-            return f"longdouble({names[i]})"
-        elif typename == "bool":
-            return f"<cbool>(<bint>{names[i]})"
-        elif typename in ("float", "double"):
-            return f"<{typename}>{names[i]}"
+    file.write("    if not backend.known_data:\n")
+    file.write(f"        return touch(({', '.join(names)}))\n")
+    for name in arrays:
+        file.write(f"    cdef cnp.ndarray _{name} = buffer({name})\n")
+    for name in numbers:
+        if name in varying:
+            for typename in sorted(set(types[name])):
+                variable = f"_{name}_{type_to_code[typename].lower()}"
+                file.write(f"    cdef {typename} {variable}\n")
         else:
-            return f"<{typename}>integer({names[i]})"
-
-    pxd.write(signature + "\n")
-    pyx.write(f"\n\n{signature}:\n")
-    pyx.write("    if not backend.known_data:\n")
-    pyx.write(f"        touch(({', '.join(names)},))\n        return None\n")
-    for i in arrays:
-        pyx.write(f"    cdef cnp.ndarray _{names[i]} = buffer({names[i]})\n")
-    for i in keys:
-        pyx.write(f"    cdef int t{i} = code(_{names[i]})\n")
-    varying = [i for i in scalars if len({x[0] for x in types[i]}) > 1]
-    for i in scalars:
-        if i not in varying:
-            typename = types[i][0][0]
-            ctype = "cbool" if typename == "bool" else typename
-            pyx.write(f"    cdef {ctype} s{i} = {convert(i, typename)}\n")
-    for i in varying:
-        for typename in sorted({x[0] for x in types[i]}):
-            pyx.write(f"    cdef {typename} s{i}_{type_to_code[typename].lower()}\n")
-    pyx.write("    cdef ERROR err\n")
+            typename = cython_type(types[name][0])
+            file.write(f"    cdef {typename} _{name} = {convert(name, typename)}\n")
+    codes = ", ".join(f"t{i} = type_of(_{name})" for i, name in enumerate(keys))
+    file.write(f"    cdef int {codes}\n")
+    file.write("    cdef ERROR err\n")
 
     for which, function in enumerate(functions):
         condition = " and ".join(
-            f"t{i} == {type_to_code[types[i][which][0]]}" for i in keys
+            f"t{i} == {type_to_code[parse_type(types[name][which])[0]]}"
+            for i, name in enumerate(keys)
         )
-        pyx.write(f"    {'if' if which == 0 else 'elif'} {condition}:\n")
+        file.write(f"    {'elif' if which else 'if'} {condition}:\n")
         args = []
-        for i in range(len(names)):
-            typename, pointers, is_const = types[i][which]
-            if pointers:
-                ctype = "cbool" if typename == "bool" else typename
-                const = "const " if is_const else ""
-                args.append(
-                    f"<{const}{ctype}{'*' * pointers}>cnp.PyArray_DATA(_{names[i]})"
-                )
-            elif i in varying:
-                variable = f"s{i}_{type_to_code[typename].lower()}"
-                pyx.write(f"        {variable} = {convert(i, typename)}\n")
+        for name in names:
+            if name in arrays:
+                args.append(f"data(_{name})")
+            elif name in varying:
+                typename = types[name][which]
+                variable = f"_{name}_{type_to_code[typename].lower()}"
+                file.write(f"        {variable} = {convert(name, typename)}\n")
                 args.append(variable)
             else:
-                args.append(f"s{i}")
-        pyx.write("        with nogil:\n")
-        pyx.write(f"            err = c_{function['name']}(\n")
-        for arg in args:
-            pyx.write(f"                {arg},\n")
-        pyx.write("            )\n")
-    pyx.write("    else:\n")
-    keynames = "".join(f"_{names[i]}, " for i in keys)
-    pyx.write(f"        no_kernel({spec['name']!r}, ({keynames}))\n")
-    pyx.write("    return None if err.str == NULL else failure(err)\n")
+                args.append(f"_{name}")
+        file.write(
+            f"        with nogil: err = c_{function['name']}({', '.join(args)})\n"
+        )
+
+    file.write("    else:\n")
+    keynames = "".join(f"_{name}, " for name in keys)
+    file.write(f"        no_kernel({spec['name']!r}, ({keynames}))\n")
+    file.write("    return None if err.str == NULL else failure(err)\n")
 
 
 if __name__ == "__main__":
@@ -533,4 +385,4 @@ if __name__ == "__main__":
         specification = yaml.safe_load(specfile)
     include_kernels_h(specification)
     kernel_signatures_py(specification)
-    kernels_pyx(specification)
+    kernels_pxi(specification)

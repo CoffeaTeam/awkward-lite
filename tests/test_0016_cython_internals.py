@@ -781,8 +781,8 @@ def test_reducers_from_python(monkeypatch):
             return ak._reducers.ArgMax().apply(*args)
 
     layout = ak.Array([[1.0, None, 3.0]]).layout
-    with pytest.raises(NotImplementedError, match="needs_position"):
-        ak._do.reduce(layout, NoPosition(), axis=-1)
+    with pytest.raises(TypeError, match="needs_position"):
+        NoPosition()
 
     class Position(NoPosition):
         needs_position = True

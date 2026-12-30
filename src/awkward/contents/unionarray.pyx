@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching
-from awkward._cpp cimport kernels
+cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.content cimport Content, copy_context

@@ -6,7 +6,7 @@ cimport numpy as cnp
 
 from awkward._extension_types cimport allow_patching
 from awkward._backends.backend cimport Backend
-from awkward._cpp cimport kernels
+cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_NUMPY, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray

@@ -6,7 +6,7 @@ cimport cython
 
 from awkward._extension_types cimport allow_patching, check_signals, publish
 from awkward._backends.backend cimport Backend
-from awkward._cpp cimport kernels
+cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport (
     IS_INDEXED,
     IS_LIST,

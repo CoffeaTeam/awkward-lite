@@ -75,8 +75,8 @@ sdist.reproducible = true
 sdist.include = [
     "src/awkward/_connect/header-only",
     "src/awkward/_cpp/_kernel_signatures.py",
-    "src/awkward/_cpp/kernels.pxd",
-    "src/awkward/_cpp/kernels.pyx",
+    "src/awkward/_cpp/_kernel_calls.pxi",
+    "src/awkward/_cpp/_kernel_declarations.pxi",
 ]
 sdist.exclude = [
     ".github",

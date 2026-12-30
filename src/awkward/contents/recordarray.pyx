@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching, check_signals
-from awkward._cpp cimport kernels
+cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport (
     IS_RECORD,
     Meta,

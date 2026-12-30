@@ -84,7 +84,7 @@ automatically for isolated builds. Pass \
 endif()
 
 # Check for generated artefacts (created above, or by `nox -s prepare` when AWKWARD_PREPARE is OFF)
-foreach(artefact IN ITEMS "include/awkward/kernels.h" "src/awkward/_cpp/kernels.pyx")
+foreach(artefact IN ITEMS "include/awkward/kernels.h" "src/awkward/_cpp/_kernel_calls.pxi")
   if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${artefact}")
     message(FATAL_ERROR "${artefact} is missing. It is generated from kernel-specification.yml; \
 build with -DAWKWARD_PREPARE=ON or run `nox -s prepare -- --headers --signatures` first.")

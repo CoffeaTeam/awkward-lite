@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from awkward._cpp cimport kernels
+cimport awkward._cpp.kernels as kernels
+from awkward._backends.backend cimport Backend
+from awkward._regularize cimport is_array_like, is_integer, is_integer_like
 from awkward.contents.bitmaskedarray cimport BitMaskedArray
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward._backends.backend cimport Backend
 from awkward.contents.content cimport Content, first
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedarray cimport IndexedArray
@@ -27,12 +28,7 @@ from awkward._nplikes.dispatch import nplike_of_obj
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import is_unknown_scalar
-from awkward._regularize import (
-    is_array_like,
-    is_integer,
-    is_integer_like,
-    is_sized_iterable,
-)
+from awkward._regularize import is_sized_iterable
 from awkward._typing import TYPE_CHECKING, Sequence, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
@@ -45,9 +41,7 @@ SliceItem: TypeAlias = "int | slice | str | Ellipsis | ArrayLike | Content | Non
 
 
 cdef object _clip(object x, object limit):
-    if x is None:
-        return x
-    return max(-limit, min(x, limit)) if type(x) is int or is_integer(x) else x
+    return max(-limit, min(x, limit)) if is_integer(x) else x
 
 
 cpdef object normalize_slice(object slice_, object nplike):
@@ -234,8 +228,6 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
 
 
 cpdef object normalize_integer_like(object x):
-    if type(x) is int:
-        return x
     if is_array_like(x):
         if np.issubdtype(x.dtype, np.integer) and x.ndim == 0:
             return x
@@ -256,14 +248,14 @@ cpdef object normalise_item(object item, Backend backend):
     of integers.
     """
     # Basic indices
-    if isinstance(item, slice):
-        return normalize_slice(item, backend.nplike)
+    if is_integer_like(item):
+        return normalize_integer_like(item)
+
+    elif isinstance(item, slice):
+        return normalize_slice(item, nplike=backend.nplike)
 
     elif isinstance(item, str):
         return item
-
-    elif not isinstance(item, Content) and is_integer_like(item):
-        return normalize_integer_like(item)
 
     elif item is np.newaxis:
         return item
@@ -360,7 +352,7 @@ cpdef object normalise_item(object item, Backend backend):
 
 cpdef list normalise_items(object where, Backend backend):
     # First prepare items for broadcasting into like-types
-    return [normalise_item(x, backend) for x in where]
+    return [normalise_item(x, backend=backend) for x in where]
 
 
 cdef Content _normalise_item_RegularArray_to_ListOffsetArray64(Content item):
@@ -524,10 +516,8 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
 
     Normalise boolean mask advanced indices into integer advanced indices.
     """
-    cdef Index nextcarry
-
     cdef Backend item_backend = item._backend
-    cdef Index offsets
+    cdef Index offsets, nextoffsets, nextcarry
     cdef NumpyArray flat_mask
 
     # actually convert leaf-node booleans to integers
@@ -540,7 +530,8 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
             nplike = item_backend.nplike
             item = item.to_ListOffsetArray64(True)
             offsets = (<ListOffsetArray>item)._offsets
-            flat_mask = <NumpyArray>first(
+            # ak._do.flatten(item, axis=1), but faster
+            flat_mask = <NumpyArray?>first(
                 (<ListOffsetArray>item)._content, last_of(offsets)
             )
 
@@ -552,7 +543,7 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
             item_backend.maybe_kernel_error(
                 kernels.awkward_ListOffsetArray_getitem_boolmask(
                     item_backend,
-                    nextoffsets.data,
+                    nextoffsets._data,
                     nextcarry._data,
                     mask_data,
                     offsets._data,
@@ -711,5 +702,5 @@ cpdef Content getitem_next_array_wrap(
         size = shape[i]
         if size is None:
             size = 1
-        outcontent = new_regulararray(outcontent, size, length, None)
+        outcontent = new_regulararray(outcontent, size, length, parameters=None)
     return outcontent

@@ -62,8 +62,8 @@ There is also `nox -s pylint`.
 - `forms/` — metadata-only mirrors of each content type (the "form" = type + buffer structure without data), used for serialization and typetracer.
 - `_meta/meta.pyx` — `Meta`, the common base of contents and forms, with everything that can be said about a node's structure (depth, fields, mergeability) written once for both.
 - `_backends/` and `_nplikes/` — abstraction over array libraries: NumPy and **typetracer** (shape-only arrays with possibly-unknown lengths, used by dask-awkward to compute without data). Code in `contents/` must go through the nplike API. The exception is a fast path for plain `numpy.ndarray` buffers (`if self.real:`), which has to give the same result as the general path.
-- `_cpp/kernels.pyx` (generated) — direct calls of the compiled kernels, one function per kernel name that picks the specialization from the types of its arrays.
-- `_kernels.pyx` + `_cpp/_kernel_signatures.py` — the same kernels through ctypes, for `backend[name, ...]` from Python and for the kernel tests.
+- `_cpp/kernels.pyx` — direct calls of the compiled kernels: one function per kernel name (generated, `_cpp/_kernel_*.pxi`) that picks the specialization from the types of its arrays.
+- `_kernels.py` + `_cpp/_kernel_signatures.py` — the same kernels through ctypes, for `backend[name, ...]` from Python and for the kernel tests.
 - `_connect/` — integrations: numba, pyarrow (Arrow/Parquet), numexpr, RDataFrame, cling/cppyy.
 - `behaviors/` — built-in behaviors (e.g. strings as character lists) layered on the `ak.behavior` registry, which maps record names/parameters to Python mixin classes.
 - `_broadcasting.pyx`, `_slicing.pyx`, `_reducers.pyx` — the core algorithms behind ufuncs, `__getitem__`, and reductions.
@@ -73,6 +73,8 @@ There is also `nox -s pylint`.
 The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file; the forms are `.pxi` files included by `forms/form.pyx`. The high-level layer is Python. **Changes to Cython files need a rebuild**, also with an editable install.
 
 - Contents, forms, `Index` and backends are `cdef` classes: no new attributes on instances, and C methods cannot be overridden from Python. `_carry` and `IndexedArray.project` must stay `def` methods that are called through Python lookup, because vector's tests replace them.
+- C functions and methods take keyword arguments, at no cost, so calls can look like in Python. Only an optional argument in the middle cannot be left out.
+- Write `cimport awkward._cpp.kernels as kernels`, not `from awkward._cpp cimport kernels`: Cython does not track the file as a dependency for the second form, and a changed kernel would not rebuild its callers.
 - Fields and variables for values that users pass are `object`: C types such as `dict`, `str`, `tuple` and `type` accept no subclasses, and a conversion to a C integer truncates floats.
 - Setting attributes on the classes works because of `allow_patching` (`_extension_types.pxd`); dask-awkward sets `TypeTracerArray.runtime_typechecks`.
 - Do not write `isinstance(x, (A, B))` with classes that are not cimported: Cython does not check that call for errors, so an exception in it (Ctrl-C, for the high-level classes) is lost. Use one call for each class, or a tuple in a variable.
@@ -94,7 +96,7 @@ The internals are Cython (`.pyx`, `.pxd`), one extension module per `.pyx` file;
 
 `kernel-specification.yml` (repo root) is the source of truth for every low-level kernel: signatures plus a Python reference implementation. From it:
 
-- `dev/generate-kernel-signatures.py` → `include/awkward/kernels.h`, `src/awkward/_cpp/_kernel_signatures.py` and `src/awkward/_cpp/kernels.{pyx,pxd}`.
+- `dev/generate-kernel-signatures.py` → `include/awkward/kernels.h`, `src/awkward/_cpp/_kernel_signatures.py` and `src/awkward/_cpp/_kernel_{declarations,calls}.pxi`.
 - `dev/generate-tests.py` + `kernel-test-data.json` → the `tests-spec*` and `tests-cpu-kernels*` suites.
 
 The hand-written C++ implementations live in `src/cpu-kernels/` (one file per kernel) and must match the spec; `nox -s diagnostics` checks kernel definitions. Adding/changing a kernel means touching the YAML spec, the C++ implementation, and (sometimes) test data, then rebuilding (which regenerates) or running `nox -s prepare`.

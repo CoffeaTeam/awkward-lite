@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from awkward._extension_types cimport allow_patching
-from awkward._cpp cimport kernels
+cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
 from awkward.contents.bitmaskedarray cimport BitMaskedArray

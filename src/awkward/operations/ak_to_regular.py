@@ -1,6 +1,8 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
+from operator import attrgetter
+
 import awkward as ak
 from awkward._dispatch import high_level_function
 from awkward._layout import HighLevelContext, maybe_posaxis
@@ -79,7 +81,7 @@ def _impl(array, axis, highlevel, behavior, attrs):
             if layout.is_list:
                 return continuation().to_RegularArray()
 
-        out = ak._do.recursively_apply_to_visible(layout, action)
+        out = ak._do.recursively_apply_to_visible(layout, action, attrgetter("is_list"))
 
     elif maybe_posaxis(layout, axis, 1) == 0:
         out = layout  # the top-level can only be regular (ArrayType)
@@ -96,6 +98,6 @@ def _impl(array, axis, highlevel, behavior, attrs):
                     f"axis={axis} exceeds the depth of this array ({depth})"
                 )
 
-        out = ak._do.recursively_apply_to_visible(layout, action)
+        out = ak._do.recursively_apply_to_visible(layout, action, attrgetter("is_list"))
 
     return ctx.wrap(out, highlevel=highlevel)

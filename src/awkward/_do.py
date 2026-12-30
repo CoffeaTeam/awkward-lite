@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from numbers import Integral
 
 import awkward as ak
@@ -264,20 +264,46 @@ def num(layout, axis):
     return layout._num(axis, 0)
 
 
-def recursively_apply_to_visible(layout: Content, action: ActionType) -> Content:
+def recursively_apply_to_visible(
+    layout: Content, action: ActionType, applies_to: Callable[[Content], bool]
+) -> Content:
     """
     Args:
         layout: layout to recurse into
         action: function to apply, see #ak._do.recursively_apply
+        applies_to: whether `action` replaces a layout, without its contents
 
-    Like #ak._do.recursively_apply, for an `action` that depends on the values that
-    it gets. Its layouts have only the elements that are visible to the user, and
-    not the ones that a missing value or an index hides.
+    Like #ak._do.recursively_apply, for an `action` that raises ValueError for some
+    values. It only raises if these values are visible to the user, and not if a
+    missing value or an index hides them.
     """
+    # Usually, no hidden value is a problem. This does not load virtual arrays that
+    # the action does not need, and it does not copy.
+    try:
+        return recursively_apply(layout, action)
+    except AxisError:
+        raise
+    except ValueError:
+        pass
+
+    def is_affected(layout):
+        if applies_to(layout):
+            return True
+        elif layout.is_union or layout.is_record:
+            return any(is_affected(x) for x in layout.contents)
+        elif layout.is_numpy or layout.is_unknown:
+            return False
+        else:
+            return is_affected(layout.content)
 
     def visible_action(
         layout, depth, depth_context, lateral_context, options, **kwargs
     ):
+        if not is_affected(layout):
+            return layout._recursively_apply(
+                action, depth, copy.copy(depth_context), lateral_context, options
+            )
+
         def descend(content):
             return content._recursively_apply(
                 visible_action,
@@ -306,12 +332,14 @@ def recursively_apply_to_visible(layout: Content, action: ActionType) -> Content
                 content=descend(layout.content._carry(ak.index.Index(visible), False)),
             )
         elif layout.is_option:
-            packed = layout.to_IndexedOptionArray64().to_packed(recursive=False)
+            _, nextcarry, outindex = layout._nextcarry_outindex()
             return ak.contents.IndexedOptionArray.simplified(
-                packed.index, descend(packed.content), parameters=packed.parameters
+                outindex,
+                descend(layout.content._carry(nextcarry, True)),
+                parameters=layout.parameters,
             )
         elif layout.is_indexed:
-            return descend(layout.project())
+            return descend(layout._push_inside_record_or_project())
         elif isinstance(layout, ak.contents.ListArray):
             return descend(layout.to_packed(recursive=False))
         else:

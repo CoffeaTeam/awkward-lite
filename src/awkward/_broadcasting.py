@@ -810,11 +810,11 @@ def apply_step(
                 for x, p in zip(outcontent, parameters, strict=True)
             )
 
-    def broadcast_any_option_all_UnmaskedArray():
+    def broadcast_any_option_all_UnmaskedArray(is_option=lambda x: x.is_option):
         nextinputs = []
         nextparameters = []
         for x in inputs:
-            if isinstance(x, UnmaskedArray):
+            if isinstance(x, UnmaskedArray) and is_option(x):
                 nextinputs.append(x.content)
                 nextparameters.append(x._parameters)
             elif isinstance(x, Content):
@@ -1043,6 +1043,24 @@ def apply_step(
         missing scalars, separately from the lists that are not missing.
         """
         nplike = backend.nplike
+
+        if isinstance(inputs[i], UnmaskedArray):
+            # no list is missing, but the type is the same as if there were some
+            lists = inputs[i].content
+            if lists.is_numpy:
+                lists = lists.to_RegularArray()
+            nextinputs = list(inputs)
+            nextinputs[i] = lists.copy(content=UnmaskedArray.simplified(lists.content))
+            return apply_step(
+                backend,
+                nextinputs,
+                action,
+                depth,
+                copy.copy(depth_context),
+                lateral_context,
+                options,
+            )
+
         is_missing = inputs[i].mask_as_bool(valid_when=False)
         index = nplike.empty(is_missing.shape[0], dtype=np.int64)
 
@@ -1241,7 +1259,11 @@ def apply_step(
             # Above that level, only a missing list of the condition is missing in
             # the output. Missing values of x and y are broadcast to the elements.
             if options["function_name"] == "ak.where" and _has_nested_lists(inputs[2]):
-                if inputs[2].is_option:
+                if isinstance(inputs[2], UnmaskedArray):
+                    return broadcast_any_option_all_UnmaskedArray(
+                        lambda x: x is inputs[2]
+                    )
+                elif inputs[2].is_option:
                     return broadcast_any_option(lambda x: x is inputs[2])
                 for i, x in enumerate(inputs[:2]):
                     if isinstance(x, Content) and x.is_option and _has_nested_lists(x):

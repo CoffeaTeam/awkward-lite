@@ -602,8 +602,9 @@ def _recurse_indexed_any(
 
     if content_enforceable.requires_packing:
         # To ensure that we can project out options, we need to know
-        # exactly what's visible to the user, so we'll project our contents
-        return _enforce_type(layout.project(), type_)
+        # exactly what's visible to the user, so we'll project our contents.
+        # Only the fields of a record that need it are projected
+        return _enforce_type(layout._push_inside_record_or_project(), type_)
     else:
         # If the types match, then we don't need to project, as only parameters
         # are changed (if at all)
@@ -628,6 +629,12 @@ def _recurse_any_unknown(layout: ak.contents.Content, type_: ak.types.UnknownTyp
         "cannot convert non-EmptyArray layouts to a bare UnknownType. "
         "To introduce an UnknownType, it must be wrapped in an OptionType"
     )
+
+
+def _visible_content(layout):
+    # Like project(), but records are carried lazily
+    _, nextcarry, _ = layout._nextcarry_outindex()
+    return layout.content._carry(nextcarry, True)
 
 
 def _recurse_option_any(
@@ -671,7 +678,7 @@ def _recurse_option_any(
                 )
                 return ak.contents.IndexedOptionArray(
                     ak.index.Index64(new_index, nplike=nplike),
-                    _enforce_type(layout.project(), type_.content),
+                    _enforce_type(_visible_content(layout), type_.content),
                     parameters=layout._parameters,
                 )
             else:
@@ -696,7 +703,7 @@ def _recurse_option_any(
             return _enforce_type(layout.content[: layout.length], type_)
         # Otherwise project out if required
         elif content_enforceable.requires_packing:
-            return _enforce_type(layout.project(), type_)
+            return _enforce_type(_visible_content(layout), type_)
         # If we don't need to be packed, we can create a simple IndexedArray
         else:
             # Convert option to IndexedOptionArray and determine index of valid values

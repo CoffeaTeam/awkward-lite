@@ -6,7 +6,7 @@ from awkward._extension_types cimport allow_patching, check_signals
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_LIST, Meta
 from awkward._slicing cimport NO_HEAD, head_tail
-from awkward.contents.content cimport Content, Continuation, check_string_content
+from awkward.contents.content cimport Content, copy_context, check_string_content
 from awkward._backends.backend cimport Backend
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
@@ -19,7 +19,6 @@ from awkward.index cimport (
     Index,
     Index64,
     Index8,
-    empty_index64,
     first_of,
     last_of,
 )
@@ -28,13 +27,12 @@ import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
 import awkward as ak
-from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import TypeTracer, is_unknown_scalar
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._regularize import is_integer_like
@@ -42,10 +40,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -57,183 +53,6 @@ if TYPE_CHECKING:
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
-
-
-# These two are for any kind of list, so `self` is not a ListOffsetArray.
-cdef object list_combinations(
-    Content self,
-    object n,
-    object replacement,
-    object recordlookup,
-    object parameters,
-    object axis,
-    object depth,
-):
-    cdef Index _totallen
-    cdef Index offsets
-    cdef Index tocarryraw
-    cdef Index toindex
-    cdef Index fromindex
-    nplike = self._backend.nplike
-
-    posaxis = maybe_posaxis(self, axis, depth)
-    if posaxis is not None and posaxis + 1 == depth:
-        return self._combinations_axis0(n, replacement, recordlookup, parameters)
-    elif posaxis is not None and posaxis + 1 == depth + 1:
-        if (
-            self.parameter("__array__") == "string"
-            or self.parameter("__array__") == "bytestring"
-        ):
-            raise ValueError(
-                "ak.combinations does not compute combinations of the characters of a string; please split it into lists"
-            )
-
-        starts = self.starts
-        stops = self.stops
-
-        _totallen = Index64.empty(1, nplike, dtype=np.int64)
-        offsets = Index64.empty(
-            self.length + 1,
-            nplike,
-            dtype=np.int64,
-        )
-        assert (
-            offsets._nplike is nplike
-            and starts.nplike is nplike
-            and stops.nplike is nplike
-        )
-        self._backend.maybe_kernel_error(
-            kernels.awkward_ListArray_combinations_length(
-                self._backend,
-                _totallen._data,
-                offsets._data,
-                n,
-                replacement,
-                starts.data,
-                stops.data,
-                self.length,
-            )
-        )
-        totallen = self._backend.nplike.index_as_shape_item(_totallen[0])
-
-        tocarryraw = Index.empty(n, dtype=np.intp, nplike=nplike)
-        tocarry = []
-
-        for i in range(n):
-            ptr = Index64.empty(
-                totallen,
-                nplike=nplike,
-                dtype=np.int64,
-            )
-            tocarry.append(ptr)
-            if self._backend.nplike.known_data:
-                tocarryraw[i] = ptr.ptr
-
-        toindex = Index64.empty(n, nplike, dtype=np.int64)
-        fromindex = Index64.empty(n, nplike, dtype=np.int64)
-        assert (
-            toindex._nplike is nplike
-            and fromindex._nplike is nplike
-            and starts.nplike is nplike
-            and stops.nplike is nplike
-        )
-        self._backend.maybe_kernel_error(
-            kernels.awkward_ListArray_combinations(
-                self._backend,
-                tocarryraw._data,
-                toindex._data,
-                fromindex._data,
-                n,
-                replacement,
-                starts.data,
-                stops.data,
-                self.length,
-            )
-        )
-        contents = []
-
-        for ptr in tocarry:
-            contents.append(self._content._carry(ptr, True))
-
-        recordarray = RecordArray(
-            contents,
-            recordlookup,
-            parameters=parameters,
-            backend=self._backend,
-        )
-        return ListOffsetArray(
-            offsets, recordarray, parameters=self._parameters
-        )
-    else:
-        compact = self.to_ListOffsetArray64(True)
-        next = compact._content._combinations(
-            n, replacement, recordlookup, parameters, axis, depth + 1
-        )
-        return ListOffsetArray(
-            compact.offsets, next, parameters=self._parameters
-        )
-
-
-cdef object list_to_list(Content self, object behavior, object json_conversions):
-    if not self._backend.nplike.known_data:
-        raise TypeError("cannot convert typetracer arrays to Python lists")
-
-    starts, stops = self.starts, self.stops
-    (starts_data,) = maybe_materialize(starts.raw(numpy))
-    (stops_data,) = maybe_materialize(stops.raw(numpy)[: len(starts_data)])
-
-    nonempty = starts_data != stops_data
-    if numpy.count_nonzero(nonempty) == 0:
-        mini, maxi = 0, 0
-    else:
-        mini = self._backend.nplike.min(starts_data)
-        maxi = self._backend.nplike.max(stops_data)
-
-    starts_data = starts_data - mini
-    stops_data = stops_data - mini
-
-    nextcontent = self._content._getitem_range(mini, maxi)
-
-    if self.parameter("__array__") == "bytestring":
-        convert_bytes = (
-            None if json_conversions is None else json_conversions["convert_bytes"]
-        )
-        data = nextcontent.data
-        out = [None] * starts.length
-        if convert_bytes is None:
-            for i in range(starts.length):
-                check_signals(i)
-                out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]])
-        else:
-            for i in range(starts.length):
-                check_signals(i)
-                out[i] = convert_bytes(
-                    ak._util.tobytes(data[starts_data[i] : stops_data[i]])
-                )
-        return out
-
-    elif self.parameter("__array__") == "string":
-        data = nextcontent.data
-        out = [None] * starts.length
-        for i in range(starts.length):
-            check_signals(i)
-            out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]]).decode(
-                errors="surrogateescape"
-            )
-        return out
-
-    else:
-        out = self._to_list_custom(behavior, json_conversions)
-        if out is not None:
-            return out
-
-        content = nextcontent._to_list(behavior, json_conversions)
-        out = [None] * starts.length
-
-        for i in range(starts.length):
-            check_signals(i)
-            out[i] = content[starts_data[i] : stops_data[i]]
-        return out
 
 
 cdef ListOffsetArray new_listoffsetarray(
@@ -327,12 +146,6 @@ cdef class ListOffsetArray(Content):
 
     cdef Meta child(self):
         return self._content
-
-    cdef object length_(self):
-        return self._offsets.length_() - 1
-
-    cdef object maybe_length(self):
-        return self._offsets.maybe_length() - 1
 
     cdef int set_state(self, dict state) except -1:
         self._offsets = state["_offsets"]
@@ -455,6 +268,12 @@ cdef class ListOffsetArray(Content):
         if recursive:
             self._content._touch_shape(recursive)
 
+    cdef object length_(self):
+        return self._offsets.length_() - 1
+
+    cdef object maybe_length(self):
+        return self._offsets.maybe_length() - 1
+
     def __repr__(self):
         return self._repr("", "", "")
 
@@ -495,7 +314,7 @@ cdef class ListOffsetArray(Content):
             ],
         )
         content = self._content._getitem_range(start, stop)
-        _size = empty_index64(1, self._backend.nplike)
+        _size = Index64.empty(1, self._backend.nplike)
         assert (
             _size._nplike is self._backend.nplike
             and self._offsets._nplike is self._backend.nplike
@@ -672,7 +491,7 @@ cdef class ListOffsetArray(Content):
             lenstarts = self._offsets.length_() - 1
             starts, stops = self.starts, self.stops
             nexthead, nexttail = head_tail(tail)
-            nextcarry = empty_index64(lenstarts, self._backend.nplike)
+            nextcarry = Index64.empty(lenstarts, self._backend.nplike)
 
             assert (
                 nextcarry._nplike is self._backend.nplike
@@ -688,7 +507,7 @@ cdef class ListOffsetArray(Content):
                     lenstarts,
                     head,
                 ),
-                head,
+                slicer=head,
             )
             nextcontent = self._content._carry(nextcarry, True)
             return nextcontent._getitem_next(nexthead, nexttail, advanced)
@@ -845,7 +664,7 @@ cdef class ListOffsetArray(Content):
             else:
                 self._touch_data(recursive=False)
                 innerlength = unknown_length
-            localindex = empty_index64(innerlength, nplike)
+            localindex = Index64.empty(innerlength, nplike)
             assert localindex._nplike is nplike and offsets.nplike is nplike
             self._backend.maybe_kernel_error(
                 kernels.awkward_ListArray_localindex(
@@ -1285,9 +1104,124 @@ cdef class ListOffsetArray(Content):
             )
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
-        return list_combinations(
+        return ListOffsetArray.list_combinations(
             self, n, replacement, recordlookup, parameters, axis, depth
         )
+
+    # `self` is any kind of list
+    @staticmethod
+    cdef object list_combinations(
+        Content self,
+        object n,
+        object replacement,
+        object recordlookup,
+        object parameters,
+        object axis,
+        object depth,
+    ):
+        cdef Index _totallen
+        cdef Index offsets
+        cdef Index tocarryraw
+        cdef Index toindex
+        cdef Index fromindex
+        nplike = self._backend.nplike
+
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._combinations_axis0(n, replacement, recordlookup, parameters)
+        elif posaxis is not None and posaxis + 1 == depth + 1:
+            if (
+                self.parameter("__array__") == "string"
+                or self.parameter("__array__") == "bytestring"
+            ):
+                raise ValueError(
+                    "ak.combinations does not compute combinations of the characters of a string; please split it into lists"
+                )
+
+            starts = self.starts
+            stops = self.stops
+
+            _totallen = Index64.empty(1, nplike, dtype=np.int64)
+            offsets = Index64.empty(
+                self.length + 1,
+                nplike,
+                dtype=np.int64,
+            )
+            assert (
+                offsets._nplike is nplike
+                and starts.nplike is nplike
+                and stops.nplike is nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_ListArray_combinations_length(
+                    self._backend,
+                    _totallen._data,
+                    offsets._data,
+                    n,
+                    replacement,
+                    starts.data,
+                    stops.data,
+                    self.length,
+                )
+            )
+            totallen = self._backend.nplike.index_as_shape_item(_totallen[0])
+
+            tocarryraw = Index.empty(n, dtype=np.intp, nplike=nplike)
+            tocarry = []
+
+            for i in range(n):
+                ptr = Index64.empty(
+                    totallen,
+                    nplike=nplike,
+                    dtype=np.int64,
+                )
+                tocarry.append(ptr)
+                if self._backend.nplike.known_data:
+                    tocarryraw[i] = ptr.ptr
+
+            toindex = Index64.empty(n, nplike, dtype=np.int64)
+            fromindex = Index64.empty(n, nplike, dtype=np.int64)
+            assert (
+                toindex._nplike is nplike
+                and fromindex._nplike is nplike
+                and starts.nplike is nplike
+                and stops.nplike is nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_ListArray_combinations(
+                    self._backend,
+                    tocarryraw._data,
+                    toindex._data,
+                    fromindex._data,
+                    n,
+                    replacement,
+                    starts.data,
+                    stops.data,
+                    self.length,
+                )
+            )
+            contents = []
+
+            for ptr in tocarry:
+                contents.append(self._content._carry(ptr, True))
+
+            recordarray = RecordArray(
+                contents,
+                recordlookup,
+                parameters=parameters,
+                backend=self._backend,
+            )
+            return ListOffsetArray(
+                offsets, recordarray, parameters=self._parameters
+            )
+        else:
+            compact = self.to_ListOffsetArray64(True)
+            next = compact._content._combinations(
+                n, replacement, recordlookup, parameters, axis, depth + 1
+            )
+            return ListOffsetArray(
+                compact.offsets, next, parameters=self._parameters
+            )
 
     def _reduce_next(
         self,
@@ -1942,8 +1876,14 @@ cdef class ListOffsetArray(Content):
         )
         return ListOffsetArray(new_offsets, new_content)
 
-    cdef int split(self, Continuation next) except -1:
-        next.depth += 1
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
         if self._backend.known_data:
             offsetsmin = first_of(self._offsets)
             offsets = (
@@ -1957,17 +1897,49 @@ cdef class ListOffsetArray(Content):
         else:
             self._touch_data(recursive=False)
             offsets, content = self._offsets, self._content
-        next.buffers = (offsets,)
-        next.contents = [content]
-        return 0
 
-    cdef object join(self, Continuation next, list contents):
-        if (<Content?>contents[0])._backend is not self._backend:
-            # raises an error
-            return ListOffsetArray(next.buffers[0], contents[0])
-        return new_listoffsetarray(
-            next.buffers[0], contents[0], next.parameters_of(self)
+        if options["return_array"]:
+
+            def continuation():
+                return new_listoffsetarray(
+                    offsets,
+                    content._recursively_apply(
+                        action,
+                        depth + 1,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    ),
+                    self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                content._recursively_apply(
+                    action,
+                    depth + 1,
+                    copy_context(depth_context),
+                    lateral_context,
+                    options,
+                )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
         )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         next = self.to_ListOffsetArray64(True)
@@ -1979,7 +1951,71 @@ cdef class ListOffsetArray(Content):
         )
 
     def _to_list(self, behavior, json_conversions):
-        return list_to_list(self, behavior, json_conversions)
+        return ListOffsetArray.list_to_list(self, behavior, json_conversions)
+
+    # `self` is any kind of list
+    @staticmethod
+    cdef object list_to_list(Content self, object behavior, object json_conversions):
+        if not self._backend.nplike.known_data:
+            raise TypeError("cannot convert typetracer arrays to Python lists")
+
+        starts, stops = self.starts, self.stops
+        (starts_data,) = maybe_materialize(starts.raw(numpy))
+        (stops_data,) = maybe_materialize(stops.raw(numpy)[: len(starts_data)])
+
+        nonempty = starts_data != stops_data
+        if numpy.count_nonzero(nonempty) == 0:
+            mini, maxi = 0, 0
+        else:
+            mini = self._backend.nplike.min(starts_data)
+            maxi = self._backend.nplike.max(stops_data)
+
+        # lists, because each item of an array would be a new NumPy scalar
+        starts_data = (starts_data - mini).tolist()
+        stops_data = (stops_data - mini).tolist()
+
+        nextcontent = self._content._getitem_range(mini, maxi)
+
+        if self.parameter("__array__") == "bytestring":
+            convert_bytes = (
+                None if json_conversions is None else json_conversions["convert_bytes"]
+            )
+            data = nextcontent.data
+            out = [None] * starts.length
+            if convert_bytes is None:
+                for i in range(starts.length):
+                    check_signals(i)
+                    out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]])
+            else:
+                for i in range(starts.length):
+                    check_signals(i)
+                    out[i] = convert_bytes(
+                        ak._util.tobytes(data[starts_data[i] : stops_data[i]])
+                    )
+            return out
+
+        elif self.parameter("__array__") == "string":
+            data = nextcontent.data
+            out = [None] * starts.length
+            for i in range(starts.length):
+                check_signals(i)
+                out[i] = ak._util.tobytes(data[starts_data[i] : stops_data[i]]).decode(
+                    errors="surrogateescape"
+                )
+            return out
+
+        else:
+            out = self._to_list_custom(behavior, json_conversions)
+            if out is not None:
+                return out
+
+            content = nextcontent._to_list(behavior, json_conversions)
+            out = [None] * starts.length
+
+            for i in range(starts.length):
+                check_signals(i)
+                out[i] = content[starts_data[i] : stops_data[i]]
+            return out
 
     def _to_backend(self, Backend backend) -> Self:
         content = self._content.to_backend(backend)

@@ -10,7 +10,7 @@ from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_NUMPY, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content, Continuation
+from awkward.contents.content cimport Content, copy_context
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
@@ -233,15 +233,6 @@ cdef class NumpyArray(Content):
     cdef object leaf_dtype(self):
         return self._data.dtype
 
-    cdef object length_(self):
-        if self.real:
-            return first_dimension(<cnp.ndarray>self._data)
-        else:
-            return self._data.shape[0]
-
-    cdef object maybe_length(self):
-        return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
-
     cdef int set_state(self, dict state) except -1:
         self._data = state["_data"]
         self.real = type(self._data) is cnp.ndarray
@@ -380,6 +371,15 @@ cdef class NumpyArray(Content):
     def _touch_shape(self, recursive: bool):
         if not self._backend.known_data:
             self._data.touch_shape()
+
+    cdef object length_(self):
+        if self.real:
+            return first_dimension(<cnp.ndarray>self._data)
+        else:
+            return self._data.shape[0]
+
+    cdef object maybe_length(self):
+        return self.length_() if self.real else ak._util.maybe_shape_of(self._data)[0]
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1279,20 +1279,48 @@ cdef class NumpyArray(Content):
             )
         ]
 
-    cdef Content prepare_apply(self, object options):
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
         if self.leaf_ndim() != 1 and options["numpy_to_regular"]:
-            return self.to_RegularArray()
-        return self
+            return self.to_RegularArray()._recursively_apply(
+                action, depth, depth_context, lateral_context, options
+            )
 
-    cdef int split(self, Continuation next) except -1:
-        next.contents = []
-        return 0
+        if options["return_array"]:
 
-    cdef object join(self, Continuation next, list contents):
-        if next.options["keep_parameters"]:
-            return self
+            def continuation():
+                if options["keep_parameters"]:
+                    return self
+                else:
+                    return trusted_numpyarray(self._data, None, self._backend)
+
         else:
-            return trusted_numpyarray(self._data, None, self._backend)
+
+            def continuation():
+                pass
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
+        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         return self.to_contiguous().to_RegularArray()

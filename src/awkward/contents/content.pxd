@@ -4,21 +4,6 @@ from awkward._backends.backend cimport Backend
 from awkward._meta.meta cimport Meta
 
 
-cdef class Continuation:
-    cdef Content layout
-    cdef list contents
-    # the buffers that changed because the contents were trimmed
-    cdef tuple buffers
-    cdef object action
-    cdef int depth
-    cdef object depth_context
-    cdef object lateral_context
-    cdef object options
-
-    cdef object parameters_of(self, Content layout)
-    cdef object descend(self)
-
-
 cdef class Content(Meta):
     cdef readonly Backend _backend
 
@@ -31,12 +16,6 @@ cdef class Content(Meta):
     # raise an IndexError for the error of a kernel, if there is one
     cdef int maybe_index_error(self, object error, object slicer) except -1
     cdef int raise_index_error(self, object error, object slicer) except -1
-
-    # the parts of `_recursively_apply` that depend on the class
-    cdef Content prepare_apply(self, object options)
-    cdef int check_apply(self, object options) except -1
-    cdef int split(self, Continuation next) except -1
-    cdef object join(self, Continuation next, list contents)
 
     cpdef object _getitem_at(self, object where)
     cpdef Content _getitem_range(self, object start, object stop)

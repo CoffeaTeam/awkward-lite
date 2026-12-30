@@ -5,7 +5,7 @@ from __future__ import annotations
 from awkward._extension_types cimport allow_patching
 from awkward._meta.meta cimport IS_UNKNOWN, Meta
 from awkward._slicing cimport NO_HEAD
-from awkward.contents.content cimport Content, Continuation
+from awkward.contents.content cimport Content, copy_context
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
@@ -91,12 +91,6 @@ cdef class EmptyArray(Content):
     def __cinit__(self):
         self.flags = IS_UNKNOWN
 
-    cdef object length_(self):
-        return 0
-
-    cdef object maybe_length(self):
-        return 0
-
     def __init__(self, *, parameters=None, backend=None):
         if not (parameters is None or len(parameters) == 0):
             raise TypeError(f"{type(self).__name__} cannot contain parameters")
@@ -154,6 +148,12 @@ cdef class EmptyArray(Content):
 
     def _touch_shape(self, recursive: bool):
         pass
+
+    cdef object length_(self):
+        return 0
+
+    cdef object maybe_length(self):
+        return 0
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -413,15 +413,43 @@ cdef class EmptyArray(Content):
     ) -> list[Content]:
         return [self]
 
-    cdef int split(self, Continuation next) except -1:
-        next.contents = []
-        return 0
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
+        if options["return_array"]:
 
-    cdef object join(self, Continuation next, list contents):
-        if next.options["keep_parameters"]:
-            return self
+            def continuation():
+                if options["keep_parameters"]:
+                    return self
+                else:
+                    return EmptyArray(backend=self._backend)
+
         else:
-            return EmptyArray(backend=self._backend)
+
+            def continuation():
+                pass
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
+        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         return self

@@ -12,14 +12,10 @@ from awkward._slicing cimport (
     head_tail,
     normalize_integer_like,
 )
-from awkward.contents.content cimport Content, Continuation, check_string_content
+from awkward.contents.content cimport Content, copy_context, check_string_content
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
-from awkward.contents.listoffsetarray cimport (
-    ListOffsetArray,
-    list_combinations,
-    list_to_list,
-)
+from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.regulararray cimport RegularArray
 from awkward.index cimport (
@@ -28,19 +24,17 @@ from awkward.index cimport (
     Index32,
     Index64,
     IndexU32,
-    empty_index64,
 )
 
 import copy
 from collections.abc import Mapping, MutableMapping, Sequence
 
 import awkward as ak
-from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
 from awkward._nplikes.array_like import ArrayLike
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._parameters import (
@@ -51,10 +45,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -150,12 +142,6 @@ cdef class ListArray(Content):
 
     cdef Meta child(self):
         return self._content
-
-    cdef object length_(self):
-        return self._starts.length_()
-
-    cdef object maybe_length(self):
-        return self._starts.maybe_length()
 
     cdef int set_state(self, dict state) except -1:
         self._starts = state["_starts"]
@@ -296,6 +282,12 @@ cdef class ListArray(Content):
         self._stops._touch_shape()
         if recursive:
             self._content._touch_shape(recursive)
+
+    cdef object length_(self):
+        return self._starts.length_()
+
+    cdef object maybe_length(self):
+        return self._starts.maybe_length()
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -557,7 +549,7 @@ cdef class ListArray(Content):
             )
 
         elif isinstance(slicecontent, NumpyArray):
-            _carrylen = empty_index64(1, self._backend.nplike)
+            _carrylen = Index64.empty(1, self._backend.nplike)
             assert (
                 _carrylen._nplike is self._backend.nplike
                 and slicestarts._nplike is self._backend.nplike
@@ -579,7 +571,7 @@ cdef class ListArray(Content):
                 slicestarts.length_() + 1,
                 self._backend.nplike,
             )
-            nextcarry = empty_index64(carrylen, self._backend.nplike)
+            nextcarry = Index64.empty(carrylen, self._backend.nplike)
 
             assert (
                 outoffsets._nplike is self._backend.nplike
@@ -625,7 +617,7 @@ cdef class ListArray(Content):
                 )
 
             missing = slicecontent._index
-            _numvalid = empty_index64(1, self._backend.nplike)
+            _numvalid = Index64.empty(1, self._backend.nplike)
             assert (
                 _numvalid._nplike is self._backend.nplike
                 and slicestarts._nplike is self._backend.nplike
@@ -645,7 +637,7 @@ cdef class ListArray(Content):
                 self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
             numvalid = self._backend.nplike.index_as_shape_item(_numvalid[0])
 
-            nextcarry = empty_index64(numvalid, self._backend.nplike)
+            nextcarry = Index64.empty(numvalid, self._backend.nplike)
 
             smalloffsets = Index64.empty(
                 slicestarts.length_() + 1,
@@ -745,7 +737,7 @@ cdef class ListArray(Content):
             assert advanced is None
             nexthead, nexttail = head_tail(tail)
             lenstarts = self._starts.length_()
-            nextcarry = empty_index64(lenstarts, self._backend.nplike)
+            nextcarry = Index64.empty(lenstarts, self._backend.nplike)
             head = normalize_integer_like(head)
             assert (
                 nextcarry._nplike is self._backend.nplike
@@ -761,7 +753,7 @@ cdef class ListArray(Content):
                     lenstarts,
                     head,
                 ),
-                head,
+                slicer=head,
             )
             nextcontent = self._content._carry(nextcarry, True)
             return nextcontent._getitem_next(nexthead, nexttail, advanced)
@@ -778,7 +770,7 @@ cdef class ListArray(Content):
             stop = ak._util.kSliceNone if stop is None else stop
 
             if self._backend.known_data:
-                carrylength = empty_index64(1, self._backend.nplike)
+                carrylength = Index64.empty(1, self._backend.nplike)
                 assert (
                     carrylength._nplike is self._backend.nplike
                     and self._starts._nplike is self._backend.nplike
@@ -795,12 +787,12 @@ cdef class ListArray(Content):
                         stop,
                         step,
                     ),
-                    head,
+                    slicer=head,
                 )
-                nextcarry = empty_index64(carrylength[0], self._backend.nplike)
+                nextcarry = Index64.empty(carrylength[0], self._backend.nplike)
             else:
                 self._touch_data(recursive=False)
-                nextcarry = empty_index64(unknown_length, self._backend.nplike)
+                nextcarry = Index64.empty(unknown_length, self._backend.nplike)
 
             lennextoffsets = lenstarts + 1
             if self._starts.dtype == "int64":
@@ -834,7 +826,7 @@ cdef class ListArray(Content):
                     stop,
                     step,
                 ),
-                head,
+                slicer=head,
             )
 
             nextcontent = self._content._carry(nextcarry, True)
@@ -849,7 +841,7 @@ cdef class ListArray(Content):
                 )
             else:
                 if self._backend.known_data:
-                    total = empty_index64(1, self._backend.nplike)
+                    total = Index64.empty(1, self._backend.nplike)
                     assert (
                         total._nplike is self._backend.nplike
                         and nextoffsets._nplike is self._backend.nplike
@@ -861,7 +853,7 @@ cdef class ListArray(Content):
                             nextoffsets._data,
                             lenstarts,
                         ),
-                        head,
+                        slicer=head,
                     )
                     nextadvanced = Index64.empty(
                         total[0], self._backend.nplike
@@ -885,7 +877,7 @@ cdef class ListArray(Content):
                         nextoffsets._data,
                         lenstarts,
                     ),
-                    head,
+                    slicer=head,
                 )
                 return ListOffsetArray(
                     nextoffsets,
@@ -943,7 +935,7 @@ cdef class ListArray(Content):
                         regular_flathead.length_(),
                         self._content.length_(),
                     ),
-                    head,
+                    slicer=head,
                 )
                 nextcontent = self._content._carry(nextcarry, True)
 
@@ -956,8 +948,8 @@ cdef class ListArray(Content):
                     return out
 
             else:
-                nextcarry = empty_index64(lenstarts, self._backend.nplike)
-                nextadvanced = empty_index64(lenstarts, self._backend.nplike)
+                nextcarry = Index64.empty(lenstarts, self._backend.nplike)
+                nextadvanced = Index64.empty(lenstarts, self._backend.nplike)
                 advanced = advanced.to_nplike(self._backend.nplike)
                 assert (
                     nextcarry._nplike is self._backend.nplike
@@ -979,7 +971,7 @@ cdef class ListArray(Content):
                         lenstarts,
                         self._content.length_(),
                     ),
-                    head,
+                    slicer=head,
                 )
                 nextcontent = self._content._carry(nextcarry, True)
 
@@ -1026,7 +1018,7 @@ cdef class ListArray(Content):
                     head.length,
                     length,
                 ),
-                head,
+                slicer=head,
             )
             carried = self._content._carry(nextcarry, True)
             down = carried._getitem_next_jagged(
@@ -1201,7 +1193,7 @@ cdef class ListArray(Content):
             innerlength = self._backend.nplike.index_as_shape_item(
                 offsets[-1]
             )  # todo: removed touch_data?
-            localindex = empty_index64(innerlength, self._backend.nplike)
+            localindex = Index64.empty(innerlength, self._backend.nplike)
             assert (
                 localindex._nplike is self._backend.nplike
                 and offsets.nplike is self._backend.nplike
@@ -1263,7 +1255,7 @@ cdef class ListArray(Content):
         )
 
     def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
-        return list_combinations(
+        return ListOffsetArray.list_combinations(
             self, n, replacement, recordlookup, parameters, axis, depth
         )
 
@@ -1353,17 +1345,15 @@ cdef class ListArray(Content):
                     and self._starts._nplike is self._backend.nplike
                     and self._stops._nplike is self._backend.nplike
                 )
-                # the kernel reads the first list
-                if self._starts.length_() is unknown_length or self._starts.length_() > 0:
-                    self._backend.maybe_kernel_error(
-                        kernels.awkward_ListArray_min_range(
-                            self._backend,
-                            _min._data,
-                            self._starts._data,
-                            self._stops._data,
-                            self._starts.length_(),
-                        )
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_ListArray_min_range(
+                        self._backend,
+                        _min._data,
+                        self._starts._data,
+                        self._stops._data,
+                        self._starts.length_(),
                     )
+                )
                 min_ = self._backend.nplike.index_as_shape_item(_min[0])
                 # TODO: Replace the kernel call with below code once typtracer supports '-'
                 # min_ = self._backend.nplike.min(self._stops._data - self._starts._data)
@@ -1522,30 +1512,72 @@ cdef class ListArray(Content):
             none_indexes, new_content
         )
 
-    cdef int split(self, Continuation next) except -1:
-        next.depth += 1
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
         if self._backend.known_data and self._starts.length_() != 0:
             startsmin = self._backend.nplike.min(self._starts._data)
-            next.buffers = (
-                Index(self._starts._data - startsmin, nplike=self._backend.nplike),
-                Index(self._stops._data - startsmin, nplike=self._backend.nplike),
+            starts = Index(
+                self._starts._data - startsmin, nplike=self._backend.nplike
             )
-            next.contents = [
-                self._content[
-                    startsmin : self._backend.nplike.max(self._stops._data)
-                ]
+            stops = Index(
+                self._stops._data - startsmin, nplike=self._backend.nplike
+            )
+            content = self._content[
+                startsmin : self._backend.nplike.max(self._stops._data)
             ]
         else:
             self._touch_data(recursive=False)
-            next.buffers = (self._starts, self._stops)
-            next.contents = [self._content]
-        return 0
+            starts, stops, content = self._starts, self._stops, self._content
 
-    cdef object join(self, Continuation next, list contents):
-        starts, stops = next.buffers
-        return ListArray(
-            starts, stops, contents[0], parameters=next.parameters_of(self)
+        if options["return_array"]:
+
+            def continuation():
+                return ListArray(
+                    starts,
+                    stops,
+                    content._recursively_apply(
+                        action,
+                        depth + 1,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    ),
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                content._recursively_apply(
+                    action,
+                    depth + 1,
+                    copy_context(depth_context),
+                    lateral_context,
+                    options,
+                )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
         )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         return self.to_ListOffsetArray64(True).to_packed(recursive)
@@ -1554,7 +1586,7 @@ cdef class ListArray(Content):
         if not self._backend.known_data:
             raise TypeError("cannot convert typetracer arrays to Python lists")
 
-        return list_to_list(self, behavior, json_conversions)
+        return ListOffsetArray.list_to_list(self, behavior, json_conversions)
 
     def _to_backend(self, Backend backend) -> Self:
         content = self._content.to_backend(backend)

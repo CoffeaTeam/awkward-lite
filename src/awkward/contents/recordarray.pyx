@@ -17,7 +17,7 @@ cimport numpy as cnp
 from awkward._backends.backend cimport Backend
 from awkward._slicing cimport NO_HEAD, head_tail
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content, Continuation, LazyLengthContent, first
+from awkward.contents.content cimport Content, copy_context, LazyLengthContent, first
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedarray cimport IndexedArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
@@ -1258,34 +1258,73 @@ cdef class RecordArray(LazyLengthContent):
                 "Try first calling `ak.ravel` or `ak.flatten(..., axis=None)."
             )
 
-    cdef int split(self, Continuation next) except -1:
-        if len(self._contents) == 0:
-            next.contents = []
-        elif self._backend.known_data:
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
+        if self._backend.known_data:
             length = self.length_()
-            next.contents = [first(<Content?>x, length) for x in self._contents]
+            contents = [first(<Content?>x, length) for x in self._contents]
         else:
             self._touch_data(recursive=False)
-            next.contents = self._contents
-        return 0
+            contents = self._contents
 
-    cdef int check_apply(self, object options) except -1:
-        if not options["allow_records"]:
-            raise ValueError(f"cannot broadcast records in {options['function_name']}")
-        return 0
+        if options["return_array"]:
 
-    cdef object join(self, Continuation next, list contents):
-        for content in contents:
-            if (<Content?>content)._backend is not self._backend:
-                # raises an error
-                return RecordArray(contents, self._fields, backend=self._backend)
-        return new_recordarray(
-            contents,
-            self._fields,
-            self.length_(),
-            next.parameters_of(self),
-            self._backend,
+            def continuation():
+                if not options["allow_records"]:
+                    raise ValueError(
+                        f"cannot broadcast records in {options['function_name']}"
+                    )
+                return RecordArray(
+                    [
+                        content._recursively_apply(
+                            action,
+                            depth,
+                            copy_context(depth_context),
+                            lateral_context,
+                            options,
+                        )
+                        for content in contents
+                    ],
+                    self._fields,
+                    self.length_(),
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                    backend=self._backend,
+                )
+
+        else:
+
+            def continuation():
+                for content in contents:
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
         )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         return RecordArray(

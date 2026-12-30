@@ -549,7 +549,7 @@ def test_interrupts_are_not_swallowed():
 
     for function in (
         lambda: layout[1],
-        lambda: layout[0:1],
+        lambda: layout[...],
         lambda: ak._layout.maybe_highlevel_to_lowlevel(3),
         lambda: ak._nplikes.typetracer.TypeTracer.instance().asarray(3),
     ):

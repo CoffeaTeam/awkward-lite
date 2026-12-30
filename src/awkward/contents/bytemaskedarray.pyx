@@ -7,7 +7,7 @@ from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bitmaskedarray cimport BitMaskedArray
-from awkward.contents.content cimport Content, Continuation
+from awkward.contents.content cimport Content, copy_context
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
@@ -17,16 +17,16 @@ from awkward.index cimport INDEX8, Index, Index64, Index8, IndexU8
 import copy
 import json
 import math
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._layout import maybe_posaxis
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import MaybeNone, TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._parameters import (
@@ -37,10 +37,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.errors import AxisError
@@ -122,12 +120,6 @@ cdef class ByteMaskedArray(Content):
 
     cdef Meta child(self):
         return self._content
-
-    cdef object length_(self):
-        return self._mask.length_()
-
-    cdef object maybe_length(self):
-        return self._mask.maybe_length()
 
     cdef int set_state(self, dict state) except -1:
         self._mask = state["_mask"]
@@ -285,6 +277,12 @@ cdef class ByteMaskedArray(Content):
         self._mask._touch_shape()
         if recursive:
             self._content._touch_shape(recursive)
+
+    cdef object length_(self):
+        return self._mask.length_()
+
+    cdef object maybe_length(self):
+        return self._mask.maybe_length()
 
     def _forget_length(self):
         return ByteMaskedArray(
@@ -1050,25 +1048,66 @@ cdef class ByteMaskedArray(Content):
     def _drop_none(self) -> Content:
         return self.project()
 
-    cdef int split(self, Continuation next) except -1:
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
         if self._backend.known_data:
-            next.contents = [self._content[0 : self._mask.length_()]]
+            content = self._content[0 : self._mask.length_()]
         else:
-            next.contents = [self._content]
-        return 0
+            content = self._content
 
-    cdef object join(self, Continuation next, list contents):
-        make = (
-            ByteMaskedArray.simplified
-            if next.options["return_simplified"]
-            else ByteMaskedArray
+        if options["return_array"]:
+            if options["return_simplified"]:
+                make = ByteMaskedArray.simplified
+            else:
+                make = ByteMaskedArray
+
+            def continuation():
+                return make(
+                    self._mask,
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    ),
+                    self._valid_when,
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                content._recursively_apply(
+                    action,
+                    depth,
+                    copy_context(depth_context),
+                    lateral_context,
+                    options,
+                )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
         )
-        return make(
-            self._mask,
-            contents[0],
-            self._valid_when,
-            parameters=next.parameters_of(self),
-        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         if self._content.is_record:

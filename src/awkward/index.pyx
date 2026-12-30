@@ -144,7 +144,7 @@ cdef Index64 empty_index64(object length, object nplike):
         out._nplike = nplike
         out.real = True
         return out
-    return Index64.empty(length, nplike)
+    return new_index(nplike.empty(length, dtype=np.int64), nplike)
 
 
 cdef bint same_index(Index a, Index b) except -1:
@@ -304,6 +304,8 @@ cdef class Index:
     def empty(
         cls, length: ShapeItem, nplike: NumpyLike, dtype: DType | None = None
     ) -> Index:
+        if cls is Index64 and (dtype is None or dtype is np.int64):
+            return empty_index64(length, nplike)
         if dtype is None:
             dtype = cls._expected_dtype
         return new_index(nplike.empty(length, dtype=dtype), nplike)

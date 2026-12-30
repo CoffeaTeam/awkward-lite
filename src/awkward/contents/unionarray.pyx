@@ -7,7 +7,7 @@ from awkward._extension_types cimport allow_patching
 from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
-from awkward.contents.content cimport Content, Continuation
+from awkward.contents.content cimport Content, copy_context
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.contents.indexedarray cimport IndexedArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
@@ -119,12 +119,6 @@ cdef class UnionArray(Content):
 
     cdef list children(self):
         return self._contents
-
-    cdef object length_(self):
-        return self._tags.length_()
-
-    cdef object maybe_length(self):
-        return self._tags.maybe_length()
 
     cdef int set_state(self, dict state) except -1:
         self._tags = state["_tags"]
@@ -539,6 +533,12 @@ cdef class UnionArray(Content):
         if recursive:
             for x in self._contents:
                 x._touch_shape(recursive)
+
+    cdef object length_(self):
+        return self._tags.length_()
+
+    cdef object maybe_length(self):
+        return self._tags.maybe_length()
 
     def __repr__(self):
         return self._repr("", "", "")
@@ -1551,20 +1551,65 @@ cdef class UnionArray(Content):
             out.extend(content)
         return out
 
-    cdef int split(self, Continuation next) except -1:
-        next.contents = self._contents
-        return 0
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
+        if options["return_array"]:
+            if options["return_simplified"]:
+                make = UnionArray.simplified
+            else:
+                make = UnionArray
 
-    cdef object join(self, Continuation next, list contents):
-        make = (
-            UnionArray.simplified if next.options["return_simplified"] else UnionArray
+            def continuation():
+                return make(
+                    self._tags,
+                    self._index,
+                    [
+                        content._recursively_apply(
+                            action,
+                            depth,
+                            copy_context(depth_context),
+                            lateral_context,
+                            options,
+                        )
+                        for content in self._contents
+                    ],
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                for content in self._contents:
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
         )
-        return make(
-            self._tags,
-            self._index,
-            contents,
-            parameters=next.parameters_of(self),
-        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         nplike = self._backend.nplike

@@ -7,7 +7,7 @@ from awkward._cpp cimport kernels
 from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
-from awkward.contents.content cimport Content, Continuation, LazyLengthContent
+from awkward.contents.content cimport Content, copy_context, LazyLengthContent
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.index cimport INDEXU8, Index, Index64, Index8, IndexU8
@@ -15,15 +15,15 @@ from awkward.index cimport INDEXU8, Index, Index64, Index8, IndexU8
 import copy
 import json
 import math
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
 from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
-from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
+from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._nplikes.placeholder import PlaceholderArray
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._nplikes.typetracer import MaybeNone, TypeTracer
 from awkward._nplikes.virtual import VirtualNDArray
 from awkward._regularize import is_integer, is_integer_like
@@ -31,10 +31,8 @@ from awkward._typing import (
     TYPE_CHECKING,
     Any,
     Callable,
-    Final,
     Self,
     SupportsIndex,
-    final,
 )
 from awkward._util import UNSET
 from awkward.forms.bitmaskedform import BitMaskedForm
@@ -250,6 +248,7 @@ cdef class BitMaskedArray(LazyLengthContent):
         *,
         parameters=UNSET,
     ):
+        # before the length, see LazyLengthContent
         generator = self._length_generator
         return BitMaskedArray(
             self._mask if mask is UNSET else mask,
@@ -738,27 +737,68 @@ cdef class BitMaskedArray(LazyLengthContent):
     def _drop_none(self) -> Content:
         return self.to_ByteMaskedArray()._drop_none()
 
-    cdef int split(self, Continuation next) except -1:
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        int depth,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
         if self._backend.known_data:
-            next.contents = [self._content[0 : self.length_()]]
+            content = self._content[0 : self.length_()]
         else:
-            next.contents = [self._content]
-        return 0
+            content = self._content
 
-    cdef object join(self, Continuation next, list contents):
-        make = (
-            BitMaskedArray.simplified
-            if next.options["return_simplified"]
-            else BitMaskedArray
+        if options["return_array"]:
+            if options["return_simplified"]:
+                make = BitMaskedArray.simplified
+            else:
+                make = BitMaskedArray
+
+            def continuation():
+                return make(
+                    self._mask,
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    ),
+                    self._valid_when,
+                    self.length_(),
+                    self._lsb_order,
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                content._recursively_apply(
+                    action,
+                    depth,
+                    copy_context(depth_context),
+                    lateral_context,
+                    options,
+                )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
         )
-        return make(
-            self._mask,
-            contents[0],
-            self._valid_when,
-            self.length_(),
-            self._lsb_order,
-            parameters=next.parameters_of(self),
-        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
 
     def _to_packed(self, recursive: bool = True) -> Self:
         if self._content.is_record:
@@ -825,6 +865,7 @@ cdef class BitMaskedArray(LazyLengthContent):
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)
         mask = self._mask.to_nplike(backend.nplike)
+        # before the length, see LazyLengthContent
         generator = self._length_generator
         return BitMaskedArray(
             mask,

@@ -841,10 +841,10 @@ def apply_step(
             for x, p in zip(outcontent, parameters, strict=True)
         )
 
-    def broadcast_any_option():
+    def broadcast_any_option(is_option=lambda x: x.is_option):
         mask = None
         for x in contents:
-            if x.is_option:
+            if is_option(x):
                 m = x.mask_as_bool(valid_when=False)
                 if mask is None:
                     mask = m
@@ -867,15 +867,15 @@ def apply_step(
         nextinputs = []
         nextparameters = []
         for x in inputs:
-            if isinstance(x, IndexedOptionArray):
+            if isinstance(x, Content) and not is_option(x):
+                nextinputs.append(x._carry(valid_positions, True))
+                nextparameters.append(x._parameters)
+            elif isinstance(x, IndexedOptionArray):
                 carry = Index64(x.index.raw(backend.nplike)[valid_positions.data])
                 nextinputs.append(x.content._carry(carry, True))
                 nextparameters.append(x._parameters)
             elif isinstance(x, optiontypes):
                 nextinputs.append(x.project(nextmask))
-                nextparameters.append(x._parameters)
-            elif isinstance(x, Content):
-                nextinputs.append(x._carry(valid_positions, True))
                 nextparameters.append(x._parameters)
             else:
                 nextinputs.append(x)
@@ -939,10 +939,10 @@ def apply_step(
             elif not isinstance(xyc.form, ByteMaskedForm) or xyc.form.valid_when:
                 # Must make existing mask conform to our convention
                 xyc_as_bytemasked = xyc.to_ByteMaskedArray(valid_when=False)
-                unmasked.append(xyc_as_bytemasked.content)
+                unmasked.append(xyc_as_bytemasked.content[: xyc.length])
                 masks.append(NumpyArray(xyc_as_bytemasked.mask.data))
             else:
-                unmasked.append(xyc.content)
+                unmasked.append(xyc.content[: xyc.length])
                 masks.append(NumpyArray(xyc.mask.data))
 
         # (1) Apply ak_where action to unmasked inputs
@@ -1013,17 +1013,10 @@ def apply_step(
 
         # (4) Apply mask to unmasked selection results, recursively
         def apply_mask_action(inputs, backend, **kwargs):
-            if all(
-                x.is_leaf or (x.branch_depth == (False, 1) and is_string_like(x))
-                for x in inputs
-            ):
-                content, mask = inputs
-                if hasattr(mask, "content"):
-                    mask_as_idx = Index8(mask.content.data)
-                else:
-                    mask_as_idx = Index8(mask.data)
-                out = ByteMaskedArray(
-                    mask_as_idx,
+            content, mask = inputs
+            if mask.is_numpy:
+                out = ByteMaskedArray.simplified(
+                    Index8(mask.data),
                     content,
                     valid_when=False,
                 )
@@ -1199,7 +1192,19 @@ def apply_step(
             if all(not x.is_option or isinstance(x, UnmaskedArray) for x in contents):
                 return broadcast_any_option_all_UnmaskedArray()
             elif options["function_name"] == "ak.where":
-                return broadcast_any_option_akwhere()
+                # The elements are selected at the innermost level of the condition.
+                # A missing value there is only selected with its element.
+                if not _has_nested_lists(inputs[2]):
+                    return broadcast_any_option_akwhere()
+                # Above that level, a missing list propagates as in every other
+                # broadcast (see #3560), but other missing values are broadcast to
+                # the elements of the lists, like the ones that are not missing.
+                elif any(x.is_option and _has_nested_lists(x) for x in contents):
+                    return broadcast_any_option(
+                        lambda x: x.is_option and _has_nested_lists(x)
+                    )
+                else:
+                    return broadcast_any_list()
             else:
                 return broadcast_any_option()
 

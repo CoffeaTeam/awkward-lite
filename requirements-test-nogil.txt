@@ -1,3 +1,4 @@
+cloudpickle
 fsspec>=2022.11.0;sys_platform != "win32"
 jax[cpu]>=0.2.15;sys_platform != "win32"
 numexpr>=2.10.0

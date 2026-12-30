@@ -43,7 +43,6 @@ from awkward._backends.dispatch import (
     regularize_backend,
 )
 from awkward._behavior import get_array_class, get_record_class, highlevel_types
-from awkward._kernels import KernelError
 from awkward._layout import maybe_posaxis, wrap_layout
 from awkward._namedaxis import (
     NamedAxis,

@@ -105,6 +105,11 @@ cmake.version = ">=3.29"
 if.from-sdist = true
 cmake.define.AWKWARD_KERNEL_TESTS = false
 
+# Profilers and debuggers need the names of the C functions
+[[tool.scikit-build.overrides]]
+if.state = "editable"
+install.strip = false
+
 [[tool.dynamic-metadata]]
 provider = "scikit_build_core.metadata.fancy_pypi_readme"
 
@@ -339,6 +344,7 @@ known-first-party = ["awkward"]
 
 [dependency-groups]
 dev = [
+    "cloudpickle",
     "lark>=1.3.1",
     "numba; sys_platform != 'win32'",
     "numexpr",
@@ -370,7 +376,10 @@ cache-keys = [
 build-frontend = "build[uv]"
 build-verbosity = 1
 test-requires = ["pytest>=6"]
-test-command = "pytest -p no:cacheprovider {project}/tests-cpu-kernels {project}/tests-cpu-kernels-explicit"
+test-command = """\
+pytest -p no:cacheprovider {project}/tests-cpu-kernels {project}/tests-cpu-kernels-explicit \
+{project}/tests/test_0016_cython_classes.py {project}/tests/test_0016_cython_no_crashes.py \
+{project}/tests/test_0016_cython_same_results.py"""
 
 [tool.cibuildwheel.environment]
 PIP_ONLY_BINARY = "cmake,numpy"

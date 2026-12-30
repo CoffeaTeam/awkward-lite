@@ -232,7 +232,11 @@ foreach(source IN LISTS CYTHON_SOURCES)
   target_compile_features(${module} PRIVATE cxx_std_17)
   target_compile_definitions(${module} PRIVATE NPY_NO_DEPRECATED_API=NPY_2_0_API_VERSION)
   if(NOT MSVC)
-    target_compile_options(${module} PRIVATE -w)
+    # Generated code has many warnings, but this one is a bug (of Cython 3.3)
+    target_compile_options(
+      ${module}
+      PRIVATE
+        $<IF:$<CXX_COMPILER_ID:Clang,AppleClang>,-Wno-everything;-Werror=int-to-pointer-cast,-w>)
   endif()
   set_target_properties(
     ${module}

@@ -158,10 +158,12 @@ def test_broadcast_records_without_fields_keep_their_backend():
 def test_broadcast_error_names_scalars():
     inputs = [ak.to_layout(["a", "b"]), 1]
     with pytest.raises(ValueError, match=r"cannot broadcast: .*ListOffsetArray.*int"):
+        depth_context, lateral_context = NamedAxesWithDims.prepare_contexts(inputs)
         ak._broadcasting.broadcast_and_apply(
             inputs,
             lambda inputs, **kwargs: None,
-            *NamedAxesWithDims.prepare_contexts(inputs),
+            depth_context=depth_context,
+            lateral_context=lateral_context,
         )
 
 
@@ -174,9 +176,10 @@ def test_actions_can_change_options():
     with pytest.raises(ValueError, match="cannot broadcast"):
         ak.transform(without_left_broadcast, lists, numbers, expect_return_value=False)
 
-    # vector does this
+    # vector does this, when it has reached the numbers
     def without_a_rule(layouts, options, **kwargs):
-        options.pop("broadcast_parameters_rule", None)
+        if all(layout.is_numpy for layout in layouts):
+            options.pop("broadcast_parameters_rule", None)
 
     ak.transform(without_a_rule, lists, numbers, expect_return_value=False)
 

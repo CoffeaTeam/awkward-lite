@@ -414,7 +414,9 @@ def test_no_reference_cycles():
         ak.transform(lambda layout, **kwargs: None, lists)
 
     run()
-    gc.collect()
+    # what other tests left, such as the compiler of Numba, can take more than one pass
+    while gc.collect():
+        pass
     gc.disable()
     try:
         run()

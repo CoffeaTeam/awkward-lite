@@ -422,7 +422,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
             self._numbaview = None
             self._cpp_type = self._generator = self._lookup = None
             self.__class__ = new_class
-        if hasattr(self, "__awkward_validation__"):
+        if hasattr(type(self), "__awkward_validation__"):
             try:
                 self.__awkward_validation__()
             except Exception:
@@ -2000,7 +2000,7 @@ class Record(NDArrayOperatorsMixin):
         else:
             self._numbaview = None
             self.__class__ = new_class
-        if hasattr(self, "__awkward_validation__"):
+        if hasattr(type(self), "__awkward_validation__"):
             try:
                 self.__awkward_validation__()
             except Exception:

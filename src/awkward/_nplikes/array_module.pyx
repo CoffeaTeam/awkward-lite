@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+cimport numpy as cnp
+
 import inspect
 import math
 from functools import lru_cache
+
+import numpy
 
 from awkward._nplikes.array_like import maybe_materialize
 from awkward._nplikes.numpy_like import (
@@ -74,6 +78,24 @@ def _nplike_unique_has_equal_nan(module: Any) -> bool:
 
 
 ArrayLikeT = TypeVar("ArrayLikeT", bound=ArrayLike)
+
+
+cdef bint _is_plain_argument(object x) except -1:
+    """Does NumPy itself treat this argument as `apply_ufunc` does?"""
+    cdef cnp.ndarray array
+    if type(x) is cnp.ndarray:
+        array = <cnp.ndarray>x
+        # booleans and numbers
+        return cnp.PyArray_NDIM(array) > 0 and (
+            cnp.PyArray_TYPE(array) <= cnp.NPY_CLONGDOUBLE
+        )
+    elif type(x) is float:
+        return True
+    elif type(x) is int:
+        # other values may be out of bounds for the type of the array
+        return 0 <= x <= 127
+    else:
+        return False
 
 
 class ArrayModuleNumpyLike(NumpyLike[ArrayLikeT], metaclass=NominalMeta):
@@ -287,6 +309,16 @@ class ArrayModuleNumpyLike(NumpyLike[ArrayLikeT], metaclass=NominalMeta):
     ) -> ArrayLikeT | tuple[ArrayLikeT, ...]:
         if method != "__call__" or len(args) == 0:
             raise NotImplementedError
+
+        # NumPy itself does what follows with the most common arguments
+        if (
+            type(ufunc) is numpy.ufunc
+            # but it does not broadcast core dimensions, such as those of `np.vecdot`
+            and ufunc.signature is None
+            and not kwargs
+            and all([_is_plain_argument(x) for x in args])
+        ):
+            return ufunc(*args)
 
         args = list(maybe_materialize(*args))
         if kwargs and "out" in kwargs:

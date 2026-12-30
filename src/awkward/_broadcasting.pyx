@@ -18,6 +18,8 @@ from awkward._meta.meta cimport (
 )
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content, copy_context, first
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
 from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listarray cimport ListArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray, new_listoffsetarray
@@ -33,7 +35,6 @@ import functools
 import itertools
 from collections.abc import Sequence
 
-import awkward as ak
 from awkward._backends.dispatch import backend_of
 from awkward._namedaxis import (
     NAMED_AXIS_KEY,
@@ -43,19 +44,29 @@ from awkward._namedaxis import (
 )
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import NumpyMetadata
-from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._nplikes.shape import unknown_length
 from awkward._parameters import (
     parameters_are_empty,
     parameters_are_equal,
     parameters_intersect,
 )
-from awkward._typing import Any, JSONMapping
-from awkward._util import Sentinel
+from awkward._typing import Any, JSONMapping, TypedDict
+from awkward._util import UNSET, Sentinel
 from awkward.forms import ByteMaskedForm
 from awkward.record import Record
 
 np = NumpyMetadata.instance()
 numpy = Numpy.instance()
+
+
+class BroadcastOptions(TypedDict):
+    allow_records: bool
+    left_broadcast: bool
+    right_broadcast: bool
+    numpy_to_regular: bool
+    regular_to_jagged: bool
+    function_name: str | None
+    broadcast_parameters_rule: BroadcastParameterRule
 
 
 cdef object length_of_broadcast(object inputs):
@@ -103,41 +114,41 @@ cpdef list broadcast_pack(object inputs, list isscalar):
 
 
 cpdef object broadcast_unpack(Content x, list isscalar):
-    length = x.length_()
-    cdef bint is_empty = length is not unknown_length and length == 0
     if all(isscalar):
-        if is_empty:
+        if x.length_() is not unknown_length and x.length_() == 0:
             return x._getitem_nothing()._getitem_nothing()
         else:
             return x[0][0]
     else:
-        if is_empty:
+        if x.length_() is not unknown_length and x.length_() == 0:
             return x._getitem_nothing()
-        elif x._backend.known_data:
-            return x._getitem_at(0)
         else:
-            return x[0]
+            return x._getitem_at(0)
 
 
-cdef str in_function(Options options):
-    if options.function_name is None:
+cdef str in_function(dict options):
+    if options["function_name"] is None:
         return ""
     else:
-        return " in " + options.function_name
+        return " in " + options["function_name"]
 
 
-cdef object ensure_common_length(list contents, Options options):
-    cdef Content content = None, x
+cdef object ensure_common_length(list inputs, dict options):
+    cdef Content content = None, other_content
+    it = iter(inputs)
     length = unknown_length
-    for x in contents:
-        x_length = x.length_()
-        if x_length is unknown_length:
+    for content in it:
+        if content.length_() is not unknown_length:
+            length = content.length_()
+            break
+
+    for other_content in it:
+        other_length = other_content.length_()
+        if other_length is unknown_length:
             continue
-        elif content is None:
-            content, length = x, x_length
-        elif x_length != length:
+        if other_length != length:
             raise ValueError(
-                f"cannot broadcast {type(content).__name__} of length {length} with {type(x).__name__} of length {x_length}{in_function(options)}"
+                f"cannot broadcast {type(content).__name__} of length {length} with {type(other_content).__name__} of length {other_length}{in_function(options)}"
             )
     return length
 
@@ -313,25 +324,31 @@ BROADCAST_RULE_TO_FACTORY_IMPL = {
 
 cdef object broadcast_regular_dim_size(list contents):
     # Find known size out of our contents
-    cdef list sizes = [
-        (<RegularArray>c)._size
-        for c in contents
-        if (<Content>c).flags & IS_REGULAR and not (<Content>c).is_string_like()
-    ]
-    # We should only be without known sizes if we didn't find any regular arrays with known lengths;
-    # there is guaranteed to be at least one non-string list
-    dim_size = unknown_length
-    for size in sizes:
-        # Any unknown lengths can't be compared
-        if size is unknown_length:
-            continue
-        # Any zero-length column triggers zero broadcasting
-        if size == 0:
-            return size
-        elif dim_size is unknown_length:
-            dim_size = size
-        else:
-            dim_size = max(dim_size, size)
+    cdef Content c
+    cdef RegularArray x
+    it_non_string_regular_contents = iter(
+        [c for c in contents if c.flags & IS_REGULAR and not c.is_string_like()]
+    )
+    for x in it_non_string_regular_contents:
+        if x._size is not unknown_length:
+            dim_size = x._size
+            break
+    else:
+        # We should only be here if we didn't find any regular arrays with known lengths;
+        # there is guaranteed to be at least one non-string list
+        dim_size = unknown_length
+    # Now we know that we have at least one layout with concrete size, let's check the remainder
+    # dim_size=0 should win, though, so we require that dim_size != 0
+    if dim_size is not unknown_length and dim_size > 0:
+        for x in it_non_string_regular_contents:
+            # Any unknown lengths can't be compared
+            if x._size is unknown_length:
+                continue
+            # Any zero-length column triggers zero broadcasting
+            if x._size == 0:
+                return 0
+            else:
+                dim_size = max(dim_size, x._size)
     return dim_size
 
 
@@ -350,7 +367,6 @@ cdef Content broadcast_to_offsets_avoiding_carry(Content list_content, Index off
             return first((<ListOffsetArray>list_content)._content, next_length)
         else:
             return list_content._broadcast_tooffsets64(offsets).content
-
     elif isinstance(list_content, ListArray):
         listarray = <ListArray>list_content
         # Is this list contiguous?
@@ -385,155 +401,82 @@ cdef Content broadcast_to_offsets_avoiding_carry(Content list_content, Index off
         raise AssertionError
 
 
-cdef class Options:
-    def __init__(
-        self,
-        allow_records,
-        left_broadcast,
-        right_broadcast,
-        numpy_to_regular,
-        regular_to_jagged,
-        function_name,
-        broadcast_parameters_rule,
-        mapping=None,
-    ):
-        self.allow_records = allow_records
-        self.left_broadcast = left_broadcast
-        self.right_broadcast = right_broadcast
-        self.numpy_to_regular = numpy_to_regular
-        self.regular_to_jagged = regular_to_jagged
-        self.function_name = function_name
-        # Load the parameter broadcasting rule implementation
-        try:
-            self.parameters_factory = BROADCAST_RULE_TO_FACTORY_IMPL[
-                broadcast_parameters_rule
-            ]
-        except KeyError:
-            raise ValueError(
-                f"`broadcast_parameters_rule` should be one of {[str(x) for x in BroadcastParameterRule]}, "
-                f"but this routine received `{broadcast_parameters_rule}`"
-            ) from None
-        if mapping is None:
-            mapping = {
-                "allow_records": allow_records,
-                "left_broadcast": left_broadcast,
-                "right_broadcast": right_broadcast,
-                "numpy_to_regular": numpy_to_regular,
-                "regular_to_jagged": regular_to_jagged,
-                "function_name": function_name,
-                "broadcast_parameters_rule": broadcast_parameters_rule,
-            }
-        self.mapping = mapping
-
-    cdef int read(self) except -1:
-        """Python actions get the mapping and can change it."""
-        mapping = self.mapping
-        self.allow_records = mapping.get("allow_records", self.allow_records)
-        self.left_broadcast = mapping.get("left_broadcast", self.left_broadcast)
-        self.right_broadcast = mapping.get("right_broadcast", self.right_broadcast)
-        self.numpy_to_regular = mapping.get("numpy_to_regular", self.numpy_to_regular)
-        self.regular_to_jagged = mapping.get(
-            "regular_to_jagged", self.regular_to_jagged
-        )
-        return 0
-
-
-@cython.freelist(8)
-cdef class Step:
-    def __call__(self):
-        return broadcast_any(self)
-
-    # Python does not copy functions either
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        return self
-
-
 cdef class Action:
-    cdef tuple run(self, Step step):
+    cdef tuple run(self, list inputs, list contents, Backend backend):
         raise NotImplementedError
 
 
-def apply_step(
-    backend: Backend,
-    inputs: Sequence,
-    action,
-    depth: int,
-    depth_context,
-    lateral_context,
-    options: dict,
-):
-    return apply_action(
-        backend,
-        list(inputs),
-        action,
-        depth,
-        depth_context,
-        lateral_context,
-        # `ak.transform` has options of its own, too
-        Options(
-            options["allow_records"],
-            options["left_broadcast"],
-            options["right_broadcast"],
-            options["numpy_to_regular"],
-            options["regular_to_jagged"],
-            options["function_name"],
-            options["broadcast_parameters_rule"],
-            options,
-        ),
-    )
-
-
-cdef tuple descend(Step step, list inputs, int depth):
-    """Apply the action to the contents of the inputs of this step."""
-    return apply_action(
-        step.backend,
-        inputs,
-        step.action,
-        depth,
-        copy_context(step.depth_context),
-        step.lateral_context,
-        step.options,
-    )
-
-
-cdef tuple apply_action(
+cpdef tuple apply_step(
     Backend backend,
     list inputs,
     object action,
     int depth,
     object depth_context,
     object lateral_context,
-    Options options,
+    dict options,
 ):
-    cdef int flags = 0
-    cdef Content content
+    cdef Content x
     # This happens when descending anyway, but setting the option does it before action.
-    if options.numpy_to_regular:
-        inputs = numpy_to_regular(inputs)
-
-    # Rare that any function would want this, but some do.
-    if options.regular_to_jagged:
+    if options["numpy_to_regular"] and any(
+        [isinstance(o, NumpyArray) and o.data.ndim != 1 for o in inputs]
+    ):
         inputs = [
-            x.to_ListOffsetArray64(False) if isinstance(x, RegularArray) else x
-            for x in inputs
+            o.to_RegularArray() if isinstance(o, NumpyArray) else o for o in inputs
         ]
 
-    cdef list contents = [x for x in inputs if isinstance(x, Content)]
-    for content in contents:
-        flags |= content.flags
+    # Rare that any function would want this, but some do.
+    if options["regular_to_jagged"]:
+        inputs = [
+            o.to_ListOffsetArray64(False) if isinstance(o, RegularArray) else o
+            for o in inputs
+        ]
+
+    cdef list contents = [o for o in inputs if isinstance(o, Content)]
 
     # Handle implicit right-broadcasting (NumPy-like broadcasting).
-    cdef list nextinputs = None
-    if options.right_broadcast and flags & IS_LIST:
-        nextinputs = right_broadcast(
-            inputs, contents, depth, depth_context, lateral_context
-        )
-        # Did a broadcast take place?
-        if nextinputs is not None:
-            return apply_action(
+    cdef bint any_list = False, same_depth = True
+    cdef Py_ssize_t max_depth = 0
+    if options["right_broadcast"]:
+        for x in contents:
+            any_list = any_list or x.flags & IS_LIST
+            same_depth = same_depth and x.purelist_depth_() == (<Content>contents[0]).purelist_depth_()
+            max_depth = max(max_depth, x.purelist_depth_())
+
+    # Does a broadcast take place?
+    if any_list and not same_depth:
+        if (
+            max_depth > 0
+            and all([x.purelist_isregular_() for x in contents])
+            and all([x.purelist_depth_() != -1 for x in contents])
+        ):
+            nextinputs = []
+
+            named_axes_with_ndims = depth_context[NAMED_AXIS_KEY]
+            seen_named_axes = lateral_context[NAMED_AXIS_KEY]
+            for i, ((named_axis, ndim), o) in enumerate(
+                zip(named_axes_with_ndims, inputs, strict=True)
+            ):
+                if isinstance(o, Content):
+                    # rightbroadcast
+                    for _ in range(o.purelist_depth, max_depth):
+                        o = RegularArray(o, 1, o.length)
+                        # track new dimensions for named axis
+                        # rightbroadcasting adds a new first(!) dimension at depth
+                        seen_named_axis, _seen_ndim = seen_named_axes[i]
+                        named_axis = _add_named_axis(named_axis, depth, ndim)
+                        depth_context[NAMED_AXIS_KEY][i] = (
+                            _unify_named_axis(named_axis, seen_named_axis),
+                            ndim + 1 if ndim is not None else ndim,
+                        )
+                        # mirror into the lateral context (independent storage
+                        # now; this used to rely on the two contexts sharing it)
+                        lateral_context[NAMED_AXIS_KEY][i] = depth_context[
+                            NAMED_AXIS_KEY
+                        ][i]
+                    nextinputs.append(o)
+                else:
+                    nextinputs.append(o)
+            return apply_step(
                 backend,
                 nextinputs,
                 action,
@@ -547,16 +490,27 @@ cdef tuple apply_action(
     step.backend = backend
     step.inputs = inputs
     step.contents = contents
-    # Now all lengths must agree
-    step.length = ensure_common_length(contents, options)
     step.action = action
     step.depth = depth
     step.depth_context = depth_context
     step.lateral_context = lateral_context
     step.options = options
 
+    # Now all lengths must agree
+    step.length = ensure_common_length(contents, options)
+
+    # Load the parameter broadcasting rule implementation
+    rule = options["broadcast_parameters_rule"]
+    try:
+        step.parameters_factory = BROADCAST_RULE_TO_FACTORY_IMPL[rule]
+    except KeyError:
+        raise ValueError(
+            f"`broadcast_parameters_rule` should be one of {[str(o) for o in BroadcastParameterRule]}, "
+            f"but this routine received `{rule}`"
+        ) from None
+
     if isinstance(action, Action):
-        result = (<Action>action).run(step)
+        result = (<Action>action).run(inputs, contents, backend)
     else:
         result = action(
             inputs,
@@ -565,762 +519,825 @@ cdef tuple apply_action(
             lateral_context=lateral_context,
             continuation=step,
             backend=backend,
-            options=options.mapping,
+            options=options,
         )
 
-    if result is None:
-        return broadcast_any(step)
-
-    if not isinstance(result, tuple):
-        raise AssertionError(result)
-    for x in result:
-        if not isinstance(x, Content):
-            raise AssertionError(result)
-    for content in result:
-        if content._backend is not backend:
+    if isinstance(result, tuple) and all([isinstance(o, Content) for o in result]):
+        if any([x._backend is not backend for x in result]):
             raise ValueError(
                 "broadcasting action returned layouts with different backends: ",
-                ", ".join([content.backend.name for content in result]),
+                ", ".join([o.backend.name for o in result]),
             )
-    # it can be a subclass, such as a namedtuple
-    return tuple(result)
-
-
-cdef list numpy_to_regular(list inputs):
-    cdef Content x
-    for content in inputs:
-        if isinstance(content, Content):
-            x = <Content>content
-            if x.flags & IS_NUMPY and x._mergeable_ndim() != 1:
-                # (`x` is typed, and so it would be in this list comprehension)
-                return [
-                    y.to_RegularArray() if isinstance(y, NumpyArray) else y
-                    for y in inputs
-                ]
-    return inputs
-
-
-cdef list right_broadcast(
-    list inputs,
-    list contents,
-    int depth,
-    object depth_context,
-    object lateral_context,
-):
-    """The inputs with new dimensions that make their depths equal, or None if they are."""
-    cdef Content content
-    cdef Py_ssize_t content_depth, max_depth = 0
-    cdef bint equal = True
-    for content in contents:
-        if not content.purelist_isregular_():
-            return None
-    for i, content in enumerate(contents):
-        content_depth = content.purelist_depth_()
-        if content_depth == -1:
-            return None
-        if i > 0 and content_depth != max_depth:
-            equal = False
-        max_depth = max(max_depth, content_depth)
-    if equal:
-        return None
-
-    cdef list nextinputs = []
-    named_axes_with_ndims = depth_context[NAMED_AXIS_KEY]
-    seen_named_axes = lateral_context[NAMED_AXIS_KEY]
-    for i, ((named_axis, ndim), o) in enumerate(
-        zip(named_axes_with_ndims, inputs, strict=True)
-    ):
-        if isinstance(o, Content):
-            # rightbroadcast
-            for _ in range((<Content>o).purelist_depth_(), max_depth):
-                o = new_regulararray(o, 1, (<Content>o).length_(), None)
-                # track new dimensions for named axis
-                # rightbroadcasting adds a new first(!) dimension at depth
-                seen_named_axis, _seen_ndim = seen_named_axes[i]
-                named_axis = _add_named_axis(named_axis, depth, ndim)
-                named_axes_with_ndims[i] = (
-                    _unify_named_axis(named_axis, seen_named_axis),
-                    ndim + 1 if ndim is not None else ndim,
-                )
-                # mirror into the lateral context (independent storage
-                # now; this used to rely on the two contexts sharing it)
-                seen_named_axes[i] = named_axes_with_ndims[i]
-        nextinputs.append(o)
-    return nextinputs
-
-
-cdef int add_dimension(Step step, Py_ssize_t i, int axis) except -1:
-    """Track a new dimension of one of the inputs for its named axes."""
-    named_axes = step.depth_context[NAMED_AXIS_KEY]
-    named_axis, ndim = named_axes[i]
-    named_axes[i] = (
-        _add_named_axis(named_axis, axis, ndim),
-        ndim + 1 if ndim is not None else ndim,
-    )
-    # mirror into the lateral context (independent storage)
-    step.lateral_context[NAMED_AXIS_KEY][i] = named_axes[i]
-    return 0
-
-
-# This is one big switch statement.
-cdef tuple broadcast_any(Step step):
-    cdef int flags = 0, all_flags = ~0
-    cdef bint any_nd_numpy = False, any_list = False, any_indexed = False
-    cdef bint only_unmasked = True
-    cdef Content x
-    if not isinstance(step.action, Action):
-        step.options.read()
-    for x in step.contents:
-        flags |= x.flags
-        if x.flags & IS_NUMPY:
-            any_nd_numpy = any_nd_numpy or x._mergeable_ndim() != 1
-        elif x.flags & IS_LIST:
-            any_list = any_list or not x.is_string_like()
-        elif x.flags & IS_OPTION:
-            only_unmasked = only_unmasked and x.flags & IS_UNMASKED
-        elif x.flags & IS_INDEXED:
-            any_indexed = True
-
-    # Any EmptyArrays?
-    if flags & IS_UNKNOWN:
-        return broadcast_any_unknown(step)
-
-    # Any NumpyArrays with ndim != 1?
-    elif any_nd_numpy:
-        return broadcast_any_nd_numpy(step)
-
-    # Any IndexedArrays?
-    elif any_indexed:
-        return broadcast_any_indexed(step)
-
-    # Any UnionArrays?
-    elif flags & IS_UNION:
-        return broadcast_any_union(step)
-
-    # Any option-types?
-    elif flags & IS_OPTION:
-        if only_unmasked:
-            return broadcast_any_option_all_UnmaskedArray(step)
-        elif step.options.function_name == "ak.where":
-            return broadcast_any_option_akwhere(step)
-        else:
-            return broadcast_any_option(step)
-
-    # Any non-string list-types?
-    elif any_list:
-        return broadcast_any_list(step)
-
-    # Any RecordArrays?
-    elif flags & IS_RECORD:
-        return broadcast_any_record(step)
-
+        # it can be a subclass, such as a namedtuple
+        return tuple(result)
+    elif result is None:
+        return step.continuation()
     else:
-        raise ValueError(
-            "cannot broadcast: {}{}".format(
-                ", ".join([repr(type(y)) for y in step.inputs]),
-                in_function(step.options),
+        raise AssertionError(result)
+
+
+@cython.final
+@cython.freelist(8)
+cdef class Step:
+    """
+    The variables of one call of `apply_step`, and what would be the functions inside of
+    it: those would have to be created in every call, and would refer to each other, a
+    reference cycle that keeps the arrays alive.
+
+    This is the `continuation` that actions get.
+    """
+
+    cdef Backend backend
+    cdef list inputs
+    cdef list contents
+    cdef object action
+    cdef int depth
+    cdef object depth_context
+    cdef object lateral_context
+    cdef dict options
+    cdef object length
+    cdef object parameters_factory
+
+    # This whole class is one big switch statement.
+    cdef tuple broadcast_any_record(self):
+        cdef Content x
+        if not self.options["allow_records"]:
+            raise ValueError(f"cannot broadcast records{in_function(self.options)}")
+
+        frozen_record_fields = UNSET
+        cdef RecordArray first_record = [
+            x for x in self.contents if x.flags & IS_RECORD
+        ][0]
+        nextparameters = []
+
+        for x in self.contents:
+            if x.flags & IS_RECORD:
+                nextparameters.append(x._parameters)
+
+                # Ensure all records are tuples, or all records are records
+                if x.is_tuple_() != first_record.is_tuple_():
+                    raise TypeError(
+                        f"cannot broadcast a tuple against a record{in_function(self.options)}"
+                    )
+
+                # Check fields match for records
+                if not x.is_tuple_():
+                    if frozen_record_fields is UNSET:
+                        frozen_record_fields = frozenset(x.fields_())
+                    elif frozen_record_fields != frozenset(x.fields_()):
+                        raise ValueError(
+                            "cannot broadcast records because fields don't "
+                            "match{}:\n    {}\n    {}".format(
+                                in_function(self.options),
+                                ", ".join(sorted(first_record.fields)),
+                                ", ".join(sorted(x.fields)),
+                            )
+                        )
+            else:
+                nextparameters.append(NO_PARAMETERS)
+
+        numoutputs = None
+        outcontents = []
+        for field in first_record.fields_():
+            outcontents.append(
+                apply_step(
+                    self.backend,
+                    [
+                        o.content(field) if isinstance(o, RecordArray) else o
+                        for o in self.inputs
+                    ],
+                    self.action,
+                    self.depth,
+                    copy_context(self.depth_context),
+                    self.lateral_context,
+                    self.options,
+                )
             )
+            if numoutputs is None:
+                numoutputs = len(outcontents[-1])
+            else:
+                assert numoutputs == len(outcontents[-1])
+
+        # With zero fields the loop above never runs, so no recursion tells us
+        # the output count; default to a single RecordArray.
+        if numoutputs is None:
+            numoutputs = 1
+
+        parameters = self.parameters_factory(nextparameters, numoutputs)
+
+        return tuple(
+            [
+                RecordArray(
+                    [o[i] for o in outcontents],
+                    # Explicitly set fields to None if this is a tuple
+                    None if first_record.is_tuple_() else first_record.fields_(),
+                    self.length,
+                    parameters=p,
+                    # records without fields have no contents to take it from
+                    backend=self.backend,
+                )
+                for i, p in enumerate(parameters)
+            ]
         )
 
+    cdef tuple broadcast_any_list(self):
+        cdef Content x, offsets_content
+        cdef RegularArray regular
+        cdef Index offsets
+        cdef bint dimsize_maybe_broadcastable, dimsize_is_zero, content_size_maybe_one
+        cdef bint all_regular = True
+        cdef dict options = self.options
+        nplike = self.backend.nplike
+        # Under the category of "is_list", we have both strings and non-strings
+        # The strings should behave like non-lists within these routines.
 
-cdef tuple broadcast_any_record(Step step):
-    cdef Options options = step.options
-    cdef Content x
-    cdef list contents = step.contents
-    if not options.allow_records:
-        raise ValueError(f"cannot broadcast records{in_function(options)}")
+        named_axes_with_ndims = self.depth_context[NAMED_AXIS_KEY]
+        # Are the non-string list types exclusively regular?
+        for x in self.contents:
+            all_regular = all_regular and (
+                x.flags & IS_REGULAR or (x.is_string_like() or not x.flags & IS_LIST)
+            )
+        if all_regular:
+            # Compute the expected dim size
+            dim_size = broadcast_regular_dim_size(self.contents)
+            dimsize_maybe_broadcastable = dim_size is unknown_length or dim_size > 1
+            dimsize_is_zero = dim_size is not unknown_length and dim_size == 0
 
-    cdef RecordArray first_record = None
-    frozen_record_fields = None
-    cdef list nextparameters = []
+            # Build a broadcast index for size=1 contents
+            size_one_carry_index = None
+            for x in self.contents:
+                if (
+                    (
+                        # Strings don't count as lists in this context
+                        not x.is_string_like()
+                        # Is this layout known to be size==1?
+                        and x.flags & IS_REGULAR
+                        and (<RegularArray>x)._size is not unknown_length
+                        and (<RegularArray>x)._size == 1
+                    )
+                    # Will this non-list be left-broadcast?
+                    or (options["left_broadcast"] and not x.flags & IS_LIST)
+                ) and (
+                    # Does the computed dim_size support broadcasting
+                    dimsize_maybe_broadcastable and size_one_carry_index is None
+                ):
+                    # For any (N, 1) array or non-list, we know we'll broadcast to (N, M) where M is maxsize
+                    size_one_carry_index = Index64(
+                        nplike.repeat(
+                            nplike.arange(
+                                nplike.shape_item_as_index(self.length),
+                                dtype=np.int64,
+                            ),
+                            nplike.shape_item_as_index(dim_size),
+                        ),
+                        nplike=nplike,
+                    )
 
-    for x in contents:
-        if x.flags & IS_RECORD:
-            nextparameters.append(x._parameters)
-            if first_record is None:
-                first_record = <RecordArray>x
+            # W.r.t broadcasting against other lists, we have three possibilities
+            # a. any (exactly) size-0 content broadcasts all other regular dimensions to 0
+            # b. any (exactly) size-1 content broadcasts to the `size_one_carry_index``
+            # c. otherwise, the list size should equal the dimension; recurse into the content as-is
 
-            # Ensure all records are tuples, or all records are records
-            if x.is_tuple_() != first_record.is_tuple_():
-                raise TypeError(
-                    f"cannot broadcast a tuple against a record{in_function(options)}"
-                )
+            # Non-lists are left-broadcast to the dimension size, as in the general case below.
+            # Strings are appended as-is.
+            nextinputs = []
+            nextparameters = []
+            for i, o in enumerate(self.inputs):
+                if isinstance(o, RegularArray) and not is_string_like(o):
+                    regular = <RegularArray>o
+                    size = regular._size
+                    content_size_maybe_one = size is not unknown_length and size == 1
+                    # If dimsize is known to be exactly zero, all contents are zero length
+                    if dimsize_is_zero:
+                        nextinputs.append(regular._content[:0])
+                        nextparameters.append(regular._parameters)
+                    # If we have a known size=1 content, then broadcast it to the dimension size
+                    elif dimsize_maybe_broadcastable and content_size_maybe_one:
+                        nextinputs.append(
+                            first(regular._content, regular.length_() * size)._carry(
+                                size_one_carry_index, allow_lazy=False
+                            )
+                        )
+                        nextparameters.append(regular._parameters)
+                        # track new dimensions for named axis
+                        # rightbroadcasting adds a new first(!) dimension as depth
+                        named_axis, ndim = named_axes_with_ndims[i]
+                        self.depth_context[NAMED_AXIS_KEY][i] = (
+                            _add_named_axis(named_axis, self.depth, ndim),
+                            ndim + 1 if ndim is not None else ndim,
+                        )
+                        # mirror into the lateral context (independent storage)
+                        self.lateral_context[NAMED_AXIS_KEY][i] = self.depth_context[
+                            NAMED_AXIS_KEY
+                        ][i]
+                    # Any unknown values or sizes are assumed to be correct as-is
+                    elif (
+                        dim_size is unknown_length
+                        or size is unknown_length
+                        or size == dim_size
+                    ):
+                        nextinputs.append(
+                            first(regular._content, regular.length_() * size)
+                        )
+                        nextparameters.append(regular._parameters)
+                    else:
+                        raise ValueError(
+                            "cannot broadcast RegularArray of size "
+                            f"{size} with RegularArray of size {dim_size}{in_function(options)}"
+                        )
+                # Handle implicit left-broadcasting (non-NumPy-like broadcasting).
+                elif (
+                    options["left_broadcast"]
+                    and isinstance(o, Content)
+                    and not (<Content>o).flags & IS_LIST
+                ):
+                    if dimsize_is_zero:
+                        nextinputs.append(o[:0])
+                    elif dimsize_maybe_broadcastable:
+                        nextinputs.append(
+                            o._carry(size_one_carry_index, allow_lazy=False)
+                        )
+                    else:
+                        nextinputs.append(o)
+                    nextparameters.append(NO_PARAMETERS)
+                    # track new dimensions for named axis
+                    # leftbroadcasting adds a new last dimension at depth + 1
+                    named_axis, ndim = named_axes_with_ndims[i]
+                    self.depth_context[NAMED_AXIS_KEY][i] = (
+                        _add_named_axis(named_axis, self.depth + 1, ndim),
+                        ndim + 1 if ndim is not None else ndim,
+                    )
+                    # mirror into the lateral context (independent storage)
+                    self.lateral_context[NAMED_AXIS_KEY][i] = self.depth_context[
+                        NAMED_AXIS_KEY
+                    ][i]
+                else:
+                    nextinputs.append(o)
+                    nextparameters.append(NO_PARAMETERS)
 
-            # Check fields match for records
-            if not x.is_tuple_() and x is not first_record:
-                if frozen_record_fields is None:
-                    frozen_record_fields = frozenset(first_record.fields_())
-                if frozen_record_fields != frozenset(x.fields_()):
-                    raise ValueError(
-                        "cannot broadcast records because fields don't "
-                        "match{}:\n    {}\n    {}".format(
-                            in_function(options),
-                            ", ".join(sorted(first_record.fields)),
-                            ", ".join(sorted(x.fields)),
+            outcontent = apply_step(
+                self.backend,
+                nextinputs,
+                self.action,
+                self.depth + 1,
+                copy_context(self.depth_context),
+                self.lateral_context,
+                options,
+            )
+            parameters = self.parameters_factory(nextparameters, len(outcontent))
+
+            return tuple(
+                [
+                    new_regulararray(o, dim_size, self.length, p)
+                    for o, p in zip(outcontent, parameters, strict=True)
+                ]
+            )
+        # General list-handling case: the offsets of each list may be different.
+        else:
+            offsets_content = None
+
+            # Find the offsets to broadcast to, taking the "best" list
+            for x in self.contents:
+                if (
+                    x.flags & IS_LIST
+                    and not x.flags & IS_REGULAR
+                    and not x.is_string_like()
+                    and (
+                        offsets_content is None
+                        or (
+                            offset_source_rank(x) < offset_source_rank(offsets_content)
                         )
                     )
-        else:
-            nextparameters.append(NO_PARAMETERS)
+                ):
+                    offsets_content = x
 
-    numoutputs = None
-    cdef list outcontents = []
-    for field in first_record.fields_():
-        outcontent = descend(
-            step,
-            [
-                y.content(field) if isinstance(y, RecordArray) else y
-                for y in step.inputs
-            ],
-            step.depth,
-        )
-        outcontents.append(outcontent)
-        if numoutputs is None:
-            numoutputs = len(outcontent)
-        else:
-            assert numoutputs == len(outcontent)
+            # Build the offsets of the lowest-ranking source
+            offsets = offsets_content._compact_offsets64(True)
 
-    # With zero fields the loop above never runs, so no recursion tells us
-    # the output count; default to a single RecordArray.
-    if numoutputs is None:
-        numoutputs = 1
-
-    parameters = options.parameters_factory(nextparameters, numoutputs)
-
-    return tuple(
-        [
-            RecordArray(
-                [y[i] for y in outcontents],
-                # Explicitly set fields to None if this is a tuple
-                None if first_record.is_tuple_() else first_record.fields_(),
-                step.length,
-                parameters=p,
-                # records without fields have no contents to take it from
-                backend=step.backend,
-            )
-            for i, p in enumerate(parameters)
-        ]
-    )
-
-
-cdef tuple broadcast_any_list(Step step):
-    cdef Content x
-    # Under the category of "is_list", we have both strings and non-strings
-    # The strings should behave like non-lists within these routines.
-
-    # Are the non-string list types exclusively regular?
-    for x in step.contents:
-        if x.flags & IS_LIST and not x.flags & IS_REGULAR and not x.is_string_like():
-            return broadcast_any_list_offsets(step)
-    return broadcast_any_list_regular(step)
-
-
-cdef tuple broadcast_any_list_regular(Step step):
-    nplike = step.backend.nplike
-    cdef Options options = step.options
-    cdef list inputs = step.inputs
-    cdef Content x
-    length = step.length
-
-    # Compute the expected dim size
-    dim_size = broadcast_regular_dim_size(step.contents)
-    cdef bint dimsize_maybe_broadcastable = dim_size is unknown_length or dim_size > 1
-    cdef bint dimsize_is_zero = dim_size is not unknown_length and dim_size == 0
-
-    # Build a broadcast index for size=1 contents, if there are any
-    size_one_carry_index = None
-    if dimsize_maybe_broadcastable:
-        for x in step.contents:
-            if (
-                # Strings don't count as lists in this context
-                not x.is_string_like()
-                # Is this layout known to be size==1?
-                and x.flags & IS_REGULAR
-                and (<RegularArray>x)._size is not unknown_length
-                and (<RegularArray>x)._size == 1
-            ) or (
-                # Will this non-list be left-broadcast?
-                options.left_broadcast and not x.flags & IS_LIST
-            ):
-                # For any (N, 1) array or non-list, we know we'll broadcast to (N, M) where M is maxsize
-                size_one_carry_index = Index64(
-                    nplike.repeat(
-                        nplike.arange(
-                            nplike.shape_item_as_index(length),
-                            dtype=np.int64,
-                        ),
-                        nplike.shape_item_as_index(dim_size),
-                    ),
-                    nplike=nplike,
-                )
-                break
-
-    # W.r.t broadcasting against other lists, we have three possibilities
-    # a. any (exactly) size-0 content broadcasts all other regular dimensions to 0
-    # b. any (exactly) size-1 content broadcasts to the `size_one_carry_index``
-    # c. otherwise, the list size should equal the dimension; recurse into the content as-is
-
-    # Non-lists are left-broadcast to the dimension size, as in the general case below.
-    # Strings are appended as-is.
-    cdef list nextinputs = [], nextparameters = []
-    for i, y in enumerate(inputs):
-        if isinstance(y, RegularArray) and not (<Content>y).is_string_like():
-            x = <Content>y
-            size = (<RegularArray>x)._size
-            # If dimsize is known to be exactly zero, all contents are zero length
-            if dimsize_is_zero:
-                nextinputs.append((<RegularArray>x)._content[:0])
-            # If we have a known size=1 content, then broadcast it to the dimension size
-            elif (
-                dimsize_maybe_broadcastable and size is not unknown_length and size == 1
-            ):
-                nextinputs.append(
-                    first((<RegularArray>x)._content, x.length_() * size)._carry(
-                        size_one_carry_index, allow_lazy=False
+            nextinputs = []
+            nextparameters = []
+            for i, o in enumerate(self.inputs):
+                if (
+                    isinstance(o, Content)
+                    and (<Content>o).flags & IS_LIST
+                    and not is_string_like(o)
+                ):
+                    next_content = broadcast_to_offsets_avoiding_carry(o, offsets)
+                    nextinputs.append(next_content)
+                    nextparameters.append((<Content>o)._parameters)
+                # Handle implicit left-broadcasting (non-NumPy-like broadcasting).
+                elif options["left_broadcast"] and isinstance(o, Content):
+                    nextinputs.append(
+                        new_regulararray(o, 1, (<Content>o).length_(), None)
+                        ._broadcast_tooffsets64(offsets)
+                        .content
                     )
-                )
-                # rightbroadcasting adds a new first(!) dimension as depth
-                add_dimension(step, i, step.depth)
-            # Any unknown values or sizes are assumed to be correct as-is
-            elif (
-                dim_size is unknown_length
-                or size is unknown_length
-                or size == dim_size
-            ):
-                nextinputs.append(
-                    first((<RegularArray>x)._content, x.length_() * size)
-                )
-            else:
-                raise ValueError(
-                    "cannot broadcast RegularArray of size "
-                    f"{size} with RegularArray of size {dim_size}{in_function(options)}"
-                )
-            nextparameters.append(x._parameters)
-        # Handle implicit left-broadcasting (non-NumPy-like broadcasting).
-        elif (
-            options.left_broadcast
-            and isinstance(y, Content)
-            and not (<Content>y).flags & IS_LIST
-        ):
-            if dimsize_is_zero:
-                nextinputs.append(y[:0])
-            elif dimsize_maybe_broadcastable:
-                nextinputs.append(y._carry(size_one_carry_index, allow_lazy=False))
-            else:
-                nextinputs.append(y)
-            nextparameters.append(NO_PARAMETERS)
-            # leftbroadcasting adds a new last dimension at depth + 1
-            add_dimension(step, i, step.depth + 1)
-        else:
-            nextinputs.append(y)
-            nextparameters.append(NO_PARAMETERS)
+                    nextparameters.append(NO_PARAMETERS)
+                    # track new dimensions for named axis
+                    # leftbroadcasting adds a new last dimension at depth + 1
+                    named_axis, ndim = named_axes_with_ndims[i]
+                    self.depth_context[NAMED_AXIS_KEY][i] = (
+                        _add_named_axis(named_axis, self.depth + 1, ndim),
+                        ndim + 1 if ndim is not None else ndim,
+                    )
+                    # mirror into the lateral context (independent storage)
+                    self.lateral_context[NAMED_AXIS_KEY][i] = self.depth_context[
+                        NAMED_AXIS_KEY
+                    ][i]
+                else:
+                    nextinputs.append(o)
+                    nextparameters.append(NO_PARAMETERS)
 
-    cdef tuple outcontent = descend(step, nextinputs, step.depth + 1)
-    parameters = options.parameters_factory(nextparameters, len(outcontent))
-
-    return tuple(
-        [
-            new_regulararray(<Content>y, dim_size, length, p)
-            for y, p in zip(outcontent, parameters, strict=True)
-        ]
-    )
-
-
-# General list-handling case: the offsets of each list may be different.
-cdef tuple broadcast_any_list_offsets(Step step):
-    cdef Options options = step.options
-    cdef Content x, offsets_content = None
-
-    # Find the offsets to broadcast to, taking the "best" list
-    for x in step.contents:
-        if (
-            x.flags & IS_LIST
-            and not x.flags & IS_REGULAR
-            and not x.is_string_like()
-            and (
-                offsets_content is None
-                or offset_source_rank(x) < offset_source_rank(offsets_content)
+            outcontent = apply_step(
+                self.backend,
+                nextinputs,
+                self.action,
+                self.depth + 1,
+                copy_context(self.depth_context),
+                self.lateral_context,
+                options,
             )
-        ):
-            offsets_content = x
+            parameters = self.parameters_factory(nextparameters, len(outcontent))
 
-    # Build the offsets of the lowest-ranking source
-    cdef Index offsets
-    if isinstance(offsets_content, ListOffsetArray):
-        offsets = (<ListOffsetArray>offsets_content).compact_offsets(True)
-    else:
-        offsets = offsets_content._compact_offsets64(True)
-
-    cdef list nextinputs = [], nextparameters = []
-    for i, y in enumerate(step.inputs):
-        if not isinstance(y, Content):
-            nextinputs.append(y)
-            nextparameters.append(NO_PARAMETERS)
-            continue
-        x = <Content>y
-        if x.flags & IS_LIST and not x.is_string_like():
-            nextinputs.append(broadcast_to_offsets_avoiding_carry(x, offsets))
-            nextparameters.append(x._parameters)
-        # Handle implicit left-broadcasting (non-NumPy-like broadcasting).
-        elif options.left_broadcast:
-            nextinputs.append(
-                new_regulararray(x, 1, x.length_(), None)
-                ._broadcast_tooffsets64(offsets)
-                .content
+            return tuple(
+                [
+                    new_listoffsetarray(offsets, o, p)
+                    for o, p in zip(outcontent, parameters, strict=True)
+                ]
             )
-            nextparameters.append(NO_PARAMETERS)
-            # leftbroadcasting adds a new last dimension at depth + 1
-            add_dimension(step, i, step.depth + 1)
-        else:
-            nextinputs.append(x)
-            nextparameters.append(NO_PARAMETERS)
 
-    cdef tuple outcontent = descend(step, nextinputs, step.depth + 1)
-    parameters = options.parameters_factory(nextparameters, len(outcontent))
-
-    return tuple(
-        [
-            new_listoffsetarray(offsets, <Content>y, p)
-            for y, p in zip(outcontent, parameters, strict=True)
-        ]
-    )
-
-
-cdef tuple broadcast_any_option_all_UnmaskedArray(Step step):
-    cdef list nextinputs = [], nextparameters = []
-    for x in step.inputs:
-        if isinstance(x, UnmaskedArray):
-            nextinputs.append(x.content)
-            nextparameters.append(x._parameters)
-        elif isinstance(x, Content):
-            nextinputs.append(x)
-            nextparameters.append(x._parameters)
-        else:
-            nextinputs.append(x)
-            nextparameters.append(NO_PARAMETERS)
-
-    outcontent = descend(step, nextinputs, step.depth)
-    parameters = step.options.parameters_factory(nextparameters, len(outcontent))
-
-    return tuple(
-        [
-            UnmaskedArray(x, parameters=p)
-            for x, p in zip(outcontent, parameters, strict=True)
-        ]
-    )
-
-
-cdef tuple broadcast_any_option(Step step):
-    nplike = step.backend.nplike
-    mask = None
-    for x in step.contents:
-        if x.is_option:
-            m = x.mask_as_bool(valid_when=False)
-            if mask is None:
-                mask = m
-            else:
-                mask = nplike.logical_or(mask, m, maybe_out=mask)
-
-    nextmask = Index8(mask.view(np.int8))
-    # `mask` folds in every option input's own missing entries, so each input's projection
-    # under it is a gather at the positions where the mask is clear. One `nonzero` finds those
-    # positions; every input is then an integer take and the rebuilt option index an integer
-    # scatter. That replaces three kernel dispatches per input (mask overlay, null count,
-    # next carry) and boolean-mask gathers that cost O(length) per input rather than O(valid).
-    valid_positions = nplike.nonzero(nplike.logical_not(mask))[0]
-    valid_count = nplike.shape_item_as_index(valid_positions.shape[0])
-    index = nplike.full(mask.shape[0], np.int64(-1), dtype=np.int64)
-    index[valid_positions] = nplike.arange(valid_count, dtype=np.int64)
-    index = Index64(index)
-    valid_positions = Index64(valid_positions)
-
-    cdef list nextinputs = [], nextparameters = []
-    for x in step.inputs:
-        if isinstance(x, IndexedOptionArray):
-            carry = Index64(x.index.raw(nplike)[valid_positions.data])
-            nextinputs.append(x.content._carry(carry, True))
-            nextparameters.append(x._parameters)
-        elif isinstance(x, Content) and x.is_option:
-            nextinputs.append(x.project(nextmask))
-            nextparameters.append(x._parameters)
-        elif isinstance(x, Content):
-            nextinputs.append(x._carry(valid_positions, True))
-            nextparameters.append(x._parameters)
-        else:
-            nextinputs.append(x)
-            nextparameters.append(NO_PARAMETERS)
-
-    outcontent = descend(step, nextinputs, step.depth)
-    parameters = step.options.parameters_factory(nextparameters, len(outcontent))
-
-    return tuple(
-        [
-            IndexedOptionArray.simplified(index, x, parameters=p)
-            for x, p in zip(outcontent, parameters, strict=True)
-        ]
-    )
-
-
-cdef class LogicalOr(Action):
-    cdef tuple run(self, Step step):
-        # Return None when condition is None or selected element is None
-        m1, m2 = step.inputs
-        if isinstance(m1, NumpyArray) and isinstance(m2, NumpyArray):
-            return (
-                NumpyArray(step.backend.nplike.logical_or(m1.data, m2.data)),
-            )
-        return None
-
-
-cdef class ApplyMask(Action):
-    cdef tuple run(self, Step step):
-        for x in step.inputs:
-            if not (
-                x.is_leaf or (x.branch_depth == (False, 1) and is_string_like(x))
-            ):
-                return None
-        content, mask = step.inputs
-        if hasattr(mask, "content"):
-            mask_as_idx = Index8(mask.content.data)
-        else:
-            mask_as_idx = Index8(mask.data)
-        return (ByteMaskedArray(mask_as_idx, content, valid_when=False),)
-
-
-cdef tuple broadcast_any_option_akwhere(Step step):
-    """
-    ak_where is a bit like the ternary operator. Due to asymmetries in the three
-    inputs (their roles are distinct), special handling is required for option-types.
-    """
-    nplike = step.backend.nplike
-    cdef list unmasked = []  # Contents of inputs-as-ByteMaskedArrays or non-Content-type
-    cdef list masks = []
-    # Here we choose the convention that elements are masked when mask==1
-    # And byte masks (not bits) so we can pass them as (x,y) to ak_where's action()
-    for xyc in step.inputs:  # from ak_where, inputs are (x, y, condition)
-        if not isinstance(xyc, Content):
-            unmasked.append(xyc)
-            masks.append(
-                NumpyArray(nplike.zeros(step.inputs[2].length, dtype=np.int8))
-            )
-        elif not xyc.is_option:
-            unmasked.append(xyc)
-            masks.append(NumpyArray(nplike.zeros(xyc.length, dtype=np.int8)))
-        elif xyc.is_indexed:
-            # Indexed arrays have no array elements where None, which is a problem for us.
-            # We don't care what the element's value is when masked. Just that there *is* a value.
-            if xyc.content.is_unknown:
-                # Unknown arrays cannot use to_ByteMaskedArray.
-                # Create a stand-in array of similar shape and any dtype (we use bool here)
-                unmasked.append(NumpyArray(nplike.zeros(xyc.length, dtype=np.bool_)))
-                masks.append(NumpyArray(nplike.ones(xyc.length, dtype=np.int8)))
-            else:
-                xyc_as_masked = xyc.to_ByteMaskedArray(valid_when=False)
-                unmasked.append(xyc_as_masked.content)
-                masks.append(NumpyArray(xyc_as_masked.mask.data))
-        elif not isinstance(xyc.form, ByteMaskedForm) or xyc.form.valid_when:
-            # Must make existing mask conform to our convention
-            xyc_as_bytemasked = xyc.to_ByteMaskedArray(valid_when=False)
-            unmasked.append(xyc_as_bytemasked.content)
-            masks.append(NumpyArray(xyc_as_bytemasked.mask.data))
-        else:
-            unmasked.append(xyc.content)
-            masks.append(NumpyArray(xyc.mask.data))
-
-    # (1) Apply ak_where action to unmasked inputs
-    outcontent = descend(step, unmasked, step.depth)
-    assert len(outcontent) == 1
-    xy_unmasked = outcontent[0]
-
-    # (2) Now apply ak_where action to unmasked condition and mask arrays for x and y
-    which_mask = [
-        masks[0],  # Now x is the x-mask
-        masks[1],  # y-mask
-        unmasked[2],  # But same condition as previous
-    ]
-    outmasks = descend(step, which_mask, step.depth)
-    assert len(outmasks) == 1
-    xy_mask = outmasks[0]
-
-    simple_options = Options(
-        allow_records=True,
-        left_broadcast=True,
-        right_broadcast=True,
-        numpy_to_regular=True,
-        regular_to_jagged=False,
-        function_name=None,
-        broadcast_parameters_rule=BroadcastParameterRule.INTERSECT,
-    )
-
-    # (3) Since condition may be tree-like, use apply_step to OR condition and result masks
-    cond_mask = masks[2]
-    # Build fresh contexts sized to these two inputs: the outer contexts have
-    # one entry per original input (x, y, cond), but the named-axis bookkeeping
-    # zips contexts against inputs, so a 3-entry context here would mismatch.
-    or_depth_context, or_lateral_context = NamedAxesWithDims.prepare_contexts(
-        [xy_mask, cond_mask]
-    )
-    mask = apply_action(
-        step.backend,
-        [xy_mask, cond_mask],
-        LogicalOr(),
-        0,
-        or_depth_context,
-        or_lateral_context,
-        simple_options,
-    )[0]
-
-    # (4) Apply mask to unmasked selection results, recursively
-    # fresh contexts sized to these two inputs (as above)
-    mask_depth_context, mask_lateral_context = NamedAxesWithDims.prepare_contexts(
-        [xy_unmasked, mask]
-    )
-    return apply_action(
-        step.backend,
-        [xy_unmasked, mask],
-        ApplyMask(),
-        0,
-        mask_depth_context,
-        mask_lateral_context,
-        simple_options,
-    )
-
-
-cdef tuple broadcast_any_union(Step step):
-    nplike = step.backend.nplike
-    cdef list nextparameters = [
-        x._parameters if isinstance(x, UnionArray) else NO_PARAMETERS
-        for x in step.inputs
-    ]
-
-    union_tags, union_num_contents, length = [], [], unknown_length
-    for x in step.contents:
-        if x.is_union:
-            tags = x.tags.raw(nplike)
-            union_tags.append(tags)
-            union_num_contents.append(len(x.contents))
-
-            if length is unknown_length:
-                length = tags.shape[0]
-            elif tags.shape[0] is unknown_length:
-                continue
-            elif length != tags.shape[0]:
-                raise ValueError(
-                    f"cannot broadcast UnionArray of length {length} "
-                    f"with UnionArray of length {tags.shape[0]}{in_function(step.options)}"
-                )
-
-    tags = nplike.empty(length, dtype=np.int8)
-    index = nplike.empty(length, dtype=np.int64)
-
-    # Stack all union tags
-    combos = nplike.stack(union_tags, axis=-1)
-
-    # Build array of indices (c1, c2, c3, ..., cn) of contents in
-    # (union 1, union 2, union 3, ..., union n)
-    all_combos = list(itertools.product(*[range(x) for x in union_num_contents]))
-
-    numoutputs = None
-    cdef list outcontents = []
-
-    for tag, j_contents in enumerate(all_combos):
-        combo = nplike.asarray(j_contents, dtype=np.int64)
-        mask = nplike.all(combos == combo, axis=-1)
-        tags[mask] = tag
-        index[mask] = nplike.arange(nplike.count_nonzero(mask), dtype=np.int64)
+    cdef tuple broadcast_any_option_all_UnmaskedArray(self):
         nextinputs = []
-        it_j_contents = iter(j_contents)
-        for x in step.inputs:
-            if isinstance(x, UnionArray):
-                nextinputs.append(x[mask].project(next(it_j_contents)))
+        nextparameters = []
+        for x in self.inputs:
+            if isinstance(x, UnmaskedArray):
+                nextinputs.append(x.content)
+                nextparameters.append(x._parameters)
             elif isinstance(x, Content):
-                nextinputs.append(x[mask])
+                nextinputs.append(x)
+                nextparameters.append(x._parameters)
             else:
                 nextinputs.append(x)
-        outcontent = descend(step, nextinputs, step.depth)
-        outcontents.append(outcontent)
-        if numoutputs is None:
-            numoutputs = len(outcontent)
-        else:
-            assert numoutputs == len(outcontent)
+                nextparameters.append(NO_PARAMETERS)
 
-    assert numoutputs is not None
+        outcontent = apply_step(
+            self.backend,
+            nextinputs,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+        parameters = self.parameters_factory(nextparameters, len(outcontent))
 
-    parameters = step.options.parameters_factory(nextparameters, numoutputs)
+        return tuple(
+            [
+                UnmaskedArray(x, parameters=p)
+                for x, p in zip(outcontent, parameters, strict=True)
+            ]
+        )
 
-    return tuple(
-        [
-            UnionArray.simplified(
-                Index8(tags),
-                Index64(index),
-                [x[i] for x in outcontents],
-                parameters=p,
-            )
-            for i, p in enumerate(parameters)
+    cdef tuple broadcast_any_option(self):
+        nplike = self.backend.nplike
+        mask = None
+        for x in self.contents:
+            if x.is_option:
+                m = x.mask_as_bool(valid_when=False)
+                if mask is None:
+                    mask = m
+                else:
+                    mask = nplike.logical_or(mask, m, maybe_out=mask)
+
+        nextmask = Index8(mask.view(np.int8))
+        # `mask` folds in every option input's own missing entries, so each input's projection
+        # under it is a gather at the positions where the mask is clear. One `nonzero` finds those
+        # positions; every input is then an integer take and the rebuilt option index an integer
+        # scatter. That replaces three kernel dispatches per input (mask overlay, null count,
+        # next carry) and boolean-mask gathers that cost O(length) per input rather than O(valid).
+        valid_positions = nplike.nonzero(nplike.logical_not(mask))[0]
+        valid_count = nplike.shape_item_as_index(valid_positions.shape[0])
+        index = nplike.full(mask.shape[0], np.int64(-1), dtype=np.int64)
+        index[valid_positions] = nplike.arange(valid_count, dtype=np.int64)
+        index = Index64(index)
+        valid_positions = Index64(valid_positions)
+
+        nextinputs = []
+        nextparameters = []
+        for x in self.inputs:
+            if isinstance(x, IndexedOptionArray):
+                carry = Index64(x.index.raw(nplike)[valid_positions.data])
+                nextinputs.append(x.content._carry(carry, True))
+                nextparameters.append(x._parameters)
+            elif isinstance(x, Content) and x.is_option:
+                nextinputs.append(x.project(nextmask))
+                nextparameters.append(x._parameters)
+            elif isinstance(x, Content):
+                nextinputs.append(x._carry(valid_positions, True))
+                nextparameters.append(x._parameters)
+            else:
+                nextinputs.append(x)
+                nextparameters.append(NO_PARAMETERS)
+
+        outcontent = apply_step(
+            self.backend,
+            nextinputs,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+        parameters = self.parameters_factory(nextparameters, len(outcontent))
+
+        return tuple(
+            [
+                IndexedOptionArray.simplified(index, x, parameters=p)
+                for x, p in zip(outcontent, parameters, strict=True)
+            ]
+        )
+
+    def broadcast_any_option_akwhere(self):
+        """
+        ak_where is a bit like the ternary operator. Due to asymmetries in the three
+        inputs (their roles are distinct), special handling is required for option-types.
+        """
+        nplike = self.backend.nplike
+        unmasked = []  # Contents of inputs-as-ByteMaskedArrays or non-Content-type
+        masks = []
+        # Here we choose the convention that elements are masked when mask==1
+        # And byte masks (not bits) so we can pass them as (x,y) to ak_where's action()
+        for xyc in self.inputs:  # from ak_where, inputs are (x, y, condition)
+            if not isinstance(xyc, Content):
+                unmasked.append(xyc)
+                masks.append(
+                    NumpyArray(nplike.zeros(self.inputs[2].length, dtype=np.int8))
+                )
+            elif not xyc.is_option:
+                unmasked.append(xyc)
+                masks.append(NumpyArray(nplike.zeros(xyc.length, dtype=np.int8)))
+            elif xyc.is_indexed:
+                # Indexed arrays have no array elements where None, which is a problem for us.
+                # We don't care what the element's value is when masked. Just that there *is* a value.
+                if xyc.content.is_unknown:
+                    # Unknown arrays cannot use to_ByteMaskedArray.
+                    # Create a stand-in array of similar shape and any dtype (we use bool here)
+                    unused_unmasked = NumpyArray(
+                        nplike.zeros(xyc.length, dtype=np.bool_)
+                    )
+                    unmasked.append(unused_unmasked)
+                    all_masked = NumpyArray(nplike.ones(xyc.length, dtype=np.int8))
+                    masks.append(all_masked)
+                else:
+                    xyc_as_masked = xyc.to_ByteMaskedArray(valid_when=False)
+                    unmasked.append(xyc_as_masked.content)
+                    masks.append(NumpyArray(xyc_as_masked.mask.data))
+            elif not isinstance(xyc.form, ByteMaskedForm) or xyc.form.valid_when:
+                # Must make existing mask conform to our convention
+                xyc_as_bytemasked = xyc.to_ByteMaskedArray(valid_when=False)
+                unmasked.append(xyc_as_bytemasked.content)
+                masks.append(NumpyArray(xyc_as_bytemasked.mask.data))
+            else:
+                unmasked.append(xyc.content)
+                masks.append(NumpyArray(xyc.mask.data))
+
+        # (1) Apply ak_where action to unmasked inputs
+        outcontent = apply_step(
+            self.backend,
+            unmasked,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+        assert len(outcontent) == 1
+        xy_unmasked = outcontent[0]
+
+        # (2) Now apply ak_where action to unmasked condition and mask arrays for x and y
+        which_mask = [
+            masks[0],  # Now x is the x-mask
+            masks[1],  # y-mask
+            unmasked[2],  # But same condition as previous
         ]
-    )
+        outmasks = apply_step(
+            self.backend,
+            which_mask,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+        assert len(outmasks) == 1
+        xy_mask = outmasks[0]
+
+        simple_options = BroadcastOptions(
+            allow_records=True,
+            left_broadcast=True,
+            right_broadcast=True,
+            numpy_to_regular=True,
+            regular_to_jagged=False,
+            function_name=None,
+            broadcast_parameters_rule=BroadcastParameterRule.INTERSECT,
+        )
+
+        # (3) Since condition may be tree-like, use apply_step to OR condition and result masks
+        def action_logical_or(inputs, backend, **kwargs):
+            # Return None when condition is None or selected element is None
+            m1, m2 = inputs
+            if all([isinstance(x, NumpyArray) for x in inputs]):
+                out = NumpyArray(backend.nplike.logical_or(m1.data, m2.data))
+                return (out,)
+
+        cond_mask = masks[2]
+        # Build fresh contexts sized to these two inputs: the outer contexts have
+        # one entry per original input (x, y, cond), but the named-axis bookkeeping
+        # zips contexts against inputs, so a 3-entry context here would mismatch.
+        or_depth_context, or_lateral_context = NamedAxesWithDims.prepare_contexts(
+            [xy_mask, cond_mask]
+        )
+        mask = apply_step(
+            self.backend,
+            [xy_mask, cond_mask],
+            action_logical_or,
+            0,
+            or_depth_context,
+            or_lateral_context,
+            simple_options,
+        )[0]
+
+        # (4) Apply mask to unmasked selection results, recursively
+        def apply_mask_action(inputs, backend, **kwargs):
+            if all(
+                [
+                    x.is_leaf or (x.branch_depth == (False, 1) and is_string_like(x))
+                    for x in inputs
+                ]
+            ):
+                content, mask = inputs
+                if hasattr(mask, "content"):
+                    mask_as_idx = Index8(mask.content.data)
+                else:
+                    mask_as_idx = Index8(mask.data)
+                out = ByteMaskedArray(
+                    mask_as_idx,
+                    content,
+                    valid_when=False,
+                )
+                return (out,)
+
+        # fresh contexts sized to these two inputs (as above)
+        mask_depth_context, mask_lateral_context = NamedAxesWithDims.prepare_contexts(
+            [xy_unmasked, mask]
+        )
+        masked = apply_step(
+            self.backend,
+            [xy_unmasked, mask],
+            apply_mask_action,
+            0,
+            mask_depth_context,
+            mask_lateral_context,
+            simple_options,
+        )
+        return masked
+
+    cdef tuple broadcast_any_union(self):
+        nplike = self.backend.nplike
+        nextparameters = []
+
+        for x in self.inputs:
+            if isinstance(x, UnionArray):
+                nextparameters.append(x._parameters)
+            else:
+                nextparameters.append(NO_PARAMETERS)
+
+        union_tags, union_num_contents, length = [], [], unknown_length
+        for x in self.contents:
+            if x.is_union:
+                tags = x.tags.raw(nplike)
+                union_tags.append(tags)
+                union_num_contents.append(len(x.contents))
+
+                if length is unknown_length:
+                    length = tags.shape[0]
+                elif tags.shape[0] is unknown_length:
+                    continue
+                elif length != tags.shape[0]:
+                    raise ValueError(
+                        f"cannot broadcast UnionArray of length {length} "
+                        f"with UnionArray of length {tags.shape[0]}{in_function(self.options)}"
+                    )
+
+        tags = nplike.empty(length, dtype=np.int8)
+        index = nplike.empty(length, dtype=np.int64)
+
+        # Stack all union tags
+        combos = nplike.stack(union_tags, axis=-1)
+
+        # Build array of indices (c1, c2, c3, ..., cn) of contents in
+        # (union 1, union 2, union 3, ..., union n)
+        all_combos = list(itertools.product(*[range(x) for x in union_num_contents]))
+
+        numoutputs = None
+        outcontents = []
+
+        for tag, j_contents in enumerate(all_combos):
+            combo = nplike.asarray(j_contents, dtype=np.int64)
+            mask = nplike.all(combos == combo, axis=-1)
+            tags[mask] = tag
+            index[mask] = nplike.arange(nplike.count_nonzero(mask), dtype=np.int64)
+            nextinputs = []
+            it_j_contents = iter(j_contents)
+            for x in self.inputs:
+                if isinstance(x, UnionArray):
+                    nextinputs.append(x[mask].project(next(it_j_contents)))
+                elif isinstance(x, Content):
+                    nextinputs.append(x[mask])
+                else:
+                    nextinputs.append(x)
+            outcontents.append(
+                apply_step(
+                    self.backend,
+                    nextinputs,
+                    self.action,
+                    self.depth,
+                    copy_context(self.depth_context),
+                    self.lateral_context,
+                    self.options,
+                )
+            )
+            if numoutputs is None:
+                numoutputs = len(outcontents[-1])
+            else:
+                assert numoutputs == len(outcontents[-1])
+
+        assert numoutputs is not None
+
+        parameters = self.parameters_factory(nextparameters, numoutputs)
+
+        return tuple(
+            [
+                UnionArray.simplified(
+                    Index8(tags),
+                    Index64(index),
+                    [x[i] for x in outcontents],
+                    parameters=p,
+                )
+                for i, p in enumerate(parameters)
+            ]
+        )
+
+    cdef tuple broadcast_any_indexed(self):
+        # The `apply` function may exit at the level of a `RecordArray`. We can avoid projection
+        # of the record array in such cases, in favour of a deferred carry. This can be done by
+        # "pushing" the `IndexedArray` _into_ the record (i.e., wrapping each `content`).
+        nextinputs = [
+            x._push_inside_record_or_project() if isinstance(x, IndexedArray) else x
+            for x in self.inputs
+        ]
+        return apply_step(
+            self.backend,
+            nextinputs,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+
+    cdef tuple broadcast_any_nd_numpy(self):
+        nextinputs = [
+            x.to_RegularArray() if isinstance(x, NumpyArray) else x for x in self.inputs
+        ]
+        return apply_step(
+            self.backend,
+            nextinputs,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+
+    cdef tuple broadcast_any_unknown(self):
+        nextinputs = [
+            x.to_NumpyArray(np.float64, self.backend)
+            if isinstance(x, EmptyArray)
+            else x
+            for x in self.inputs
+        ]
+        return apply_step(
+            self.backend,
+            nextinputs,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
+
+    cdef tuple continuation(self):
+        cdef Content x
+        # One loop for all questions is faster than `any(...)` for each of them
+        cdef int flags = 0
+        cdef bint any_nd_numpy = False, any_indexed = False, any_list = False
+        cdef bint all_unmasked = True
+        for x in self.contents:
+            flags |= x.flags
+            if x.flags & IS_NUMPY:
+                any_nd_numpy = any_nd_numpy or x.purelist_depth_() != 1
+            elif x.flags & IS_OPTION:
+                all_unmasked = all_unmasked and x.flags & IS_UNMASKED
+            elif x.flags & IS_INDEXED:
+                any_indexed = True
+            elif x.flags & IS_LIST:
+                any_list = any_list or not x.is_string_like()
+
+        # Any EmptyArrays?
+        if flags & IS_UNKNOWN:
+            return self.broadcast_any_unknown()
+
+        # Any NumpyArrays with ndim != 1?
+        elif any_nd_numpy:
+            return self.broadcast_any_nd_numpy()
+
+        # Any IndexedArrays?
+        elif any_indexed:
+            return self.broadcast_any_indexed()
+
+        # Any UnionArrays?
+        elif flags & IS_UNION:
+            return self.broadcast_any_union()
+
+        # Any option-types?
+        elif flags & IS_OPTION:
+            if all_unmasked:
+                return self.broadcast_any_option_all_UnmaskedArray()
+            elif self.options["function_name"] == "ak.where":
+                return self.broadcast_any_option_akwhere()
+            else:
+                return self.broadcast_any_option()
+
+        # Any non-string list-types?
+        elif any_list:
+            return self.broadcast_any_list()
+
+        # Any RecordArrays?
+        elif flags & IS_RECORD:
+            return self.broadcast_any_record()
+
+        else:
+            raise ValueError(
+                "cannot broadcast: {}{}".format(
+                    ", ".join([repr(type(o)) for o in self.inputs]),
+                    in_function(self.options),
+                )
+            )
+
+    def __call__(self):
+        return self.continuation()
+
+    # Python does not copy functions either
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
 
 
-cdef tuple broadcast_any_indexed(Step step):
-    # The `apply` function may exit at the level of a `RecordArray`. We can avoid projection
-    # of the record array in such cases, in favour of a deferred carry. This can be done by
-    # "pushing" the `IndexedArray` _into_ the record (i.e., wrapping each `content`).
-    nextinputs = [
-        x._push_inside_record_or_project()
-        if isinstance(x, Content) and x.is_indexed and not x.is_option
-        else x
-        for x in step.inputs
-    ]
-    return descend(step, nextinputs, step.depth)
-
-
-cdef tuple broadcast_any_nd_numpy(Step step):
-    nextinputs = [
-        x.to_RegularArray() if isinstance(x, NumpyArray) else x for x in step.inputs
-    ]
-    return descend(step, nextinputs, step.depth)
-
-
-cdef tuple broadcast_any_unknown(Step step):
-    nextinputs = [
-        x.to_NumpyArray(np.float64, step.backend)
-        if isinstance(x, Content) and x.is_unknown
-        else x
-        for x in step.inputs
-    ]
-    return descend(step, nextinputs, step.depth)
-
-
-cpdef tuple broadcast_and_apply(
-    object inputs,
-    object action,
-    object depth_context=None,
-    object lateral_context=None,
-    bint allow_records=True,
-    bint left_broadcast=True,
-    bint right_broadcast=True,
-    bint numpy_to_regular=False,
-    bint regular_to_jagged=False,
-    object function_name=None,
-    object broadcast_parameters_rule=BroadcastParameterRule.INTERSECT,
+def broadcast_and_apply(
+    inputs,
+    action,
+    *,
+    depth_context: dict[str, Any] | None = None,
+    lateral_context: dict[str, Any] | None = None,
+    allow_records: bool = True,
+    left_broadcast: bool = True,
+    right_broadcast: bool = True,
+    numpy_to_regular: bool = False,
+    regular_to_jagged: bool = False,
+    function_name: str | None = None,
+    broadcast_parameters_rule=BroadcastParameterRule.INTERSECT,
 ):
     # Expect arrays to already have common backend
     backend = backend_of(*inputs, coerce_to_common=False)
-    cdef list isscalar = []
-    out = apply_action(
+    isscalar = []
+    out = apply_step(
         backend,
         broadcast_pack(inputs, isscalar),
         action,
         0,
         depth_context,
         lateral_context,
-        Options(
-            allow_records,
-            left_broadcast,
-            right_broadcast,
-            numpy_to_regular,
-            regular_to_jagged,
-            function_name,
-            broadcast_parameters_rule,
-        ),
+        {
+            "allow_records": allow_records,
+            "left_broadcast": left_broadcast,
+            "right_broadcast": right_broadcast,
+            "numpy_to_regular": numpy_to_regular,
+            "regular_to_jagged": regular_to_jagged,
+            "function_name": function_name,
+            "broadcast_parameters_rule": broadcast_parameters_rule,
+        },
     )
     return tuple([broadcast_unpack(x, isscalar) for x in out])

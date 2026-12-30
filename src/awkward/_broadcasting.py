@@ -400,6 +400,29 @@ def broadcast_to_offsets_avoiding_carry(
         raise AssertionError
 
 
+def _option_parameters(parameters: JSONMapping | None) -> JSONMapping | None:
+    """
+    The parameters of an option-type node that takes the place of other nodes. It is
+    not a string or categorical itself, even if they are.
+    """
+    if parameters is None or "__array__" not in parameters:
+        return parameters
+    else:
+        return {k: v for k, v in parameters.items() if k != "__array__"}
+
+
+def _has_nested_lists(content: Content) -> bool:
+    """
+    True if `content`, looking through option-types, is a list (other than a string)
+    or a multidimensional NumpyArray.
+    """
+    while content.is_option or content.is_indexed:
+        content = content.content
+    if content.is_numpy:
+        return content.purelist_depth > 1
+    return content.is_list and not is_string_like(content)
+
+
 def apply_step(
     backend: Backend,
     inputs: Sequence,
@@ -814,7 +837,7 @@ def apply_step(
         parameters = parameters_factory(nextparameters, len(outcontent))
 
         return tuple(
-            UnmaskedArray(x, parameters=p)
+            UnmaskedArray.simplified(x, parameters=_option_parameters(p))
             for x, p in zip(outcontent, parameters, strict=True)
         )
 
@@ -871,7 +894,7 @@ def apply_step(
         parameters = parameters_factory(nextparameters, len(outcontent))
 
         return tuple(
-            IndexedOptionArray.simplified(index, x, parameters=p)
+            IndexedOptionArray.simplified(index, x, parameters=_option_parameters(p))
             for x, p in zip(outcontent, parameters, strict=True)
         )
 

@@ -305,8 +305,12 @@ class IndexedOptionArray(IndexedOptionMeta[Content], Content):
         else:
             content = self._content._carry(carry, False)
 
+        # the carried content does not have categories
+        parameters = parameters_union(
+            self._parameters, None, exclude=(("__array__", "categorical"),)
+        )
         return ak.contents.ByteMaskedArray(
-            mask, content, valid_when, parameters=self._parameters
+            mask, content, valid_when, parameters=parameters
         )
 
     def to_BitMaskedArray(self, valid_when, lsb_order):

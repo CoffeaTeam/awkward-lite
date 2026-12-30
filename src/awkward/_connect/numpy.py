@@ -262,6 +262,7 @@ def _array_ufunc_categorical(
         and isinstance(inputs[1], ak.contents.Content)
         and inputs[1].is_indexed
         and inputs[1].parameter("__array__") == "categorical"
+        and inputs[0].backend.nplike.known_data
     ):
         assert method == "__call__"
         one, two = inputs
@@ -295,7 +296,12 @@ def _array_ufunc_categorical(
     else:
         nextinputs = []
         for x in inputs:
-            if isinstance(x, ak.contents.Content) and x.is_indexed:
+            if isinstance(x, ak.contents.Content) and x.is_indexed and x.is_option:
+                # keep the missing values: drop only the parameters, as project() does
+                nextinputs.append(
+                    wrap_layout(x.copy(parameters=None), behavior=behavior)
+                )
+            elif isinstance(x, ak.contents.Content) and x.is_indexed:
                 nextinputs.append(wrap_layout(x.project(), behavior=behavior))
             else:
                 nextinputs.append(wrap_layout(x, behavior=behavior, allow_other=True))
@@ -439,9 +445,11 @@ def array_ufunc(ufunc, method: str, inputs, kwargs: dict[str, Any]):
                 if out is not None:
                     return out
 
-        if all(
-            isinstance(x, NumpyArray) or not isinstance(x, ak.contents.Content)
-            for x in inputs
+        # NumPy would align the last dimensions of arrays with different numbers of
+        # dimensions, but the lists above them have aligned the first ones
+        if (
+            all(isinstance(x, NumpyArray) for x in contents)
+            and len({x.data.ndim for x in contents}) == 1
         ):
             # Broadcast parameters against one another
             parameters = functools.reduce(

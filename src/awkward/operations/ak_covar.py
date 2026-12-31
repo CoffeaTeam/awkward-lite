@@ -90,6 +90,40 @@ def covar(
     )
 
 
+def _sum_of_deviations(x, y, weight, axis, keepdims, mask_identity):
+    """
+    The sum of `(x - mean(x)) * (y - mean(y)) * weight`, computed from other sums as in
+    #ak.var. This is for lists of different lengths at an axis that is not the innermost
+    one, because they do not broadcast with their means.
+    """
+
+    def total(array):
+        return ak.operations.ak_sum._impl(
+            array,
+            axis,
+            keepdims,
+            mask_identity,
+            highlevel=True,
+            behavior=None,
+            attrs=None,
+        )
+
+    if weight is None:
+        sumw = ak.operations.ak_count._impl(
+            x,
+            axis,
+            keepdims,
+            mask_identity,
+            highlevel=True,
+            behavior=None,
+            attrs=None,
+        )
+        return total(x * y) - total(x) * total(y) / sumw
+    else:
+        sumw = total(x * 0 + weight)
+        return total(x * y * weight) - total(x * weight) * total(y * weight) / sumw
+
+
 def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attrs):
     if _is_valid_named_axis(axis):
         raise NotImplementedError("named axis not yet supported for ak.covar")
@@ -150,15 +184,6 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
                 behavior=None,
                 attrs=None,
             )
-            sumwxy = ak.operations.ak_sum._impl(
-                (x - xmean) * (y - ymean),
-                axis,
-                keepdims,
-                mask_identity,
-                highlevel=True,
-                behavior=None,
-                attrs=None,
-            )
         else:
             sumw = ak.operations.ak_sum._impl(
                 x * 0 + weight,
@@ -169,8 +194,14 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
                 behavior=None,
                 attrs=None,
             )
+
+        try:
+            deviations = (x - xmean) * (y - ymean)
+        except ValueError:
+            sumwxy = _sum_of_deviations(x, y, weight, axis, keepdims, mask_identity)
+        else:
             sumwxy = ak.operations.ak_sum._impl(
-                (x - xmean) * (y - ymean) * weight,
+                deviations if weight is None else deviations * weight,
                 axis,
                 keepdims,
                 mask_identity,

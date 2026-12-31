@@ -259,14 +259,40 @@ def records_that_contain(make):
         ),
         lambda x: getattr(x, "is_all_materialized", None),
         lambda x: getattr(x, "is_any_materialized", None),
+        lambda x: getattr(x, "form", x).to_dict(),
+        lambda x: getattr(x, "form", x).select_columns("x*"),
+        lambda x: ak.forms.UnmaskedForm.simplified(getattr(x, "form", x)),
+        *(
+            lambda x, f=f: f(x) if isinstance(x, ak.contents.Content) else None
+            for f in (
+                lambda x: x.to_list(),
+                lambda x: x.to_packed(),
+                lambda x: x.to_typetracer(),
+                lambda x: x.is_equal_to(x.copy()),
+                lambda x: x.nbytes,
+                lambda x: x[0],
+                lambda x: x[[True, False, True]],
+                lambda x: ak._do.mergemany([x, x]),
+                ak.contents.UnmaskedArray.simplified,
+                ak.to_buffers,
+                ak.validity_error,
+                ak.materialize,
+                lambda x: ak.mask(x, [True, False, True]),
+                lambda x: ak.fill_none(x, 0),
+                ak.without_parameters,
+            )
+        ),
     ],
 )
 def test_layouts_that_contain_themselves(function):
     for x in records_that_contain(lambda x: x):
         try:
             function(x)
-        except (RecursionError, TypeError, ValueError):
-            # the others are for ufuncs of records and unions
+        except RecursionError as error:
+            # not the limit of Python, which is too late if the stack is small
+            assert "nested more than 400 levels" in str(error)
+        except (TypeError, ValueError):
+            # ufuncs of records and unions
             pass
 
     # nothing is wrong if the new contents are only deeper than the old ones
@@ -303,7 +329,9 @@ def test_generator_that_needs_its_own_array():
 
     form = ak.forms.RecordForm([ak.forms.NumpyForm("int64", form_key="x")], ["x"])
     # a generator can return another virtual array
-    data = ak.from_buffers(form, 3, {"x-data": lambda: np.arange(3)}).layout
+    data = ak.from_buffers(
+        form, 3, {"x-data": lambda: np.arange(3, dtype=np.int64)}
+    ).layout
     other = ak.from_buffers(form, 3, {"x-data": lambda: data.contents[0].data})
     assert other.x.to_list() == [0, 1, 2]
 
@@ -530,7 +558,7 @@ def test_many_threads_can_wait_for_the_same_buffer():
 
     def generator():
         everybody.wait(timeout=60)
-        return np.arange(3)
+        return np.arange(3, dtype=np.int64)
 
     array = VirtualNDArray(Numpy.instance(), (3,), np.dtype(np.int64), generator)
     previous_size = threading.stack_size(256 * 1024)

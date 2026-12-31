@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awkward._meta.meta cimport IS_OPTION, IS_UNMASKED, Meta
+from awkward._meta.meta cimport IS_OPTION, IS_UNMASKED, Meta, contents_to_visit
 from awkward.forms.form cimport Form
 
 from collections.abc import Callable, Iterator
@@ -85,7 +85,7 @@ cdef class UnmaskedForm(Form):
     ):
         if content.is_union:
             return content.copy(
-                contents=[cls.simplified(x) for x in content.contents],
+                contents=[cls.simplified(x) for x in contents_to_visit(content)],
                 parameters=parameters_union(content._parameters, parameters),
             )
         elif content.is_indexed or content.is_option:

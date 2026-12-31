@@ -102,7 +102,7 @@ What crashes or goes wrong without an error:
 
 - Buffers come from users. They can be misaligned, read-only or byte-swapped, and their shape and dtype can change later. Look at the array itself before using a pointer, see `class_of` in `index.pyx`.
 - `if type(self._data) is cnp.ndarray:` is a fast path for plain NumPy arrays. It has to give the same result as the general path.
-- Recursion needs a limit, because running out of stack is a crash. Layouts and forms have `MAX_NESTING`.
+- Recursion needs a limit, because running out of stack is a crash. Layouts and forms have `MAX_NESTING`. Functions that call themselves for the contents of a record or union loop over `contents_to_visit(self)`, not `self._contents`, because users can change that list. Python's own limit is too late on Windows and Pyodide, where the stack is small.
 - Threads: a field that changes after construction is only used in a `cython.critical_section`, or set once, from `None`, after `publish()`.
 - `isinstance(x, (A, B))` loses exceptions, such as Ctrl-C, if A or B is not cimported. Use one call for each class.
 - Cython does not check for `None` in `enumerate(self._contents)`, if the field is a `list`. Write `enumerate(<object>self._contents)`.

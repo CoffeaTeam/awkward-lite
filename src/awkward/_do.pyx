@@ -273,7 +273,7 @@ def any_node(layout: Content, predicate: Callable[[Content], bool]) -> bool:
     if predicate(layout):
         return True
     elif layout.is_union or layout.is_record:
-        return any([any_node(x, predicate) for x in layout.contents])
+        return any([any_node(x, predicate) for x in contents_to_visit(layout)])
     elif layout.is_numpy or layout.is_unknown:
         return False
     else:

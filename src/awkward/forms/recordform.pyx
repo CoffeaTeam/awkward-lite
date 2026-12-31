@@ -134,7 +134,8 @@ cdef class RecordForm(Form):
         out = {"class": "RecordArray"}
 
         contents_tolist = [
-            content._to_dict_part(verbose, toplevel=False) for content in self._contents
+            content._to_dict_part(verbose, toplevel=False)
+            for content in contents_to_visit(self)
         ]
         if self._fields is not None:
             out["fields"] = list(self._fields)
@@ -153,13 +154,13 @@ cdef class RecordForm(Form):
         )
 
     def _columns(self, path, output, list_indicator):
-        for content, field in zip(self._contents, self.fields, strict=True):
+        for content, field in zip(contents_to_visit(self), self.fields, strict=True):
             content._columns((*path, field), output, list_indicator)
 
     def _prune_columns(self, is_inside_record_or_union: bool) -> Self | None:
         contents = []
         fields = []
-        for content, field in zip(self._contents, self.fields, strict=True):
+        for content, field in zip(contents_to_visit(self), self.fields, strict=True):
             next_content = content._prune_columns(True)
             if next_content is None:
                 continue
@@ -177,7 +178,7 @@ cdef class RecordForm(Form):
     def _select_columns(self, match_specifier: _SpecifierMatcher) -> Self:
         contents = []
         fields = []
-        for content, field in zip(self._contents, self.fields, strict=True):
+        for content, field in zip(contents_to_visit(self), self.fields, strict=True):
             # Try and match this field, allowing derived matcher to match any field if empty
             next_match_specifier = match_specifier(field, next_match_if_empty=True)
             if next_match_specifier is None:
@@ -193,7 +194,7 @@ cdef class RecordForm(Form):
         return self.copy(contents=contents, fields=None if self.is_tuple else fields)
 
     def _column_types(self):
-        return sum((x._column_types() for x in self._contents), ())
+        return sum((x._column_types() for x in contents_to_visit(self)), ())
 
     def __setstate__(self, state):
         if isinstance(state, dict):
@@ -216,7 +217,7 @@ cdef class RecordForm(Form):
         self, getkey: Callable[[Form, str], str], recursive: bool
     ) -> Iterator[tuple[str, DType]]:
         if recursive:
-            for content in self._contents:
+            for content in contents_to_visit(self):
                 yield from content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
@@ -238,7 +239,9 @@ cdef class RecordForm(Form):
                 content._is_equal_to(
                     other_field_to_content[field], all_parameters, form_key
                 )
-                for field, content in zip(self.fields, self._contents, strict=True)
+                for field, content in zip(
+                    self.fields, contents_to_visit(self), strict=True
+                )
             )
 
         # Duplicate fields: a field name selects its first occurrence, so fields

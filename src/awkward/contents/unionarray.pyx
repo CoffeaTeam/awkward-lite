@@ -236,7 +236,7 @@ cdef class UnionArray(Content):
         return self.copy(
             tags=copy.deepcopy(self._tags, memo),
             index=copy.deepcopy(self._index, memo),
-            contents=[copy.deepcopy(x, memo) for x in self._contents],
+            contents=[copy.deepcopy(x, memo) for x in contents_to_visit(self)],
             parameters=copy.deepcopy(self._parameters, memo),
         )
 
@@ -473,7 +473,7 @@ cdef class UnionArray(Content):
         return self.form_cls(
             self._tags.form,
             self._index.form,
-            [x._form_with_key(getkey) for x in self._contents],
+            [x._form_with_key(getkey) for x in contents_to_visit(self)],
             parameters=self._parameters,
             form_key=form_key,
         )
@@ -482,7 +482,10 @@ cdef class UnionArray(Content):
         return self.form_cls(
             self._tags.form,
             self._index.form,
-            [x._form_with_key_path((*path, i)) for i, x in enumerate(<object>self._contents)],
+            [
+                x._form_with_key_path((*path, i))
+                for i, x in enumerate(contents_to_visit(self))
+            ],
             parameters=self._parameters,
             form_key=repr(path),
         )
@@ -504,7 +507,7 @@ cdef class UnionArray(Content):
         container[key2] = ak._util.native_to_byteorder(
             self._index.raw(backend.nplike), byteorder
         )
-        for i, content in enumerate(<object>self._contents):
+        for i, content in enumerate(contents_to_visit(self)):
             content._to_buffers(form.content(i), getkey, container, backend, byteorder)
 
     def _to_typetracer(self, forget_length: bool) -> Self:
@@ -513,7 +516,7 @@ cdef class UnionArray(Content):
         return UnionArray(
             tags.forget_length() if forget_length else tags,
             self._index.to_nplike(tt),
-            [x._to_typetracer(forget_length) for x in self._contents],
+            [x._to_typetracer(forget_length) for x in contents_to_visit(self)],
             parameters=self._parameters,
         )
 
@@ -521,14 +524,14 @@ cdef class UnionArray(Content):
         self._tags._touch_data()
         self._index._touch_data()
         if recursive:
-            for x in self._contents:
+            for x in contents_to_visit(self):
                 x._touch_data(recursive)
 
     def _touch_shape(self, recursive: bool):
         self._tags._touch_shape()
         self._index._touch_shape()
         if recursive:
-            for x in self._contents:
+            for x in contents_to_visit(self):
                 x._touch_shape(recursive)
 
     cdef object length_(self):
@@ -549,7 +552,7 @@ cdef class UnionArray(Content):
         out.append(self._tags._repr(indent + "    ", "<tags>", "</tags>\n"))
         out.append(self._index._repr(indent + "    ", "<index>", "</index>\n"))
 
-        for i, x in enumerate(<object>self._contents):
+        for i, x in enumerate(contents_to_visit(self)):
             out.append(f"{indent}    <content index={str(i)!r}>\n")
             out.append(x._repr(indent + "        ", "", "\n"))
             out.append(f"{indent}    </content>\n")
@@ -566,7 +569,7 @@ cdef class UnionArray(Content):
             self._index._data, PlaceholderArray
         ):
             return True
-        for content in self._contents:
+        for content in contents_to_visit(self):
             if content._is_getitem_at_placeholder():
                 return True
         return False
@@ -583,7 +586,7 @@ cdef class UnionArray(Content):
         is_virtual = is_virtual_tags or is_virtual_index
         if is_virtual:
             return True
-        for content in self._contents:
+        for content in contents_to_visit(self):
             if content._is_getitem_at_virtual():
                 return True
         return False
@@ -591,7 +594,7 @@ cdef class UnionArray(Content):
     cpdef object _getitem_at(self, object where):
         if not self._backend.known_data:
             self._touch_data(recursive=False)
-            return OneOf([x._getitem_at(where) for x in self._contents])
+            return OneOf([x._getitem_at(where) for x in contents_to_visit(self)])
 
         if where < 0:
             where += self.length_()
@@ -623,7 +626,7 @@ cdef class UnionArray(Content):
         return UnionArray.simplified(
             self._tags,
             self._index,
-            [x._getitem_field(where, only_fields) for x in self._contents],
+            [x._getitem_field(where, only_fields) for x in contents_to_visit(self)],
             parameters=None,
         )
 
@@ -633,7 +636,7 @@ cdef class UnionArray(Content):
         return UnionArray.simplified(
             self._tags,
             self._index,
-            [x._getitem_fields(where, only_fields) for x in self._contents],
+            [x._getitem_fields(where, only_fields) for x in contents_to_visit(self)],
             parameters=None,
         )
 
@@ -665,7 +668,7 @@ cdef class UnionArray(Content):
             nexttags = self._tags._data
             nextindex = self._index._data
             contents = []
-            for tag, content in enumerate(<object>self._contents):
+            for tag, content in enumerate(contents_to_visit(self)):
                 if tag == tag_for_missing:
                     indexedoption_index = self._backend.nplike.arange(
                         content.length + 1, dtype=np.int64
@@ -708,7 +711,7 @@ cdef class UnionArray(Content):
                 )
 
             contents = []
-            for tag, content in enumerate(<object>self._contents):
+            for tag, content in enumerate(contents_to_visit(self)):
                 if tag == tag_for_missing:
                     indexedoption_index = self._backend.nplike.arange(
                         content.length + 1, dtype=np.int64
@@ -739,7 +742,7 @@ cdef class UnionArray(Content):
         # the outindex of each content is the position in the projected content of its tag
         nplike = self._backend.nplike
         outindexes, contents = [], []
-        for content in self._contents:
+        for content in contents_to_visit(self):
             if is_dropped(content):
                 outindex, content = content._drop_none_outindex()
             else:
@@ -905,7 +908,7 @@ cdef class UnionArray(Content):
             head, (slice, Index64, ListOffsetArray)
         ):
             outcontents = []
-            for i in range(len(self._contents)):
+            for i in range(len(contents_to_visit(self))):
                 projection = self.project(i)
                 outcontents.append(projection._getitem_next(head, tail, advanced))
             outindex = self._regular_index(self._tags)
@@ -948,7 +951,7 @@ cdef class UnionArray(Content):
             contents = []
 
             keep_offsets = []
-            for i in range(len(self._contents)):
+            for i in range(len(contents_to_visit(self))):
                 offsets, flattened = self._contents[i]._offsets_and_flattened(
                     axis, depth
                 )
@@ -1095,7 +1098,7 @@ cdef class UnionArray(Content):
         )
 
         contents = [other]
-        contents.extend(self.contents)
+        contents.extend(contents_to_visit(self))
 
         assert tags._nplike is self._backend.nplike
         self._backend.maybe_kernel_error(
@@ -1188,7 +1191,7 @@ cdef class UnionArray(Content):
             if isinstance(array, UnionArray):
                 union_tags = array.tags
                 union_index = array.index
-                union_contents = array.contents
+                union_contents = contents_to_visit(array)
                 assert nexttags._nplike is nplike and union_tags.nplike is nplike
                 nexttags._data[start:stop] = union_tags.data
                 nexttags._data[start:stop] += len(nextcontents)
@@ -1255,7 +1258,7 @@ cdef class UnionArray(Content):
 
     def _fill_none(self, value: Content) -> Content:
         contents = []
-        for content in self._contents:
+        for content in contents_to_visit(self):
             contents.append(content._fill_none(value))
         return UnionArray.simplified(
             self._tags,
@@ -1270,7 +1273,7 @@ cdef class UnionArray(Content):
             return self._local_index_axis0()
         else:
             contents = []
-            for content in self._contents:
+            for content in contents_to_visit(self):
                 contents.append(content._local_index(axis, depth))
             return UnionArray(
                 self._tags,
@@ -1287,7 +1290,7 @@ cdef class UnionArray(Content):
             if n != 1:
                 self._check_same_level(axis, depth)
             contents = []
-            for content in self._contents:
+            for content in contents_to_visit(self):
                 contents.append(
                     content._combinations(
                         n, replacement, recordlookup, parameters, axis, depth
@@ -1302,7 +1305,7 @@ cdef class UnionArray(Content):
 
     def _numbers_to_type(self, name, including_unknown):
         contents = []
-        for x in self._contents:
+        for x in contents_to_visit(self):
             contents.append(x._numbers_to_type(name, including_unknown))
         return UnionArray(
             self._tags,
@@ -1433,7 +1436,7 @@ cdef class UnionArray(Content):
                 if ak._do.mergeable(content_i, content_j, mergebool=False):
                     return f"at {path}: content({i}) is mergeable with content({j})"
 
-        for i, content in enumerate(<object>self._contents):
+        for i, content in enumerate(contents_to_visit(self)):
             sub = content._validity_error(path + f".content({i})")
             if sub != "":
                 return sub
@@ -1442,7 +1445,7 @@ cdef class UnionArray(Content):
 
     def _nbytes_part(self):
         result = self.tags._nbytes_part() + self.index._nbytes_part()
-        for content in self.contents:
+        for content in contents_to_visit(self):
             result = result + content._nbytes_part()
         return result
 
@@ -1454,7 +1457,7 @@ cdef class UnionArray(Content):
             if clip:
                 self._check_same_level(axis, depth, target)
             contents = []
-            for content in self._contents:
+            for content in contents_to_visit(self):
                 contents.append(content._pad_none(target, axis, depth, clip))
             return UnionArray.simplified(
                 self.tags,
@@ -1476,7 +1479,7 @@ cdef class UnionArray(Content):
         copied_index = False
 
         values = []
-        for tag, content in enumerate(<object>self._contents):
+        for tag, content in enumerate(contents_to_visit(self)):
             selected_tags = nptags == tag
             this_index = npindex[selected_tags]
 
@@ -1569,7 +1572,7 @@ cdef class UnionArray(Content):
         if not self._backend.known_data:
             self._touch_data(recursive=False)
             # just flatten, ignore order, tags, index
-            for c in self._contents:
+            for c in contents_to_visit(self):
                 out.extend(c._remove_structure(backend, options))
             return out
 
@@ -1609,7 +1612,7 @@ cdef class UnionArray(Content):
                             lateral_context,
                             options,
                         )
-                        for content in self._contents
+                        for content in contents_to_visit(self)
                     ],
                     parameters=self._parameters if options["keep_parameters"] else None,
                 )
@@ -1617,7 +1620,7 @@ cdef class UnionArray(Content):
         else:
 
             def continuation():
-                for content in self._contents:
+                for content in contents_to_visit(self):
                     content._recursively_apply(
                         action,
                         depth,
@@ -1652,7 +1655,7 @@ cdef class UnionArray(Content):
 
         contents = list(self._contents)
 
-        for tag in range(len(self._contents)):
+        for tag in range(len(contents_to_visit(self))):
             is_tag = tags == tag
             num_tag = nplike.index_as_shape_item(nplike.count_nonzero(is_tag))
 
@@ -1693,7 +1696,9 @@ cdef class UnionArray(Content):
 
         (tags,) = maybe_materialize(self._tags.raw(numpy))
         (index,) = maybe_materialize(self._index.raw(numpy))
-        contents = [x._to_list(behavior, json_conversions) for x in self._contents]
+        contents = [
+            x._to_list(behavior, json_conversions) for x in contents_to_visit(self)
+        ]
 
         out = [None] * tags.shape[0]
         for i, tag in enumerate(tags):
@@ -1703,7 +1708,7 @@ cdef class UnionArray(Content):
     def _to_backend(self, backend: Backend) -> Self:
         tags = self._tags.to_nplike(backend.nplike)
         index = self._index.to_nplike(backend.nplike)
-        contents = [content.to_backend(backend) for content in self._contents]
+        contents = [content.to_backend(backend) for content in contents_to_visit(self)]
         return UnionArray(
             tags,
             index,
@@ -1714,7 +1719,7 @@ cdef class UnionArray(Content):
     def _materialize(self, type_) -> Self:
         tags = self._tags.materialize(type_)
         index = self._index.materialize(type_)
-        contents = [content.materialize(type_) for content in self._contents]
+        contents = [content.materialize(type_) for content in contents_to_visit(self)]
         return UnionArray(
             tags,
             index,
@@ -1750,6 +1755,6 @@ cdef class UnionArray(Content):
             and len(self._contents) == len(other.contents)
             and all(
                 content.is_equal_to(other.contents[i], index_dtype, numpyarray)
-                for i, content in enumerate(self.contents)
+                for i, content in enumerate(contents_to_visit(self))
             )
         )

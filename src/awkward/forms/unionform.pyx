@@ -149,7 +149,7 @@ cdef class UnionForm(Form):
                 "index": self._index,
                 "contents": [
                     content._to_dict_part(verbose, toplevel=False)
-                    for content in self._contents
+                    for content in contents_to_visit(self)
                 ],
             },
             verbose,
@@ -163,12 +163,12 @@ cdef class UnionForm(Form):
         )
 
     def _columns(self, path, output, list_indicator):
-        for content, field in zip(self._contents, self.fields, strict=True):
+        for content, field in zip(contents_to_visit(self), self.fields, strict=True):
             content._columns((*path, field), output, list_indicator)
 
     def _prune_columns(self, is_inside_record_or_union: bool) -> Form | None:
         contents = []
-        for content in self._contents:
+        for content in contents_to_visit(self):
             next_content = content._prune_columns(True)
             if next_content is None:
                 continue
@@ -187,13 +187,14 @@ cdef class UnionForm(Form):
 
     def _select_columns(self, match_specifier: _SpecifierMatcher) -> Self:
         contents = [
-            content._select_columns(match_specifier) for content in self._contents
+            content._select_columns(match_specifier)
+            for content in contents_to_visit(self)
         ]
 
         return self.copy(contents=contents)
 
     def _column_types(self):
-        return sum((x._column_types() for x in self._contents), ())
+        return sum((x._column_types() for x in contents_to_visit(self)), ())
 
     def __setstate__(self, state):
         if isinstance(state, dict):
@@ -218,7 +219,7 @@ cdef class UnionForm(Form):
         yield (getkey(self, "tags"), index_to_dtype[self._tags])
         yield (getkey(self, "index"), index_to_dtype[self._index])
         if recursive:
-            for content in self._contents:
+            for content in contents_to_visit(self):
                 yield from content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:

@@ -8,6 +8,7 @@ from awkward._meta.meta cimport (
     IS_UNION,
     IS_UNMASKED,
     Meta,
+    contents_to_visit,
 )
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.bitmaskedarray cimport BitMaskedArray
@@ -141,7 +142,7 @@ cdef class UnmaskedArray(Content):
     def simplified(cls, content, *, parameters=None):
         if content.is_union:
             return content.copy(
-                contents=[cls.simplified(x) for x in content.contents],
+                contents=[cls.simplified(x) for x in contents_to_visit(content)],
                 parameters=parameters_union(content._parameters, parameters),
             )
         elif content.is_unmasked:

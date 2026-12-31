@@ -216,8 +216,6 @@ def test_what_becomes_a_layout_or_form_has_at_most_400_levels():
             function()
 
 
-@pytest.mark.thread_unsafe(reason="starts its own thread")
-@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
 def records_that_contain(make):
     """A record and a union whose list of contents was changed later"""
     numbers = ak.contents.NumpyArray(np.arange(3))
@@ -248,6 +246,10 @@ def records_that_contain(make):
         lambda x: x._mergeable_next(x, True, "same_kind"),
         lambda x: getattr(x, "form", x).type,
         lambda x: getattr(x, "form", x).length_one_array(),
+        lambda x: getattr(x, "form", x).expected_from_buffers(),
+        lambda x: getattr(x, "form", x) == getattr(x, "form", x),
+        lambda x: x[:2] if isinstance(x, ak.contents.Content) else None,
+        lambda x: ak.isclose(x, x) if isinstance(x, ak.contents.Content) else None,
         lambda x: getattr(x, "is_all_materialized", None),
         lambda x: getattr(x, "is_any_materialized", None),
     ],
@@ -256,7 +258,8 @@ def test_layouts_that_contain_themselves(function):
     for x in records_that_contain(lambda x: x):
         try:
             function(x)
-        except RecursionError:
+        except (RecursionError, TypeError, ValueError):
+            # the others are for ufuncs of records and unions
             pass
 
     # nothing is wrong if the new contents are only deeper than the old ones
@@ -268,6 +271,23 @@ def test_layouts_that_contain_themselves(function):
     assert record.minmax_depth == form.minmax_depth == (4, 4)
 
 
+def test_generator_that_needs_its_own_array():
+    form = ak.forms.RecordForm([ak.forms.NumpyForm("int64", form_key="x")], ["x"])
+    arrays = {}
+    arrays["a"] = ak.from_buffers(
+        form, 3, {"x-data": lambda: arrays["a"].layout.contents[0].data}
+    )
+    with pytest.raises(RecursionError):
+        arrays["a"].x.to_list()
+
+    # a generator can return another virtual array
+    data = ak.from_buffers(form, 3, {"x-data": lambda: np.arange(3)}).layout
+    other = ak.from_buffers(form, 3, {"x-data": lambda: data.contents[0].data})
+    assert other.x.to_list() == [0, 1, 2]
+
+
+@pytest.mark.thread_unsafe(reason="starts its own thread")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
 def test_nested_layouts_fit_into_a_small_stack():
     # Python 3.13 has a fixed limit of 1000 calls in C there
     few_calls = sys.version_info[:2] == (3, 13) and platform.machine() == "ARM64"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 cimport cython
 
-from awkward._extension_types cimport publish
+from awkward._extension_types cimport MAX_NESTING, publish
 from awkward._nplikes.array_like cimport MaterializableArray
 
 import copy
@@ -83,6 +83,7 @@ cdef class VirtualNDArray(MaterializableArray):
     # with a lock
     cdef object generator
     cdef object shape_generator
+    cdef int loading
 
     def __init__(
         self,
@@ -239,7 +240,21 @@ cdef class VirtualNDArray(MaterializableArray):
                 return self.array
             # The generator is any Python function, so do not hold a lock. If threads do
             # this at the same time, they all get the array of the first one.
-            array = self._nplike.asarray(generator())
+            # The generator can be wrong and need this array itself. Compiled code raises
+            # no RecursionError when it runs out of stack.
+            with cython.critical_section(self):
+                self.loading += 1
+            try:
+                if self.loading > MAX_NESTING:
+                    raise RecursionError(
+                        "the generator of a virtual array needs the array itself"
+                    )
+                array = self._nplike.asarray(generator())
+                if isinstance(array, VirtualNDArray):
+                    array = array.materialize()
+            finally:
+                with cython.critical_section(self):
+                    self.loading -= 1
             self.check_shape(array.shape)
             if self._dtype != array.dtype:
                 raise ValueError(

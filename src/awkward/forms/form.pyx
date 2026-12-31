@@ -758,6 +758,7 @@ cdef class Form(Meta):
         be expected to find from the `container` object.
         """
         getkey = regularize_buffer_key(buffer_key)
+        check_nesting_again(self, 0)
         return dict(self._expected_from_buffers(getkey, recursive))
 
     def is_equal_to(

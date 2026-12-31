@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from awkward._meta.meta cimport contents_to_visit
 from awkward.contents.content cimport Content
 from awkward.contents.emptyarray cimport EmptyArray
 from awkward.index cimport Index, Index64
@@ -213,7 +214,7 @@ def _number_dtypes(layout: Content):
         if layout.parameter("__array__") not in ("char", "byte"):
             yield layout.dtype
     elif layout.is_record or layout.is_union:
-        for content in layout.contents:
+        for content in contents_to_visit(<Content?>layout):
             yield from _number_dtypes(content)
     elif not layout.is_unknown:
         yield from _number_dtypes(layout.content)

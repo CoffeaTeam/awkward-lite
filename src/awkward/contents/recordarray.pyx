@@ -595,7 +595,8 @@ cdef class RecordArray(LazyLengthContent):
         else:
             return new_recordarray(
                 [
-                    (<Content?>x)._getitem_range(start, stop) for x in self._contents
+                    (<Content?>x)._getitem_range(start, stop)
+                    for x in contents_to_visit(self)
                 ],
                 self._fields,
                 length,
@@ -1409,11 +1410,17 @@ cdef class RecordArray(LazyLengthContent):
 
     @property
     def _is_all_materialized(self) -> bool:
-        return all([x.is_all_materialized for x in contents_to_visit(self)])
+        for content in contents_to_visit(self):
+            if not content.is_all_materialized:
+                return False
+        return True
 
     @property
     def _is_any_materialized(self) -> bool:
-        return any([x.is_any_materialized for x in contents_to_visit(self)])
+        for content in contents_to_visit(self):
+            if content.is_any_materialized:
+                return True
+        return False
 
     def _is_equal_to(
         self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool

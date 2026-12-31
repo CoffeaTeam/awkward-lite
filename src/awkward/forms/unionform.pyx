@@ -222,6 +222,7 @@ cdef class UnionForm(Form):
                 yield from content._expected_from_buffers(getkey, recursive)
 
     def _is_equal_to(self, other: Any, all_parameters: bool, form_key: bool) -> bool:
+        contents = contents_to_visit(self)
         return (
             self._is_equal_to_generic(other, all_parameters, form_key)
             and self._tags == other.tags
@@ -230,7 +231,7 @@ cdef class UnionForm(Form):
             and any(
                 all(
                     x._is_equal_to(y, all_parameters, form_key)
-                    for x, y in zip(self._contents, c, strict=True)
+                    for x, y in zip(contents, c, strict=True)
                 )
                 for c in permutations(other.contents)
             )

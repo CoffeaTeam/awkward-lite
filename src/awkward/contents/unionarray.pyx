@@ -1744,19 +1744,21 @@ cdef class UnionArray(Content):
 
     @property
     def _is_all_materialized(self) -> bool:
-        return (
-            self._tags.is_all_materialized
-            and self._index.is_all_materialized
-            and all([x.is_all_materialized for x in contents_to_visit(self)])
-        )
+        if not (self._tags.is_all_materialized and self._index.is_all_materialized):
+            return False
+        for content in contents_to_visit(self):
+            if not content.is_all_materialized:
+                return False
+        return True
 
     @property
     def _is_any_materialized(self) -> bool:
-        return (
-            self._tags.is_any_materialized
-            or self._index.is_any_materialized
-            or any([x.is_any_materialized for x in contents_to_visit(self)])
-        )
+        if self._tags.is_any_materialized or self._index.is_any_materialized:
+            return True
+        for content in contents_to_visit(self):
+            if content.is_any_materialized:
+                return True
+        return False
 
     def _is_equal_to(
         self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool

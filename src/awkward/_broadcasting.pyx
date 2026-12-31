@@ -15,6 +15,8 @@ from awkward._meta.meta cimport (
     IS_UNION,
     IS_UNKNOWN,
     IS_UNMASKED,
+    check_nesting_again,
+    contents_to_visit,
 )
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content, copy_context, first
@@ -584,6 +586,7 @@ cdef class Step:
 
         for x in self.contents:
             if x.flags & IS_RECORD:
+                contents_to_visit(x)
                 nextparameters.append(x._parameters)
 
                 # Ensure all records are tuples, or all records are records
@@ -1470,6 +1473,9 @@ def broadcast_and_apply(
     # Expect arrays to already have common backend
     backend = backend_of(*inputs, coerce_to_common=False)
     isscalar = []
+    for x in inputs:
+        if isinstance(x, Content):
+            check_nesting_again(<Content>x, 0)
     out = apply_step(
         backend,
         broadcast_pack(inputs, isscalar),

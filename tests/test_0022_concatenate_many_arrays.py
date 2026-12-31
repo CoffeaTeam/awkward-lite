@@ -45,3 +45,32 @@ def test_too_many_types():
     assert ak.concatenate(arrays[:-1]).to_list() == [{f"x{i}": i} for i in range(128)]
     with pytest.raises(ValueError, match="more than 128 content types"):
         ak.concatenate(arrays)
+
+
+@pytest.mark.parametrize("number", [1, 70])
+def test_only_offsets_are_loaded(number):
+    # such as muons and electrons: the fields are only loaded when they are used
+    def lazy(array, name):
+        form, length, buffers = ak.to_buffers(array, form_key=f"{name}{{id}}")
+        return ak.from_buffers(
+            form,
+            length,
+            {k: lambda k=k, v=v: loaded.append(k) or v for k, v in buffers.items()},
+        )
+
+    loaded = []
+    muons = ak.Array([[{"pt": 1.1, "iso": 1}], []])
+    electrons = ak.Array([[], [{"pt": 2.2, "id": 2}]])
+    arrays = [lazy(muons, "muons"), lazy(electrons, "electrons")] * number
+
+    result = ak.concatenate(arrays, axis=0)
+    assert loaded == []
+    pt = result.pt
+    assert set(loaded) == {"muons0-offsets", "electrons0-offsets"}
+    assert pt.to_list() == [[1.1], [], [], [2.2]] * number
+
+    loaded.clear()
+    arrays = [lazy(muons, "muons"), lazy(electrons, "electrons")] * number
+    result = ak.concatenate(arrays, axis=1)
+    assert set(loaded) == {"muons0-offsets", "electrons0-offsets"}
+    assert result.pt.to_list() == [[1.1] * number, [2.2] * number]

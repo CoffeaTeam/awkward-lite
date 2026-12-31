@@ -1,7 +1,7 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
-import operator
+import math
 from collections.abc import Mapping
 from functools import reduce
 
@@ -236,17 +236,6 @@ def _add_outer_dimensions(layout: ak.contents.Content, n: int) -> ak.contents.Co
         return ak.contents.RegularArray(_add_outer_dimensions(layout, n - 1), 1, 0)
 
 
-def _has_missing_lists(layout, posaxis):
-    if layout.is_option:
-        return True
-    elif layout.is_indexed:
-        return _has_missing_lists(layout.content, posaxis)
-    elif layout.is_list and posaxis > 1:
-        return _has_missing_lists(layout.content, posaxis - 1)
-    else:
-        return False
-
-
 def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attrs):
     with HighLevelContext(behavior=behavior, attrs=attrs) as ctx:
         if isinstance(arrays, Mapping):
@@ -365,7 +354,7 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
         for i in range(len(layouts) - 1)[::-1]:
             if i in nested_as_index:
                 result = ak.contents.RegularArray(
-                    result, size, reduce(operator.mul, lengths[: i + 1])
+                    result, size, math.prod(lengths[: i + 1])
                 )
                 size = lengths[i]
             else:
@@ -377,25 +366,6 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
             nested_as_index = [i for i, name in enumerate(fields) if name in nested]
         else:
             nested_as_index = nested
-
-        def apply_missing_lists(inputs, depth, **kwargs):
-            if depth == posaxis and not any(
-                x.is_option or x.is_indexed for x in inputs
-            ):
-                return tuple(inputs)
-
-        # A missing list makes the product a missing list, whichever array it is in
-        if any(_has_missing_lists(x, posaxis) for x in layouts):
-            depth_context, lateral_context = NamedAxesWithDims.prepare_contexts(
-                list(arrays.values()) if isinstance(arrays, Mapping) else list(arrays)
-            )
-            layouts = ak._broadcasting.broadcast_and_apply(
-                layouts,
-                apply_missing_lists,
-                depth_context=depth_context,
-                lateral_context=lateral_context,
-                right_broadcast=False,
-            )
 
         def apply_pad_inner_list(layout, depth, lateral_context, **kwargs):
             """
@@ -417,7 +387,9 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
             the position of the array; the first array is the outermost axis.
             """
             i = lateral_context["i"]
-            if depth == posaxis:
+            # a missing list stays above the new dimensions, so that it makes the
+            # product a missing list, whichever array it is in
+            if depth == posaxis and not layout.is_option:
                 n_inside = len(array_layouts) - i - 1
                 n_outside = i
                 if (

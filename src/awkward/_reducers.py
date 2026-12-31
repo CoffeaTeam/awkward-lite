@@ -130,10 +130,6 @@ def apply_positional_corrections(
         )
 
 
-def _as_integer(time, dtype: DTypeLike) -> int:
-    return int(numpy.asarray(time, dtype=dtype).view(np.dtype(np.int64)))
-
-
 def _nat_as_largest(array: ak.contents.NumpyArray):
     # NaT is the smallest integer, but it is not smaller than any other time
     nplike = array.backend.nplike
@@ -669,9 +665,12 @@ class Min(KernelReducer):
     def _identity_for(self, dtype: DTypeLike | None):
         dtype = np.dtype(dtype)
 
-        assert dtype.kind.upper() != "M", (
-            "datetime64/timedelta64 should be converted to int64 before reduction"
-        )
+        if dtype.kind in "mM":
+            # the kernels reduce the integers of the date-times
+            if self._initial is not None:
+                initial = numpy.asarray(self._initial, dtype=dtype)
+                return int(initial.view(np.dtype(np.int64)))
+            dtype = np.dtype(np.int64)
         if self._initial is None:
             if dtype == np.bool_:
                 return True
@@ -743,11 +742,6 @@ class Min(KernelReducer):
                     )
                 )
             else:
-                if array.dtype.kind in "mM" and self._initial is not None:
-                    # the kernel reduces the integers of the date-times
-                    identity = _as_integer(self._initial, array.dtype)
-                else:
-                    identity = self._identity_for(result.dtype)
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
                     array.backend[
@@ -760,7 +754,7 @@ class Min(KernelReducer):
                         kernel_array_data,
                         offsets.data,
                         outlength,
-                        identity,
+                        self._identity_for(array.dtype),
                     )
                 )
             if is_time and self._initial is None:
@@ -836,9 +830,12 @@ class Max(KernelReducer):
     def _identity_for(self, dtype: DTypeLike | None):
         dtype = np.dtype(dtype)
 
-        assert dtype.kind.upper() != "M", (
-            "datetime64/timedelta64 should be converted to int64 before reduction"
-        )
+        if dtype.kind in "mM":
+            # the kernels reduce the integers of the date-times
+            if self._initial is not None:
+                initial = numpy.asarray(self._initial, dtype=dtype)
+                return int(initial.view(np.dtype(np.int64)))
+            dtype = np.dtype(np.int64)
         if self._initial is None:
             if dtype == np.bool_:
                 return False
@@ -907,11 +904,6 @@ class Max(KernelReducer):
                     )
                 )
             else:
-                if array.dtype.kind in "mM" and self._initial is not None:
-                    # the kernel reduces the integers of the date-times
-                    identity = _as_integer(self._initial, array.dtype)
-                else:
-                    identity = self._identity_for(result.dtype)
                 assert offsets.nplike is array.backend.nplike
                 array.backend.maybe_kernel_error(
                     array.backend[
@@ -924,7 +916,7 @@ class Max(KernelReducer):
                         kernel_array_data,
                         offsets.data,
                         outlength,
-                        identity,
+                        self._identity_for(array.dtype),
                     )
                 )
             return ak.contents.NumpyArray(

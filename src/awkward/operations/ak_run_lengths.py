@@ -118,14 +118,20 @@ def _impl(array, highlevel, behavior, attrs):
         else:
             return layout, None
 
-    def lengths_of(data, is_none, offsets):
+    def lengths_of(content, offsets, name=""):
         backend = layout.backend
+        content, is_none = values_and_missing(content)
 
-        if backend.nplike.is_own_array(data):
-            size = data.size
+        if ak._broadcasting.is_string_like(content):
+            data = ak.highlevel.Array(content)
+        elif content.is_unknown:
+            data = content.to_NumpyArray(np.float64).data
+        elif content.is_numpy:
+            data = content.data
         else:
-            size = ak.to_layout(data).length
+            raise NotImplementedError("run_lengths on " + name + type(content).__name__)
 
+        size = content.length
         if size is not unknown_length and size == 0:
             return backend.nplike.empty(0, dtype=np.int64), offsets
         else:
@@ -178,21 +184,7 @@ def _impl(array, highlevel, behavior, attrs):
             raise NotImplementedError("run_lengths on " + type(layout).__name__)
 
         elif layout.branch_depth == (False, 1):
-            layout, is_none = values_and_missing(layout)
-
-            if (
-                layout.parameter("__array__") == "string"
-                or layout.parameter("__array__") == "bytestring"
-            ):
-                nextcontent, _ = lengths_of(ak.highlevel.Array(layout), is_none, None)
-                return ak.contents.NumpyArray(nextcontent)
-
-            if layout.is_unknown:
-                layout = layout.to_NumpyArray(np.float64)
-            elif not layout.is_numpy:
-                raise NotImplementedError("run_lengths on " + type(layout).__name__)
-
-            nextcontent, _ = lengths_of(layout.data, is_none, None)
+            nextcontent, _ = lengths_of(layout, None)
             return ak.contents.NumpyArray(nextcontent)
 
         elif layout.branch_depth == (False, 2) and not layout.is_option:
@@ -206,35 +198,12 @@ def _impl(array, highlevel, behavior, attrs):
             # so we manually convert the list type to zero-based
             listoffsetarray = layout.to_ListOffsetArray64(False)
             offsets = listoffsetarray.offsets.data
-            content, is_none = values_and_missing(
+            nextcontent, nextoffsets = lengths_of(
                 listoffsetarray.content[
                     listoffsetarray.offsets[0] : listoffsetarray.offsets[-1]
-                ]
-            )
-
-            if (
-                content.parameter("__array__") == "string"
-                or content.parameter("__array__") == "bytestring"
-            ):
-                nextcontent, nextoffsets = lengths_of(
-                    ak.highlevel.Array(content), is_none, offsets - offsets[0]
-                )
-                return ak.contents.ListOffsetArray(
-                    ak.index.Index64(nextoffsets), ak.contents.NumpyArray(nextcontent)
-                )
-
-            if content.is_unknown:
-                content = content.to_NumpyArray(np.float64)
-            elif not content.is_numpy:
-                raise NotImplementedError(
-                    "run_lengths on "
-                    + type(layout).__name__
-                    + " with content "
-                    + type(content).__name__
-                )
-
-            nextcontent, nextoffsets = lengths_of(
-                content.data, is_none, offsets - offsets[0]
+                ],
+                offsets - offsets[0],
+                type(layout).__name__ + " with content ",
             )
             return ak.contents.ListOffsetArray(
                 ak.index.Index64(nextoffsets), ak.contents.NumpyArray(nextcontent)

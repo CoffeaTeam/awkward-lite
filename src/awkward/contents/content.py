@@ -300,12 +300,11 @@ class Content(Meta):
     def _maybe_mask_length_error(self, mask_length: ShapeItem | None, sizes, slicer):
         nplike = self._backend.nplike
         # an empty array selects nothing, whatever its type is
-        if (
-            mask_length is not None
-            and nplike.known_data
-            and mask_length != 0
-            and nplike.any(sizes != mask_length)
-        ):
+        if mask_length is None or not nplike.known_data or mask_length == 0:
+            return
+        # `sizes` is one integer or an array
+        differs = sizes != mask_length
+        if differs if isinstance(differs, bool) else nplike.any(differs):
             raise ak._errors.index_error(
                 self,
                 slicer,
@@ -1136,9 +1135,8 @@ class Content(Meta):
 
     def _drop_none_outindex(self) -> tuple[Index64, Content]:
         # outindex: -1 where an element is None, otherwise its new position
-        content = self.to_IndexedOptionArray64()
-        _, _, outindex = content._nextcarry_outindex()
-        return outindex, content._drop_none()
+        _, nextcarry, outindex = self._nextcarry_outindex()
+        return outindex.to64(), self._content._carry(nextcarry, True)
 
     def _remove_structure(
         self, backend: Backend, options: RemoveStructureOptions

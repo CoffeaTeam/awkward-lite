@@ -547,7 +547,12 @@ class ListArray(ListMeta[Content], Content):
 
         carrylen = None
         if is_jagged_bool(slicecontent):
-            self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
+            nplike = self._backend.nplike
+            if not nplike.known_data or not nplike.array_equal(
+                slicestops.data - slicestarts.data, self.stops.data - self.starts.data
+            ):
+                # raises the error for lists of different lengths
+                self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
             lists = normalise_jagged_bool(slicestarts, slicestops, slicecontent)
             slicestarts, slicestops = lists.starts, lists.stops
             slicecontent = lists.content
@@ -974,7 +979,7 @@ class ListArray(ListMeta[Content], Content):
             if "mask_length" in head.metadata:
                 self._maybe_mask_length_error(
                     head.metadata["mask_length"],
-                    self._stops[:lenstarts].data - self._starts.data,
+                    self.stops.data - self.starts.data,
                     head.data,
                 )
 
@@ -1633,11 +1638,6 @@ class ListArray(ListMeta[Content], Content):
             return self.to_ListOffsetArray64()._drop_none()
         else:
             return self
-
-    def _rebuild_without_nones(self, none_indexes, new_content):
-        return self.to_ListOffsetArray64()._rebuild_without_nones(
-            none_indexes, new_content
-        )
 
     def _recursively_apply(
         self,

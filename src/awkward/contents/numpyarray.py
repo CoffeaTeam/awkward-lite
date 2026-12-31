@@ -470,6 +470,7 @@ class NumpyArray(NumpyMeta, Content):
 
         # The first array has made one row for each of its items, so the other arrays
         # give one item for each row.
+        rows = slice(None)
         if advanced is not None:
             rows = self._backend.nplike.arange(self.length, dtype=np.int64)
             head, *tail = (
@@ -510,10 +511,7 @@ class NumpyArray(NumpyMeta, Content):
             return self._getitem_next_fields(head, tail, advanced)
 
         elif isinstance(head, ak.index.Index64):
-            if advanced is None:
-                where = (slice(None), head.data, *rawtail)
-            else:
-                where = (rows, head.data, *rawtail)
+            where = (rows, head.data, *rawtail)
 
             try:
                 out = self._data[where]
@@ -528,8 +526,7 @@ class NumpyArray(NumpyMeta, Content):
             )
 
         elif isinstance(head, ak.contents.IndexedOptionArray):
-            next = self.to_RegularArray()
-            return next._getitem_next_missing(head, tail, advanced)
+            return self._getitem_next_missing(head, tail, advanced)
 
         else:
             raise AssertionError(repr(head))

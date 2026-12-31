@@ -3,6 +3,7 @@
 
 from functools import reduce
 from itertools import permutations
+from operator import attrgetter
 
 import awkward as ak
 from awkward._backends.dispatch import backend_of_obj
@@ -106,15 +107,6 @@ def _merge_as_union(
     )
 
 
-def _has_unknown(layout):
-    if layout.is_union or layout.is_record:
-        return any(_has_unknown(x) for x in layout.contents)
-    elif layout.is_unknown or layout.is_numpy:
-        return layout.is_unknown
-    else:
-        return _has_unknown(layout.content)
-
-
 def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
     # Simple single-array, axis=0 fast-path
     if (
@@ -188,7 +180,7 @@ def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
                 batches[-1].append(x)
                 # An unknown type merges with types that do not merge with each
                 # other, so it cannot stand for the arrays before it
-                if not _has_unknown(x):
+                if not ak._do.any_node(x, attrgetter("is_unknown")):
                     references = [x]
                 elif all(x.form.type != y.form.type for y in references):
                     references.append(x)

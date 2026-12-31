@@ -264,6 +264,18 @@ def num(layout, axis):
     return layout._num(axis, 0)
 
 
+def any_node(layout: Content, predicate: Callable[[Content], bool]) -> bool:
+    """True if `predicate` is true for the layout or for one of its contents"""
+    if predicate(layout):
+        return True
+    elif layout.is_union or layout.is_record:
+        return any(any_node(x, predicate) for x in layout.contents)
+    elif layout.is_numpy or layout.is_unknown:
+        return False
+    else:
+        return any_node(layout.content, predicate)
+
+
 def recursively_apply_to_visible(
     layout: Content, action: ActionType, applies_to: Callable[[Content], bool]
 ) -> Content:
@@ -286,20 +298,10 @@ def recursively_apply_to_visible(
     except ValueError:
         pass
 
-    def is_affected(layout):
-        if applies_to(layout):
-            return True
-        elif layout.is_union or layout.is_record:
-            return any(is_affected(x) for x in layout.contents)
-        elif layout.is_numpy or layout.is_unknown:
-            return False
-        else:
-            return is_affected(layout.content)
-
     def visible_action(
         layout, depth, depth_context, lateral_context, options, **kwargs
     ):
-        if not is_affected(layout):
+        if not any_node(layout, applies_to):
             return layout._recursively_apply(
                 action, depth, copy.copy(depth_context), lateral_context, options
             )

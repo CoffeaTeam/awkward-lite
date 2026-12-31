@@ -657,21 +657,9 @@ def _recurse_option_any(
                 # If so, convert to packed so that any non-referenced content items are trimmed
                 # This is required so that unused union items are seen to be safe to project out later
                 # We don't use to_packed(), as it recurses
-                nplike = layout.backend.nplike
-                new_index = nplike.empty(layout.length, dtype=np.int64)
-
-                is_none = layout.mask_as_bool(False)
-                num_none = nplike.count_nonzero(is_none)
-
-                new_index[is_none] = -1
-                new_index[~is_none] = nplike.arange(
-                    layout.length - num_none
-                    if layout.length is not unknown_length
-                    else num_none,
-                    dtype=new_index.dtype,
-                )
+                _, _, outindex = layout._nextcarry_outindex()
                 return ak.contents.IndexedOptionArray(
-                    ak.index.Index64(new_index, nplike=nplike),
+                    outindex.to64(),
                     _enforce_type(layout.project(), type_.content),
                     parameters=layout._parameters,
                 )
@@ -1084,20 +1072,12 @@ def _recurse_list_any(
             )
 
     elif isinstance(type_, ak.types.ListType):
-        content_enforceable = _type_is_enforceable(layout.content, type_.content)
-        if content_enforceable.requires_packing:
-            # Need to pack the content!
+        if _type_is_enforceable(layout.content, type_.content).requires_packing:
             layout = layout.to_packed(recursive=False)
-            return layout.copy(
-                content=_enforce_type(layout.content, type_.content),
-                parameters=type_._parameters,
-            )
-        else:
-            # Don't need to pack the content
-            return layout.copy(
-                content=_enforce_type(layout.content, type_.content),
-                parameters=type_._parameters,
-            )
+        return layout.copy(
+            content=_enforce_type(layout.content, type_.content),
+            parameters=type_._parameters,
+        )
 
     else:
         raise TypeError(

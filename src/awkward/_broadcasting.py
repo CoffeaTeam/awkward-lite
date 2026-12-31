@@ -411,18 +411,6 @@ def _option_parameters(parameters: JSONMapping | None) -> JSONMapping | None:
         return {k: v for k, v in parameters.items() if k != "__array__"}
 
 
-def _has_nested_lists(content: Content) -> bool:
-    """
-    True if `content`, looking through option-types, is a list (other than a string)
-    or a multidimensional NumpyArray.
-    """
-    while content.is_option or content.is_indexed:
-        content = content.content
-    if content.is_numpy:
-        return content.purelist_depth > 1
-    return content.is_list and not is_string_like(content)
-
-
 def apply_step(
     backend: Backend,
     inputs: Sequence,
@@ -1093,16 +1081,12 @@ def apply_step(
             nextinputs = [
                 x._carry(carry, True) if isinstance(x, Content) else x for x in inputs
             ]
-            lists = nextinputs[i].project()
+            nextinputs[i] = nextinputs[i].project()
             if mask is is_missing:
-                if lists.is_numpy:
-                    lists = lists.to_RegularArray()
                 nextinputs[i] = IndexedOptionArray.simplified(
                     Index64(nplike.full(positions.shape[0], -1, dtype=np.int64)),
-                    lists.content,
+                    nextinputs[i].content,
                 )
-            else:
-                nextinputs[i] = lists
 
             outcontent = apply_step(
                 backend,
@@ -1277,7 +1261,7 @@ def apply_step(
             # ak.where selects the elements at the innermost level of the condition.
             # Above that level, only a missing list of the condition is missing in
             # the output. Missing values of x and y are broadcast to the elements.
-            if options["function_name"] == "ak.where" and _has_nested_lists(inputs[2]):
+            if options["function_name"] == "ak.where" and inputs[2].purelist_depth != 1:
                 if isinstance(inputs[2], UnmaskedArray):
                     return broadcast_any_option_all_UnmaskedArray(
                         lambda x: x is inputs[2]
@@ -1285,7 +1269,7 @@ def apply_step(
                 elif inputs[2].is_option:
                     return broadcast_any_option(lambda x: x is inputs[2])
                 for i, x in enumerate(inputs[:2]):
-                    if isinstance(x, Content) and x.is_option and _has_nested_lists(x):
+                    if isinstance(x, Content) and x.is_option and x.purelist_depth != 1:
                         return broadcast_missing_lists_akwhere(i)
                 return broadcast_any_list()
             elif all(not x.is_option or isinstance(x, UnmaskedArray) for x in contents):

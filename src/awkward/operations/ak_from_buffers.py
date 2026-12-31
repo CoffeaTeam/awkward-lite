@@ -312,9 +312,7 @@ class _LazyContainer:
 
 
 def _container_below(container, *arrays):
-    if isinstance(container, _LazyContainer):
-        return container
-    elif any(isinstance(x, VirtualNDArray) for x in arrays):
+    if any(isinstance(x, VirtualNDArray) for x in arrays):
         return _LazyContainer(container)
     else:
         return container

@@ -466,20 +466,11 @@ class RecordArray(RecordMeta[Content], Content):
         return False
 
     def _getitem_at(self, where: IndexType):
-        # Wrap `where` by length
-        if (
-            not is_unknown_scalar(where)
-            and self.length is not unknown_length
-            and where < 0
-        ):
-            where += self.length
-        # Validate `where`
-        if not (
-            is_unknown_scalar(where)
-            or self.length is unknown_length
-            or (0 <= where < self.length)
-        ):
-            raise ak._errors.index_error(self, where)
+        if self.length is not unknown_length and not is_unknown_scalar(where):
+            if where < 0:
+                where += self.length
+            if not 0 <= where < self.length:
+                raise ak._errors.index_error(self, where)
         return Record(self, where)
 
     def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import operator
 
 import awkward as ak
@@ -291,10 +292,9 @@ def normalise_item(item, backend: Backend) -> SliceItem:
         out = _normalise_item_nested(item)
         if isinstance(out, ak.contents.NumpyArray):
             return out.to_backend(backend).data
-        elif out.is_option and out.content.is_numpy:
+        elif is_jagged_bool(out):
             nextout = _normalise_item_bool_to_int(out, backend)
-            if is_jagged_bool(out):
-                nextout.index.metadata["mask_length"] = out.length
+            nextout.index.metadata["mask_length"] = out.length
             return nextout
         else:
             return out.to_backend(backend)
@@ -518,17 +518,12 @@ def normalise_jagged(starts: Index, stops: Index, content: Content) -> Content:
     Returns the lists without gaps between them. There are gaps if some of the lists
     that they slice are missing, for example.
     """
-    nplike = content.backend.nplike
-    if nplike.known_data and not (
-        starts.length == 0
-        or (starts[0] == 0 and nplike.array_equal(starts.data[1:], stops.data[:-1]))
-    ):
-        return _normalise_item_nested(ak.contents.ListArray(starts, stops, content))
-
-    offsets = ak.index.Index64.empty(starts.length + 1, nplike)
-    offsets[0] = 0
-    offsets[1:] = stops.data
-    return ak.contents.ListOffsetArray(offsets, content)
+    known_data = content.backend.nplike.known_data
+    out = ak.contents.ListArray(starts, stops, content).to_ListOffsetArray64(known_data)
+    if known_data and out.content is not content:
+        # the lists have been moved, so options have to be normalised again
+        out = _normalise_item_nested(out)
+    return out
 
 
 def normalise_jagged_bool(starts: Index, stops: Index, content: Content) -> Content:
@@ -727,11 +722,10 @@ def _normalise_item_bool_to_int(item: Content, backend: Backend) -> Content:
 def getitem_next_array_wrap(
     outcontent: Content, shape: tuple[ShapeItem, ...], outer_length: ShapeItem
 ) -> Content:
-    # the number of lists at each level, which the content does not tell for size 0
-    lengths = [outer_length]
-    for size in shape[:-1]:
-        lengths.append(lengths[-1] * size)
-
-    for size, length in zip(reversed(shape), reversed(lengths), strict=True):
-        outcontent = ak.contents.RegularArray(outcontent, size, length, parameters=None)
+    for i in reversed(range(len(shape))):
+        # the number of lists, which the content does not tell for size 0
+        length = math.prod(shape[:i], start=outer_length)
+        outcontent = ak.contents.RegularArray(
+            outcontent, shape[i], length, parameters=None
+        )
     return outcontent

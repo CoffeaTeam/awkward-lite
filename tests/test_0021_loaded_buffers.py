@@ -137,3 +137,11 @@ def test_option_types_without_missing_values():
     )
     assert loaded == set()
     assert result.to_list() == records[[0, 2]].to_list()
+
+    def with_regular_flags(e):
+        layout = ak.contents.UnmaskedArray(ak.to_layout(e[["met", "flags"]][:1]))
+        return ak.enforce_type(layout, "?{met: float64, flags: 2 * bool}")
+
+    result, loaded = loaded_by(with_regular_flags)
+    assert loaded == {"flags-offsets"}
+    assert result.to_list() == EVENTS[["met", "flags"]][:1].to_list()

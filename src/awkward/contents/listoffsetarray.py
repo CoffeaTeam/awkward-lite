@@ -389,7 +389,8 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
         if not start_at_zero or (
             self._backend.nplike.known_data and self._offsets[0] == 0
         ):
-            return self._offsets.to64()
+            offsets = self._offsets
+            return offsets if isinstance(offsets, Index64) else offsets.to64()
         else:
             return Index64(
                 self._offsets.data - self._offsets[0],

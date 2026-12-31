@@ -122,16 +122,15 @@ def test_innermost_selection_unchanged():
     assert str(result.type) == "2 * var * ?int64"
 
 
-@pytest.mark.parametrize("backend", ["typetracer"])
-def test_typetracer(backend):
+def test_typetracer():
     condition = ak.Array([None, [True], None, [False]])
     y = ak.Array([None, [1], None, [2]])
     z = ak.Array([10, 11, 12, 13])
     expected = ak.where(condition, y, z)
     result = ak.where(
-        ak.to_backend(condition, backend),
-        ak.to_backend(y, backend),
-        ak.to_backend(z, backend),
+        ak.to_backend(condition, "typetracer"),
+        ak.to_backend(y, "typetracer"),
+        ak.to_backend(z, "typetracer"),
     )
     assert result.layout.form == expected.layout.form
     assert str(result.type) == "4 * option[var * ?int64]"

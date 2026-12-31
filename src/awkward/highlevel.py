@@ -162,6 +162,11 @@ def _has_plain_setattr(cls: type) -> bool:
     )
 
 
+def _pickle_buffers(container):
+    # as bytes, because NumPy has no buffers of date-times
+    return {k: pickle.PickleBuffer(v.view(np.uint8)) for k, v in container.items()}
+
+
 class Array(NDArrayOperatorsMixin, Iterable, Sized):
     """
     Args:
@@ -1745,10 +1750,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
         # For pickle >= 5, we can avoid copying the buffers
         if protocol >= 5:
-            # (as bytes, because NumPy has no buffers of date-times)
-            container = {
-                k: pickle.PickleBuffer(v.view(np.uint8)) for k, v in container.items()
-            }
+            container = _pickle_buffers(container)
 
         if self._behavior is ak.behavior:
             behavior = None
@@ -2619,10 +2621,7 @@ class Record(NDArrayOperatorsMixin):
 
         # For pickle >= 5, we can avoid copying the buffers
         if protocol >= 5:
-            # (as bytes, because NumPy has no buffers of date-times)
-            container = {
-                k: pickle.PickleBuffer(v.view(np.uint8)) for k, v in container.items()
-            }
+            container = _pickle_buffers(container)
 
         if self._behavior is ak.behavior:
             behavior = None

@@ -174,7 +174,8 @@ def _impl(array, highlevel, behavior, attrs):
             return nextcontent, nextoffsets
 
     def action(layout, **kwargs):
-        if layout.is_union:
+        if layout.is_union and layout.minmax_depth[0] == 1:
+            # the contents would get different lengths
             raise NotImplementedError("run_lengths on " + type(layout).__name__)
 
         elif layout.branch_depth == (False, 1):

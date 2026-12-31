@@ -131,11 +131,9 @@ def apply_positional_corrections(
 
 
 def _nat_as_largest(array: ak.contents.NumpyArray):
-    # NaT is the smallest integer, but it is not smaller than any other time
-    nplike = array.backend.nplike
-    out = nplike.asarray(array.data.view(np.dtype(np.int64)), copy=True)
-    out[nplike.isnan(array.data)] = np.iinfo(np.int64).max
-    return out
+    # NaT is the smallest integer, but it is not smaller than any other time. The
+    # subtraction makes it the largest one, and keeps the order of all others
+    return array.data.view(np.dtype(np.int64)) - 1
 
 
 class ArgMin(KernelReducer):
@@ -719,8 +717,11 @@ class Min(KernelReducer):
         else:
             kernel_array_data = array.data.view(self._dtype_for_kernel(array.dtype))
             is_time = array.dtype.kind in "mM"
+            identity = self._identity_for(array.dtype)
             if is_time:
                 kernel_array_data = _nat_as_largest(array)
+                if self._initial is not None:
+                    identity -= 1
             result = array.backend.nplike.empty(
                 self._length_for_kernel(array.dtype.type, outlength),
                 dtype=kernel_array_data.dtype,
@@ -754,17 +755,15 @@ class Min(KernelReducer):
                         kernel_array_data,
                         offsets.data,
                         outlength,
-                        self._identity_for(array.dtype),
+                        identity,
                     )
                 )
-            if is_time and self._initial is None:
-                # lists that have only NaT, which are different from empty lists
-                nplike = array.backend.nplike
-                only_nat = nplike.logical_and(
-                    result == np.iinfo(np.int64).max,
-                    offsets.data[1:] != offsets.data[:-1],
-                )
-                result[only_nat] = np.iinfo(np.int64).min
+            if is_time:
+                result = result + 1
+                if self._initial is None:
+                    # lists that have only NaT are different from empty lists
+                    is_empty = offsets.data[1:] == offsets.data[:-1]
+                    result[is_empty] = identity
             return ak.contents.NumpyArray(
                 result.view(array.dtype), backend=array.backend
             )

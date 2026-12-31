@@ -123,6 +123,14 @@ def test_cartesian_with_missing_lists():
     assert ak.cartesian([[one], [two]], axis=2).to_list() == [[None, [(3, 4)]]]
 
 
+def test_cartesian_with_missing_strings():
+    numbers = ak.Array([[1, 2], [3], []])
+    strings = ak.Array(["a", None, "b"])
+    for x in (strings, ak.Array(strings.layout.to_ByteMaskedArray(valid_when=True))):
+        assert ak.cartesian([numbers, x]).to_list() == [[(1, "a"), (2, "a")], None, []]
+        assert ak.cartesian([x, numbers]).to_list() == [[("a", 1), ("a", 2)], None, []]
+
+
 @pytest.mark.parametrize("axis", [1, 2])
 def test_argcombinations_and_argcartesian_at_negative_axis(axis):
     array = ak.Array([[[1, 2], [3, 4]], [[5, 6, 7]], []])
@@ -178,6 +186,15 @@ def test_run_lengths_with_missing_values(values):
     assert ak.run_lengths(ak.Array([[1, 1], None])).to_list() == [[2], None]
 
 
+def test_run_lengths_of_unions():
+    numbers, strings = ak.Array([[[1, 1, 2]]]), ak.Array([[["a", "a"], []]])
+    array = ak.concatenate([numbers, strings])
+    assert ak.run_lengths(array).to_list() == [[[2, 1]], [[2], []]]
+    # the numbers would get another length
+    with pytest.raises(NotImplementedError):
+        ak.run_lengths(ak.concatenate([ak.Array([1, 1]), numbers]))
+
+
 def test_types_do_not_depend_on_the_data():
     array = ak.Array([[1, 2], [3, 4, 5]])
     for x in (array, array[[1, 0]]):
@@ -213,6 +230,14 @@ def test_min_and_max_skip_nat(dtype):
     zero = np.array(0, dtype=dtype)[()]
     result = ak.to_numpy(ak.min(array, axis=1, initial=zero, mask_identity=False))
     np.testing.assert_array_equal(result, np.zeros(3, dtype=dtype))
+
+
+def test_largest_time_is_not_nat():
+    largest = np.iinfo(np.int64).max
+    data = np.array([largest, "NaT", largest, "NaT"], dtype="timedelta64[s]")
+    array = ak.unflatten(data, [1, 2, 1, 0])
+    result = ak.to_numpy(ak.min(array, axis=1, mask_identity=False))
+    np.testing.assert_array_equal(result, data[[0, 0, 1, 0]])
 
 
 def test_longlong():

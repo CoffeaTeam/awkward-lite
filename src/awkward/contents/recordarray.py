@@ -1199,11 +1199,13 @@ class RecordArray(RecordMeta[Content], Content):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data:
-            contents = [x[: self.length] for x in self._contents]
-        else:
-            self._touch_data(recursive=False)
-            contents = self._contents
+        def trimmed_contents():
+            # only if they are needed, because this reads the masks of BitMaskedArrays
+            if self._backend.nplike.known_data:
+                return [x[: self.length] for x in self._contents]
+            else:
+                self._touch_data(recursive=False)
+                return self._contents
 
         if options["return_array"]:
 
@@ -1221,7 +1223,7 @@ class RecordArray(RecordMeta[Content], Content):
                             lateral_context,
                             options,
                         )
-                        for content in contents
+                        for content in trimmed_contents()
                     ],
                     self._fields,
                     self.length,
@@ -1232,7 +1234,7 @@ class RecordArray(RecordMeta[Content], Content):
         else:
 
             def continuation():
-                for content in contents:
+                for content in trimmed_contents():
                     content._recursively_apply(
                         action,
                         depth,

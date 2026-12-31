@@ -147,3 +147,40 @@ def test_option_types_without_missing_values():
     result, loaded = loaded_by(with_regular_flags)
     assert loaded == {"flags-offsets"}
     assert result.to_list() == EVENTS[["met", "flags"]][:1].to_list()
+
+
+def test_pad_none_of_missing_values_in_long_lists():
+    content = ak.contents.ByteMaskedArray(
+        ak.index.Index8([1, 0, 1]), ak.contents.NumpyArray([1, 2, 3]), valid_when=True
+    )
+    layout = ak.contents.ListArray(
+        ak.index.Index64([1, 0]), ak.index.Index64([3, 1]), content
+    )
+    form, length, container = ak.to_buffers(layout)
+    loaded = []
+
+    def load(name):
+        loaded.append(name)
+        return container[name]
+
+    virtual = {name: lambda name=name: load(name) for name in container}
+    result = ak.pad_none(ak.from_buffers(form, length, virtual), 0)
+    assert not any(name.endswith("mask") for name in loaded)
+    assert result.to_list() == [[None, 3], [1]]
+
+
+@pytest.mark.parametrize("function", [ak.is_none, ak.singletons])
+def test_records_do_not_need_the_bit_masks_of_their_fields(function):
+    x = ak.contents.BitMaskedArray(
+        ak.index.IndexU8([1]), ak.contents.NumpyArray([1, 2]), True, 2, True
+    )
+    form, length, container = ak.to_buffers(ak.Array({"x": ak.Array(x)}))
+    loaded = []
+
+    def load(name):
+        loaded.append(name)
+        return container[name]
+
+    virtual = {name: lambda name=name: load(name) for name in container}
+    function(ak.from_buffers(form, length, virtual))
+    assert loaded == []

@@ -61,6 +61,7 @@ def test_typetracers():
     records = ak.Array([{"x": 1}])
     nested = ak.to_regular(ak.Array([[True], [False]]))
     lists = ak.concatenate([ak.Array([[1, 2], [3]]), ak.Array([["a"], []])])
+    empty_lists = ak.Array(np.zeros((2, 0)))
     for function, array in (
         (lambda x: x == x, strings),
         (lambda x: ak.full_like(x, "z"), strings),
@@ -69,6 +70,7 @@ def test_typetracers():
         (lambda x: ak.with_field(x, None, "y"), records),
         (lambda x: ak.where(x)[1], nested),
         (ak.flatten, lists),
+        (lambda x: ak.cartesian([ak.Array([]), x, x], nested=[1]), empty_lists[:0]),
     ):
         result = function(typetracer(array))
         assert result.type.content == function(array).type.content

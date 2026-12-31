@@ -567,7 +567,7 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             elif (
                 self._offsets.length is not unknown_length and self._offsets.length == 1
             ):
-                tooffsets = Index64([inneroffsets[0]])
+                tooffsets = Index64(inneroffsets.data[:1])
                 return (
                     offsets,
                     ListOffsetArray(tooffsets, flattened, parameters=self._parameters),

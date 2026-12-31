@@ -387,9 +387,16 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
             the position of the array; the first array is the outermost axis.
             """
             i = lateral_context["i"]
+            if (
+                depth == posaxis
+                and layout.is_option
+                and ak._broadcasting.is_string_like(layout.content)
+            ):
+                # missing strings are broadcast like missing numbers
+                return layout.copy(content=_add_outer_dimensions(layout.content, i))
             # a missing list stays above the new dimensions, so that it makes the
             # product a missing list, whichever array it is in
-            if depth == posaxis and not layout.is_option:
+            elif depth == posaxis and not layout.is_option:
                 n_inside = len(array_layouts) - i - 1
                 n_outside = i
                 if (

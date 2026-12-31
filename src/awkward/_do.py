@@ -376,6 +376,42 @@ def mergemany(contents: list[Content]) -> Content:
     return contents[0]._mergemany(contents[1:])
 
 
+def merge_leaves(contents: list[Content]) -> Content:
+    """
+    Merge the leaves of an array into a single flat array. Numbers and dates merge if
+    NumPy can concatenate them, everything else if it is #mergeable.
+    """
+    if len(contents) == 1:
+        return contents[0]
+    # an unknown type merges with anything so it cannot be the reference
+    known = [
+        x
+        for x in contents
+        if not (x.is_unknown or (x.is_option and x.content.is_unknown))
+    ]
+    leaves = [x.content if x.is_option else x for x in known]
+    nplike = contents[0].backend.nplike
+    dtypes = [leaves[0].dtype] if leaves and leaves[0].is_numpy else []
+    for leaf, content in zip(leaves[1:], known[1:], strict=True):
+        if dtypes and leaf.is_numpy:
+            if leaf.dtype in dtypes:
+                continue
+            dtypes.append(leaf.dtype)
+            try:
+                nplike.concat([nplike.empty(0, dtype=x) for x in dtypes])
+                can_merge = True
+            except (TypeError, OverflowError):
+                can_merge = False
+        else:
+            can_merge = mergeable(leaves[0], leaf)
+        if not can_merge:
+            raise ValueError(
+                f"cannot merge types {known[0].form.type} and {content.form.type} "
+                "into a single flat array"
+            )
+    return mergemany(contents)
+
+
 def reduce(
     layout: Content,
     reducer: ak._reducers.Reducer,

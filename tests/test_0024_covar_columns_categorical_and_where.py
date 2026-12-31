@@ -22,8 +22,10 @@ def test_covar_and_corr_of_lists_with_different_lengths(weighted, mask_identity)
 
     covar = ak.covar(x, y, axis=0, **kwargs)
     corr = ak.corr(x, y, axis=0, **kwargs)
-    for i, values in enumerate(zip(columns(x), columns(y), columns(weight))):
-        values = np.array([v for v in zip(*values) if v[0] is not None]).T
+    groups = zip(columns(x), columns(y), columns(weight), strict=True)
+    for i, values in enumerate(groups):
+        values = [v for v in zip(*values, strict=True) if v[0] is not None]
+        values = np.array(values).T
         options = {"aweights": values[2]} if weighted else {}
         expected = np.cov(values[0], values[1], ddof=0, **options)
         assert covar[i] == pytest.approx(expected[0, 1])

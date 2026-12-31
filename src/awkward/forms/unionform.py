@@ -134,8 +134,9 @@ class UnionForm(UnionMeta[Form], Form):
         )
 
     def _columns(self, path, output, list_indicator):
-        for content, field in zip(self._contents, self.fields, strict=True):
-            content._columns((*path, field), output, list_indicator)
+        # unions have no names for their contents, as in `_select_columns`
+        for content in self._contents:
+            content._columns(path, output, list_indicator)
 
     def _prune_columns(self, is_inside_record_or_union: bool) -> Form | None:
         contents = []

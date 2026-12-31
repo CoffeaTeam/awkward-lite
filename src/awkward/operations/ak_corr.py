@@ -13,6 +13,7 @@ from awkward._namedaxis import _get_named_axis, _is_valid_named_axis
 from awkward._nplikes import ufuncs
 from awkward._nplikes.numpy_like import NumpyMetadata
 from awkward._regularize import regularize_axis
+from awkward.operations.ak_covar import _sum_of_deviations
 
 __all__ = ("corr",)
 
@@ -144,9 +145,18 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
             behavior=ctx.behavior,
             attrs=ctx.attrs,
         )
-        xdiff = x - xmean
-        ydiff = y - ymean
-        if weight is None:
+        try:
+            xdiff = x - xmean
+            ydiff = y - ymean
+        except ValueError:
+            xdiff = ydiff = None
+
+        if xdiff is None:
+            sumwxx, sumwyy, sumwxy = (
+                _sum_of_deviations(a, b, weight, axis, keepdims, mask_identity)
+                for a, b in ((x, x), (y, y), (x, y))
+            )
+        elif weight is None:
             sumwxx = ak.operations.ak_sum._impl(
                 xdiff**2,
                 axis,

@@ -407,8 +407,13 @@ def run_in_threads(work, number=6):
             barrier.abort()
 
     threads = [threading.Thread(target=run, args=(i,)) for i in range(number)]
-    for thread in threads:
-        thread.start()
+    try:
+        for thread in threads:
+            thread.start()
+    except BaseException:
+        # the others would wait forever for a thread that could not start
+        barrier.abort()
+        raise
     for thread in threads:
         thread.join()
     assert errors == []
@@ -569,6 +574,7 @@ def test_no_reference_cycles():
 
 @pytest.mark.thread_unsafe(reason="starts its own threads")
 @pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
+@pytest.mark.skipif(sys.maxsize < 2**32, reason="not enough memory for the threads")
 def test_many_threads_can_wait_for_the_same_buffer():
     # more threads than nested calls are allowed
     number = 410

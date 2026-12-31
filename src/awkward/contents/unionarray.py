@@ -1213,7 +1213,12 @@ class UnionArray(UnionMeta[Content], Content):
         for array in head:
             total_length += array.length
 
-        nexttags = ak.index.Index8.empty(total_length, nplike=nplike)
+        num_contents = sum(len(x.contents) if x.is_union else 1 for x in head)
+        if num_contents <= MAX_UNION_CONTENTS:
+            nexttags = ak.index.Index8.empty(total_length, nplike=nplike)
+        else:
+            # `simplified` merges the contents, so that Index8 is enough
+            nexttags = ak.index.Index64.empty(total_length, nplike=nplike)
         nextindex = ak.index.Index64.empty(total_length, nplike=nplike)
 
         nextcontents = []
@@ -1225,24 +1230,15 @@ class UnionArray(UnionMeta[Content], Content):
                 continue
 
             parameters = parameters_intersect(parameters, array._parameters)
+            start = nplike.shape_item_as_index(length_so_far)
+            stop = nplike.shape_item_as_index(length_so_far + array.length)
             if isinstance(array, ak.contents.UnionArray):
                 union_tags = array.tags
                 union_index = array.index
                 union_contents = array.contents
                 assert nexttags.nplike is nplike and union_tags.nplike is nplike
-                self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_filltags",
-                        nexttags.dtype.type,
-                        union_tags.dtype.type,
-                    ](
-                        nexttags.data,
-                        length_so_far,
-                        union_tags.data,
-                        array.length,
-                        len(nextcontents),
-                    )
-                )
+                nexttags.data[start:stop] = union_tags.data
+                nexttags.data[start:stop] += len(nextcontents)
                 assert nextindex.nplike is nplike and union_index.nplike is nplike
                 self._backend.maybe_kernel_error(
                     self._backend[
@@ -1267,17 +1263,7 @@ class UnionArray(UnionMeta[Content], Content):
                 and array.parameter("__array__") != "categorical"
             ):
                 assert nexttags.nplike is nplike
-                self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_filltags_const",
-                        nexttags.dtype.type,
-                    ](
-                        nexttags.data,
-                        length_so_far,
-                        array.length,
-                        len(nextcontents),
-                    )
-                )
+                nexttags.data[start:stop] = len(nextcontents)
                 nextindex.data[
                     nplike.shape_item_as_index(
                         length_so_far
@@ -1295,17 +1281,7 @@ class UnionArray(UnionMeta[Content], Content):
                 )
             else:
                 assert nexttags.nplike is nplike
-                self._backend.maybe_kernel_error(
-                    self._backend[
-                        "awkward_UnionArray_filltags_const",
-                        nexttags.dtype.type,
-                    ](
-                        nexttags.data,
-                        length_so_far,
-                        array.length,
-                        len(nextcontents),
-                    )
-                )
+                nexttags.data[start:stop] = len(nextcontents)
 
                 assert nextindex.nplike is nplike
                 self._backend.maybe_kernel_error(
@@ -1317,9 +1293,6 @@ class UnionArray(UnionMeta[Content], Content):
                 length_so_far += array.length
 
                 nextcontents.append(array)
-
-        if len(nextcontents) > MAX_UNION_CONTENTS:
-            raise ValueError("UnionArray cannot have more than 128 content types")
 
         next = ak.contents.UnionArray.simplified(
             nexttags,

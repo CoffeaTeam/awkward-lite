@@ -461,6 +461,7 @@ class ListArray(ListMeta[Content], Content):
                 f"cannot broadcast RegularArray of length {self._starts.length} to length {offsets.length - 1}"
             )
 
+        offsets = offsets.to64()
         nextcarry = ak.index.Index64.empty(
             self._backend.nplike.index_as_shape_item(offsets[-1]),
             self._backend.nplike,
@@ -548,7 +549,7 @@ class ListArray(ListMeta[Content], Content):
         carrylen = None
         if is_jagged_bool(slicecontent):
             nplike = self._backend.nplike
-            if not nplike.known_data or not nplike.array_equal(
+            if nplike.known_data and not nplike.array_equal(
                 slicestops.data - slicestarts.data, self.stops.data - self.starts.data
             ):
                 # raises the error for lists of different lengths

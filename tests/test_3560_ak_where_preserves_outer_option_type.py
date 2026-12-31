@@ -142,3 +142,46 @@ def test_condition_depth():
     for condition in ([True, False], [[True, True], [False, False]]):
         result = ak.where(ak.Array(condition), x, y)
         assert result.tolist() == [[1, 2], [12, 13]]
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.float32, np.bool_])
+@pytest.mark.parametrize("kind", ["indexed", "byte", "bit", "empty", "unmasked"])
+def test_numbers_with_missing_values(kind, dtype):
+    x = ak.contents.NumpyArray(np.array([1, 0, 3, 4], dtype=dtype))
+    y = ak.contents.NumpyArray(np.array([5, 6, 7, 8]))
+    mask = ak.index.Index8([1, 0, 0, 1])
+    valid = [True, False, False, True]
+    if kind == "indexed":
+        x = ak.contents.IndexedOptionArray(ak.index.Index64([0, -1, -3, 3]), x)
+    elif kind == "byte":
+        x = ak.contents.ByteMaskedArray(mask, x, valid_when=True)
+    elif kind == "bit":
+        x = ak.contents.ByteMaskedArray(mask, x, valid_when=True)
+        x = x.to_BitMaskedArray(valid_when=False, lsb_order=True)
+    elif kind == "empty":
+        x = ak.contents.IndexedOptionArray(ak.index.Index64([-1] * 4), x[:0])
+        valid = [False] * 4
+    elif kind == "unmasked":
+        x = ak.contents.UnmaskedArray(x)
+        valid = [True] * 4
+
+    condition = np.array([True, True, False, False])
+    values = np.array([1, 0, 3, 4], dtype=dtype).tolist()
+    x_list = [v if i else None for v, i in zip(values, valid, strict=True)]
+    y_list = [5, 6, 7, 8]
+    for one, two, expected in (
+        (x, y, [*x_list[:2], *y_list[2:]]),
+        (y, x, [*y_list[:2], *x_list[2:]]),
+        (x, x, x_list),
+        (x, 9, [*x_list[:2], 9, 9]),
+    ):
+        result = ak.where(condition, one, two)
+        assert result.to_list() == expected
+        typetracer = ak.where(
+            ak.Array(ak.to_layout(condition).to_typetracer(forget_length=True)),
+            *(
+                z if z == 9 else ak.Array(z.to_typetracer(forget_length=True))
+                for z in (one, two)
+            ),
+        )
+        assert typetracer.layout.form == result.layout.form

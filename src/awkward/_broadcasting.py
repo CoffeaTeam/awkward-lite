@@ -1028,12 +1028,28 @@ def apply_step(
         )
         return masked
 
-    def broadcast_missing_lists(i):
+    def list_lengths(x):
         """
-        The missing lists of input `i` become lists of missing values. If they don't
-        have a length, they get the lengths of the records' lists in ak.with_field. In
-        ak.where, they are broadcast like missing scalars, separately from the lists
-        that are not missing.
+        The lengths of the lists of an input, and 1 for its missing lists. None if they
+        are broadcast to the lists of the other inputs.
+        """
+        if x.is_option:
+            valid = backend.nplike.nonzero(x.mask_as_bool())[0]
+            lengths = backend.nplike.ones(x.length, dtype=np.int64)
+            lists = x.project()
+            if lists.is_numpy:
+                lists = lists.to_RegularArray()
+            lengths[valid] = lists.stops.data - lists.starts.data
+            return lengths
+        elif x.is_regular and x.size is not unknown_length and x.size == 1:
+            return None
+        else:
+            return x.stops.data - x.starts.data
+
+    def broadcast_missing_lists(i, main):
+        """
+        The missing lists of input `i` become lists of missing values, as long as the
+        lists of the other inputs. This does not touch the contents of these inputs.
         """
         nplike = backend.nplike
 
@@ -1041,113 +1057,66 @@ def apply_step(
         if lists.is_numpy:
             lists = lists.to_RegularArray()
 
-        if isinstance(inputs[i], UnmaskedArray) or lists.is_regular:
-            if isinstance(inputs[i], UnmaskedArray):
-                lists = lists.copy(content=UnmaskedArray.simplified(lists.content))
-            else:
-                size = nplike.shape_item_as_index(lists.size)
-                index = inputs[i].to_IndexedOptionArray64().index.data
-                index = nplike.repeat(index, size)
-                local = nplike.arange(index.shape[0], dtype=np.int64) % size
-                nextindex = index * size + local
-                nextindex[index < 0] = -1
-                lists = RegularArray(
-                    IndexedOptionArray.simplified(Index64(nextindex), lists.content),
-                    lists.size,
-                    inputs[i].length,
-                    parameters=lists._parameters,
-                )
-            nextinputs = list(inputs)
-            nextinputs[i] = lists
-            return apply_step(
-                backend,
-                nextinputs,
-                action,
-                depth,
-                copy.copy(depth_context),
-                lateral_context,
-                options,
+        if isinstance(inputs[i], UnmaskedArray):
+            lists = lists.copy(content=UnmaskedArray.simplified(lists.content))
+        elif lists.is_regular:
+            size = nplike.shape_item_as_index(lists.size)
+            index = inputs[i].to_IndexedOptionArray64().index.data
+            index = nplike.repeat(index, size)
+            local = nplike.arange(index.shape[0], dtype=np.int64) % size
+            nextindex = index * size + local
+            nextindex[index < 0] = -1
+            lists = RegularArray(
+                IndexedOptionArray.simplified(Index64(nextindex), lists.content),
+                lists.size,
+                inputs[i].length,
+                parameters=lists._parameters,
             )
-
-        is_missing = inputs[i].mask_as_bool(valid_when=False)
-
-        if options["function_name"] == "ak.with_field":
-            # This does not touch the fields of the records, which may be virtual.
-            base = inputs[0]
-            lists = inputs[i].project()
+        else:
+            is_missing = inputs[i].mask_as_bool(valid_when=False)
             missing = nplike.nonzero(is_missing)[0]
             valid = nplike.nonzero(nplike.logical_not(is_missing))[0]
-            counts = base.stops.data[missing] - base.starts.data[missing]
-            size = nplike.shape_item_as_index(lists.content.length)
+            lists = inputs[i].project()
 
+            # The lists of missing values are after the end of the content
+            size = nplike.shape_item_as_index(lists.content.length)
+            lengths = list_lengths(main)
+            for x in inputs:
+                if lengths is None and isinstance(x, Content) and x.purelist_depth != 1:
+                    lengths = None if x is inputs[i] else list_lengths(x)
+            if lengths is None:
+                lengths = nplike.ones(is_missing.shape[0], dtype=np.int64)
+            counts = lengths[missing]
+            total = nplike.index_as_shape_item(nplike.sum(counts))
+            index = nplike.concat(
+                [
+                    nplike.arange(size, dtype=np.int64),
+                    nplike.full(total, -1, dtype=np.int64),
+                ]
+            )
             starts = nplike.empty(is_missing.shape[0], dtype=np.int64)
             stops = nplike.empty(is_missing.shape[0], dtype=np.int64)
             starts[valid] = lists.starts.data
             stops[valid] = lists.stops.data
             starts[missing] = size
             stops[missing] = size + counts
-
-            index = nplike.concat(
-                [
-                    nplike.arange(size, dtype=np.int64),
-                    nplike.full(
-                        nplike.index_as_shape_item(nplike.sum(counts)),
-                        -1,
-                        dtype=np.int64,
-                    ),
-                ]
-            )
             lists = ListArray(
                 Index64(starts),
                 Index64(stops),
                 IndexedOptionArray.simplified(Index64(index), lists.content),
                 parameters=lists._parameters,
             )
-            return apply_step(
-                backend,
-                [lists if j == i else x for j, x in enumerate(inputs)],
-                action,
-                depth,
-                copy.copy(depth_context),
-                lateral_context,
-                options,
-            )
 
-        index = nplike.empty(is_missing.shape[0], dtype=np.int64)
-
-        outcontents = []
-        for mask in (nplike.logical_not(is_missing), is_missing):
-            positions = nplike.nonzero(mask)[0]
-            count = nplike.shape_item_as_index(positions.shape[0])
-            index[positions] = nplike.arange(count, dtype=np.int64)
-
-            carry = Index64(positions)
-            nextinputs = [
-                x._carry(carry, True) if isinstance(x, Content) else x for x in inputs
-            ]
-            nextinputs[i] = nextinputs[i].project()
-            if mask is is_missing:
-                nextinputs[i] = IndexedOptionArray.simplified(
-                    Index64(nplike.full(positions.shape[0], -1, dtype=np.int64)),
-                    nextinputs[i].content,
-                )
-
-            outcontent = apply_step(
-                backend,
-                nextinputs,
-                action,
-                depth,
-                copy.copy(depth_context),
-                lateral_context,
-                options,
-            )
-            assert isinstance(outcontent, tuple) and len(outcontent) == 1
-            outcontents.append(outcontent[0])
-
-        return (
-            UnionArray.simplified(
-                Index8(is_missing.view(np.int8)), Index64(index), outcontents
-            ),
+        nextinputs = list(inputs)
+        nextinputs[i] = lists
+        return apply_step(
+            backend,
+            nextinputs,
+            action,
+            depth,
+            copy.copy(depth_context),
+            lateral_context,
+            options,
         )
 
     def broadcast_any_union():
@@ -1320,7 +1289,7 @@ def apply_step(
                     return broadcast_any_option(lambda x: x is main)
                 for i, x in enumerate(inputs):
                     if isinstance(x, Content) and x.is_option and x.purelist_depth != 1:
-                        return broadcast_missing_lists(i)
+                        return broadcast_missing_lists(i, main)
                 return broadcast_any_list()
             elif all(not x.is_option or isinstance(x, UnmaskedArray) for x in contents):
                 return broadcast_any_option_all_UnmaskedArray()
@@ -1410,9 +1379,16 @@ def broadcast_missing_values(*layouts: Content | None) -> tuple[Content | None, 
     Broadcasts the layouts, of which some may be None. Where a value is missing in one
     of them, it is missing in all of them.
     """
-    out = iter(
-        ak.operations.broadcast_arrays(
-            *(x for x in layouts if x is not None), highlevel=False
-        )
-    )
+
+    def may_change(x):
+        is_multidimensional = x.is_numpy and len(x.inner_shape) != 0
+        return x.is_option or x.is_union or x.is_regular or is_multidimensional
+
+    present = [x for x in layouts if x is not None]
+    if len({(x.length, x.minmax_depth) for x in present}) == 1 and not any(
+        ak._do.any_node(x, may_change) for x in present
+    ):
+        return layouts
+
+    out = iter(ak.operations.broadcast_arrays(*present, highlevel=False))
     return tuple(None if x is None else next(out) for x in layouts)

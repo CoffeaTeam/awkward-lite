@@ -519,7 +519,7 @@ def normalise_jagged(starts: Index, stops: Index, content: Content) -> Content:
     """
     known_data = content.backend.nplike.known_data
     out = ak.contents.ListArray(starts, stops, content).to_ListOffsetArray64(known_data)
-    if known_data and out.content is not content:
+    if known_data and out.content is not content and not content.is_numpy:
         # the lists have been moved, so options have to be normalised again
         out = _normalise_item_nested(out)
     return out

@@ -746,26 +746,18 @@ class UnionArray(UnionMeta[Content], Content):
         return out
 
     def _drop_none_outindex(self) -> tuple[Index64, Content]:
-        # outindex: -1 where an element is None, otherwise its position in
-        # the projected content of its tag
+        # the outindex of each content is the position in the projected content of its tag
         nplike = self._backend.nplike
         outindexes, contents = [], []
         for content in self._contents:
             if content.is_option:
-                content = content.to_IndexedOptionArray64()
-                _, _, outindex = content._nextcarry_outindex()
-                outindexes.append(
-                    ak.contents.NumpyArray(outindex.data, backend=self._backend)
-                )
-                contents.append(content.project())
+                outindex, content = content._drop_none_outindex()
             else:
-                outindexes.append(
-                    ak.contents.NumpyArray(
-                        nplike.arange(content.length, dtype=np.int64),
-                        backend=self._backend,
-                    )
-                )
-                contents.append(content)
+                outindex = Index64(nplike.arange(content.length, dtype=np.int64))
+            outindexes.append(
+                ak.contents.NumpyArray(outindex.data, backend=self._backend)
+            )
+            contents.append(content)
         outindex = UnionArray.simplified(self._tags, self._index, outindexes).data
         nextcarry = nplike.nonzero(outindex >= 0)[0]
         out = UnionArray.simplified(

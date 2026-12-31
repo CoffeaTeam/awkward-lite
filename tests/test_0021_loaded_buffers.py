@@ -115,3 +115,25 @@ def test_enforce_type_of_one_field(option):
     assert loaded == {"flags-offsets", "flags-data"}
     assert result.flags[0].to_list() == [True, False]
     assert result.met[-1] == 30
+
+
+def test_option_types_without_missing_values():
+    def nullable(e):
+        layout = ak.to_layout(e.jets.pt)
+        content = ak.contents.UnmaskedArray(layout.content)
+        return ak.Array(layout.copy(content=content))
+
+    for axis in (None, 1):
+        result, loaded = loaded_by(lambda e, a=axis: ak.drop_none(nullable(e), axis=a))
+        assert loaded == {"jets-offsets"}
+        assert str(result.type) == "3 * var * float64"
+        assert result.to_list() == EVENTS.jets.pt.to_list()
+
+    records = EVENTS[["flags", "met"]]
+    result, loaded = loaded_by(
+        lambda e: ak.drop_none(
+            ak.mask(e[["flags", "met"]], [True, False, True]), axis=0
+        )
+    )
+    assert loaded == set()
+    assert result.to_list() == records[[0, 2]].to_list()

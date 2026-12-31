@@ -1868,12 +1868,7 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
                 return contents
 
     def _drop_none(self) -> Content:
-        if self._content.is_option:
-            next = self.to_ListOffsetArray64(True)
-            content = next._content.to_IndexedOptionArray64()
-            _, _, none_indexes = content._nextcarry_outindex()
-            return next._rebuild_without_nones(none_indexes, content._drop_none())
-        elif self._content.dimension_optiontype:
+        if self._content.dimension_optiontype:
             next = self.to_ListOffsetArray64(True)
             none_indexes, new_content = next._content._drop_none_outindex()
             return next._rebuild_without_nones(none_indexes, new_content)

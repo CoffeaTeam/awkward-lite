@@ -1134,6 +1134,12 @@ class Content(Meta):
     def _drop_none(self) -> Content:
         raise NotImplementedError
 
+    def _drop_none_outindex(self) -> tuple[Index64, Content]:
+        # outindex: -1 where an element is None, otherwise its new position
+        content = self.to_IndexedOptionArray64()
+        _, _, outindex = content._nextcarry_outindex()
+        return outindex, content._drop_none()
+
     def _remove_structure(
         self, backend: Backend, options: RemoveStructureOptions
     ) -> list[Content]:

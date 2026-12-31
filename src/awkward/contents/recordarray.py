@@ -17,7 +17,6 @@ from awkward._nplikes.array_like import ArrayLike
 from awkward._nplikes.numpy import Numpy
 from awkward._nplikes.numpy_like import IndexType, NumpyMetadata
 from awkward._nplikes.shape import ShapeItem, unknown_length
-from awkward._nplikes.typetracer import is_unknown_scalar
 from awkward._parameters import (
     parameters_intersect,
 )
@@ -466,11 +465,11 @@ class RecordArray(RecordMeta[Content], Content):
         return False
 
     def _getitem_at(self, where: IndexType):
-        if self.length is not unknown_length and not is_unknown_scalar(where):
-            if where < 0:
-                where += self.length
-            if not 0 <= where < self.length:
-                raise ak._errors.index_error(self, where)
+        if self.length is not unknown_length and where < 0:
+            where += self.length
+
+        if not (self.length is unknown_length or (0 <= where < self.length)):
+            raise ak._errors.index_error(self, where)
         return Record(self, where)
 
     def _getitem_range(self, start: IndexType, stop: IndexType) -> Content:

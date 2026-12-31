@@ -121,8 +121,8 @@ def _impl(array, axis, highlevel, behavior, attrs):
 
         def action(layout, depth, continuation, **kwargs):
             if layout.is_record:
-                levels = set().union(*(posaxes(x, depth) for x in layout.contents))
-                if len(levels) > 1 and any(x < depth for x in levels):
+                posaxises = set().union(*(posaxes(x, depth) for x in layout.contents))
+                if len(posaxises) > 1 and any(x < depth for x in posaxises):
                     raise AxisError(
                         f"axis={axis} implies different levels in records that might require part of a record to be dropped, which is impossible"
                     )

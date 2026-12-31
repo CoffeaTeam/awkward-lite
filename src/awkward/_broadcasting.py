@@ -858,15 +858,15 @@ def apply_step(
         nextinputs = []
         nextparameters = []
         for x in inputs:
-            if isinstance(x, Content) and not is_option(x):
-                nextinputs.append(x._carry(valid_positions, True))
-                nextparameters.append(x._parameters)
-            elif isinstance(x, IndexedOptionArray):
+            if isinstance(x, IndexedOptionArray) and is_option(x):
                 carry = Index64(x.index.raw(backend.nplike)[valid_positions.data])
                 nextinputs.append(x.content._carry(carry, True))
                 nextparameters.append(x._parameters)
-            elif isinstance(x, optiontypes):
+            elif isinstance(x, optiontypes) and is_option(x):
                 nextinputs.append(x.project(nextmask))
+                nextparameters.append(x._parameters)
+            elif isinstance(x, Content):
+                nextinputs.append(x._carry(valid_positions, True))
                 nextparameters.append(x._parameters)
             else:
                 nextinputs.append(x)

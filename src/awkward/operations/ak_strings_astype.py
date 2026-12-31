@@ -61,7 +61,10 @@ def strings_astype(array, to, *, highlevel=True, behavior=None, attrs=None):
 
 def _impl(array, to, highlevel, behavior, attrs):
     def action(layout, **kwargs):
-        if ak._broadcasting.is_string_like(layout):
+        if layout.is_list and (
+            layout.parameter("__array__") == "string"
+            or layout.parameter("__array__") == "bytestring"
+        ):
             nplike = layout.backend.nplike
             if not nplike.known_data or layout.length == 0:
                 layout._touch_data(recursive=True)

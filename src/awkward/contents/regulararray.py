@@ -59,12 +59,12 @@ def _calculate_regulararray_length(
         length_of_content = content.length
     else:
         length_of_content = ak._util.maybe_length_of(content)
-    if size is not unknown_length and size == 0:
-        length = zeros_length
-    elif length_of_content is unknown_length or size is unknown_length:
+    if size is unknown_length or (length_of_content is unknown_length and size != 0):
         length = unknown_length
-    else:
+    elif size != 0:
         length = content.length // size  # floor division
+    else:
+        length = zeros_length
 
     return length
 
@@ -751,27 +751,30 @@ class RegularArray(RegularMeta[Content], Content):
 
             if self.length is not unknown_length and self.length == 1:
                 # there is only one list, for which the slice is not repeated
-                multistarts, multistops = head.starts, head.stops
-            else:
-                multistarts = ak.index.Index64.empty(head.length * self.length, nplike)
-                multistops = ak.index.Index64.empty(head.length * self.length, nplike)
-
-                assert head.offsets.nplike is nplike
-                self._maybe_index_error(
-                    self._backend[
-                        "awkward_RegularArray_getitem_jagged_expand",
-                        multistarts.dtype.type,
-                        multistops.dtype.type,
-                        head.offsets.dtype.type,
-                    ](
-                        multistarts.data,
-                        multistops.data,
-                        head.offsets.data,
-                        head.length,
-                        self.length,
-                    ),
-                    slicer=head,
+                down = self._content._getitem_next_jagged(
+                    head.starts, head.stops, head._content, tail
                 )
+                return RegularArray(down, head.length, 1, parameters=self._parameters)
+
+            multistarts = ak.index.Index64.empty(head.length * self.length, nplike)
+            multistops = ak.index.Index64.empty(head.length * self.length, nplike)
+
+            assert head.offsets.nplike is nplike
+            self._maybe_index_error(
+                self._backend[
+                    "awkward_RegularArray_getitem_jagged_expand",
+                    multistarts.dtype.type,
+                    multistops.dtype.type,
+                    head.offsets.dtype.type,
+                ](
+                    multistarts.data,
+                    multistops.data,
+                    head.offsets.data,
+                    head.length,
+                    self.length,
+                ),
+                slicer=head,
+            )
             down = self._content._getitem_next_jagged(
                 multistarts, multistops, head._content, tail
             )

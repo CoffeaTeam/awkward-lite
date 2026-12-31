@@ -176,8 +176,9 @@ def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
         batches = [[content_or_others[0]]]
         references = [content_or_others[0]]
         for x in content_or_others[1:]:
+            batch = batches[-1]
             if all(ak._do.mergeable(y, x, mergebool=mergebool) for y in references):
-                batches[-1].append(x)
+                batch.append(x)
                 # An unknown type merges with types that do not merge with each
                 # other, so it cannot stand for the arrays before it
                 if not ak._do.any_node(x, attrgetter("is_unknown")):

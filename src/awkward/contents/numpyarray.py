@@ -470,7 +470,6 @@ class NumpyArray(NumpyMeta, Content):
 
         # The first array has made one row for each of its items, so the other arrays
         # give one item for each row.
-        rows = slice(None)
         if advanced is not None:
             rows = self._backend.nplike.arange(self.length, dtype=np.int64)
             head, *tail = (
@@ -511,7 +510,14 @@ class NumpyArray(NumpyMeta, Content):
             return self._getitem_next_fields(head, tail, advanced)
 
         elif isinstance(head, ak.index.Index64):
-            where = (rows, head.data, *rawtail)
+            if advanced is None:
+                where = (slice(None), head.data, *rawtail)
+            else:
+                where = (
+                    rows,
+                    head.data,
+                    *rawtail,
+                )
 
             try:
                 out = self._data[where]
@@ -521,12 +527,17 @@ class NumpyArray(NumpyMeta, Content):
             return NumpyArray(out, parameters=self._parameters, backend=self._backend)
 
         elif isinstance(head, ak.contents.ListOffsetArray):
-            raise ak._errors.index_error(
-                self, head, "too many jagged slice dimensions for array"
-            )
+            where = (slice(None), head, *rawtail)
+            try:
+                out = self._data[where]
+            except IndexError as err:
+                raise ak._errors.index_error(self, (head, *tail), str(err)) from err
+
+            return NumpyArray(out, parameters=self._parameters, backend=self._backend)
 
         elif isinstance(head, ak.contents.IndexedOptionArray):
-            return self._getitem_next_missing(head, tail, advanced)
+            next = self.to_RegularArray()
+            return next._getitem_next_missing(head, tail, advanced)
 
         else:
             raise AssertionError(repr(head))

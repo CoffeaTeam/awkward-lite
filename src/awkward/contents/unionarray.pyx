@@ -1166,7 +1166,12 @@ cdef class UnionArray(Content):
         for array in head:
             total_length += array.length
 
-        nexttags = Index8.empty(total_length, nplike=nplike)
+        num_contents = sum([len(x.contents) if x.is_union else 1 for x in head])
+        if num_contents <= MAX_UNION_CONTENTS:
+            nexttags = Index8.empty(total_length, nplike=nplike)
+        else:
+            # `simplified` merges the contents, so that Index8 is enough
+            nexttags = Index64.empty(total_length, nplike=nplike)
         nextindex = Index64.empty(total_length, nplike=nplike)
 
         nextcontents = []
@@ -1178,21 +1183,15 @@ cdef class UnionArray(Content):
                 continue
 
             parameters = parameters_intersect(parameters, array._parameters)
+            start = nplike.shape_item_as_index(length_so_far)
+            stop = nplike.shape_item_as_index(length_so_far + array.length)
             if isinstance(array, UnionArray):
                 union_tags = array.tags
                 union_index = array.index
                 union_contents = array.contents
                 assert nexttags._nplike is nplike and union_tags.nplike is nplike
-                self._backend.maybe_kernel_error(
-                    kernels.awkward_UnionArray_filltags(
-                        self._backend,
-                        nexttags._data,
-                        length_so_far,
-                        union_tags.data,
-                        array.length,
-                        len(nextcontents),
-                    )
-                )
+                nexttags._data[start:stop] = union_tags.data
+                nexttags._data[start:stop] += len(nextcontents)
                 assert nextindex._nplike is nplike and union_index.nplike is nplike
                 self._backend.maybe_kernel_error(
                     kernels.awkward_UnionArray_fillindex(
@@ -1214,15 +1213,7 @@ cdef class UnionArray(Content):
                 and array.parameter("__array__") != "categorical"
             ):
                 assert nexttags._nplike is nplike
-                self._backend.maybe_kernel_error(
-                    kernels.awkward_UnionArray_filltags_const(
-                        self._backend,
-                        nexttags._data,
-                        length_so_far,
-                        array.length,
-                        len(nextcontents),
-                    )
-                )
+                nexttags._data[start:stop] = len(nextcontents)
                 nextindex._data[
                     nplike.shape_item_as_index(
                         length_so_far
@@ -1240,15 +1231,7 @@ cdef class UnionArray(Content):
                 )
             else:
                 assert nexttags._nplike is nplike
-                self._backend.maybe_kernel_error(
-                    kernels.awkward_UnionArray_filltags_const(
-                        self._backend,
-                        nexttags._data,
-                        length_so_far,
-                        array.length,
-                        len(nextcontents),
-                    )
-                )
+                nexttags._data[start:stop] = len(nextcontents)
 
                 assert nextindex._nplike is nplike
                 self._backend.maybe_kernel_error(
@@ -1258,9 +1241,6 @@ cdef class UnionArray(Content):
                 length_so_far += array.length
 
                 nextcontents.append(array)
-
-        if len(nextcontents) > MAX_UNION_CONTENTS:
-            raise ValueError("UnionArray cannot have more than 128 content types")
 
         next = UnionArray.simplified(
             nexttags,

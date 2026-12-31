@@ -1369,7 +1369,7 @@ cdef class ListArray(Content):
                     self._starts.length_() is not unknown_length
                     and self._starts.length_() == 0
                 ):
-                    # awkward_ListArray_min_range always reads the first list
+                    # awkward_ListArray_min_range has no output without lists
                     return self.to_ListOffsetArray64(True)._pad_none(
                         target, axis, depth, clip
                     )

@@ -485,8 +485,13 @@ cdef class VirtualNDArray(MaterializableArray):
         if self.is_materialized:
             return array.__array_interface__  # type: ignore[attr-defined]
         # nothing else keeps the array alive, so pass it on instead of its pointer
-        array = self._nplike.ascontiguousarray(array)
-        return {**array.__array_interface__, "data": array.view(np.uint8)}  # type: ignore[attr-defined]
+        # (`ascontiguousarray` makes zero-dimensional arrays one-dimensional)
+        contiguous = self._nplike.ascontiguousarray(array)
+        return {
+            **contiguous.__array_interface__,  # type: ignore[attr-defined]
+            "shape": array.shape,
+            "data": contiguous.view(np.uint8),
+        }
 
     def __dlpack_device__(self) -> tuple[int, int]:
         return self.materialize().__dlpack_device__()  # type: ignore[attr-defined]

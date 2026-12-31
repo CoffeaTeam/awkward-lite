@@ -42,7 +42,10 @@ SliceItem: TypeAlias = "int | slice | str | Ellipsis | ArrayLike | Content | Non
 
 
 cdef object _clip(object x, object limit):
-    return max(-limit, min(x, limit)) if is_integer(x) else x
+    # most slice items are None, and `is_integer` is slow for them
+    if x is None or not is_integer(x):
+        return x
+    return max(-limit, min(x, limit))
 
 
 cpdef object normalize_slice(object slice_, object nplike):

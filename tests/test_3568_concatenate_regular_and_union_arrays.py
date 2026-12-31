@@ -1,8 +1,6 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 #
 
-import pytest
-
 import awkward as ak
 
 
@@ -29,9 +27,9 @@ def test():
     ak.concatenate(
         [ak.to_regular([[i, str(i)], [str(i), i]]) for i in range(64)], axis=0
     )
-    with pytest.raises(
-        ValueError, match="UnionArray cannot have more than 128 content types"
-    ):
-        ak.concatenate(
-            [ak.to_regular([[i, str(i)], [str(i), i]]) for i in range(65)], axis=0
-        )
+    result = ak.concatenate(
+        [ak.to_regular([[i, str(i)], [str(i), i]]) for i in range(65)], axis=0
+    )
+    assert result.to_list() == [
+        x for i in range(65) for x in ([i, str(i)], [str(i), i])
+    ]

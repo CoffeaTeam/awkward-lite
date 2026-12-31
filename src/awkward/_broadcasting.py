@@ -618,7 +618,10 @@ def apply_step(
                             and x.size == 1
                         )
                         # Will this non-list be left-broadcast?
-                        or (options["left_broadcast"] and not x.is_list)
+                        or (
+                            options["left_broadcast"]
+                            and (content_is_string or not x.is_list)
+                        )
                     ) and (
                         # Does the computed dim_size support broadcasting
                         dimsize_maybe_broadcastable and size_one_carry_index is None
@@ -642,8 +645,8 @@ def apply_step(
             # b. any (exactly) size-1 content broadcasts to the `size_one_carry_index``
             # c. otherwise, the list size should equal the dimension; recurse into the content as-is
 
-            # Non-lists are left-broadcast to the dimension size, as in the general case below.
-            # Strings are appended as-is.
+            # Non-lists and strings are left-broadcast to the dimension size, as in the
+            # general case below.
             nextinputs = []
             nextparameters = []
             for i, ((named_axis, ndim), x, x_is_string) in enumerate(
@@ -692,7 +695,7 @@ def apply_step(
                 elif (
                     options["left_broadcast"]
                     and isinstance(x, Content)
-                    and not x.is_list
+                    and (x_is_string or not x.is_list)
                 ):
                     if dimsize_is_zero:
                         nextinputs.append(x[:0])
@@ -1039,18 +1042,34 @@ def apply_step(
 
     def broadcast_missing_lists_akwhere(i):
         """
-        The missing lists of input `i` don't have a length, so they are broadcast like
-        missing scalars, separately from the lists that are not missing.
+        The missing lists of input `i` become lists of missing values. If they don't
+        have a length, they are broadcast like missing scalars, separately from the
+        lists that are not missing.
         """
         nplike = backend.nplike
 
-        if isinstance(inputs[i], UnmaskedArray):
-            # no list is missing, but the type is the same as if there were some
-            lists = inputs[i].content
-            if lists.is_numpy:
-                lists = lists.to_RegularArray()
+        lists = inputs[i].content
+        if lists.is_numpy:
+            lists = lists.to_RegularArray()
+
+        if isinstance(inputs[i], UnmaskedArray) or lists.is_regular:
+            if isinstance(inputs[i], UnmaskedArray):
+                lists = lists.copy(content=UnmaskedArray.simplified(lists.content))
+            else:
+                size = nplike.shape_item_as_index(lists.size)
+                index = inputs[i].to_IndexedOptionArray64().index.data
+                index = nplike.repeat(index, size)
+                local = nplike.arange(index.shape[0], dtype=np.int64) % size
+                nextindex = index * size + local
+                nextindex[index < 0] = -1
+                lists = RegularArray(
+                    IndexedOptionArray.simplified(Index64(nextindex), lists.content),
+                    lists.size,
+                    inputs[i].length,
+                    parameters=lists._parameters,
+                )
             nextinputs = list(inputs)
-            nextinputs[i] = lists.copy(content=UnmaskedArray.simplified(lists.content))
+            nextinputs[i] = lists
             return apply_step(
                 backend,
                 nextinputs,

@@ -35,6 +35,33 @@ def test_numpy():
             assert ak.where(c, ak_x, ak_y).tolist() == expected
 
 
+@pytest.mark.parametrize(
+    "columns", [(3, 3, 3), (1, 3, 3), (3, 1, 3), (1, 1, 3), (1, 3, 1)]
+)
+def test_numpy_broadcasting(columns):
+    # a missing list of a fixed size has as many missing values
+    def array(numbers, missing):
+        mask = np.repeat(missing, numbers.shape[1]).reshape(numbers.shape)
+        lists = ak.mask(ak.Array(numbers), np.logical_not(missing))
+        return np.ma.array(numbers, mask=mask), (lists, lists[[2, 1, 0]][[2, 1, 0]])
+
+    size_c, size_x, size_y = columns
+    condition = np.arange(3 * size_c).reshape(3, size_c) % 2 == 0
+    x, ak_xs = array(np.arange(3 * size_x).reshape(3, size_x), [False, True, False])
+    y, ak_ys = array(10 + np.arange(3 * size_y).reshape(3, size_y), [True, True, False])
+    expected = np.ma.where(condition, x, y)
+    for ak_x in ak_xs:
+        for ak_y in ak_ys:
+            result = ak.where(ak.Array(condition), ak_x, ak_y)
+            assert result.to_list() == expected.tolist()
+            assert str(result.type) == "3 * 3 * ?int64"
+            tracers = [
+                ak.Array(z.layout.to_typetracer(forget_length=True))
+                for z in (ak.Array(condition), ak_x, ak_y)
+            ]
+            assert ak.where(*tracers).layout.form == result.layout.form
+
+
 def test_missing_list_in_alternative():
     condition = ak.Array([[True, False], [True], [False], []])
     x = ak.Array([[1, 2], None, [3], None])
@@ -52,6 +79,16 @@ def test_missing_list_in_alternative():
     y = ak.Array([[1, 2, 3], [4, 5]])
     result = ak.where(ak.Array(np.array([[True], [False]])), ak.Array([None, None]), y)
     assert result.tolist() == [[None, None, None], [4, 5]]
+
+
+def test_condition_for_each_event():
+    # a missing list is as long as the lists of the other array
+    x = ak.Array([[1, 2, 3], [4], [5, 6]])
+    missing = ak.mask(x, [False, True, False])
+    events = np.array([True, True, False])
+    for c in (events[:, np.newaxis], ak.broadcast_arrays(events, x)[0]):
+        assert ak.where(c, missing, x * 10).to_list() == [[None] * 3, [4], [50, 60]]
+        assert ak.where(c, x, missing).to_list() == [[1, 2, 3], [4], [None, None]]
 
 
 def test_deeper_lists():

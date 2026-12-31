@@ -106,3 +106,17 @@ def test_statistics_with_missing_values():
     # y has to count once for each x
     x, y = ak.Array([[1, 2], [3.5]]), ak.Array([10, 25])
     assert ak.corr(x, y) == pytest.approx(np.corrcoef([1, 2, 3.5], [10, 10, 25])[0, 1])
+
+
+def test_strings_and_regular_lists():
+    strings, numbers = ak.Array(["a", "b"]), np.arange(4).reshape(2, 2)
+    expected = [[(0, "a"), (1, "a")], [(2, "b"), (3, "b")]]
+    for lists in (ak.Array(numbers), ak.from_regular(numbers)):
+        assert ak.zip([lists, strings]).to_list() == expected
+        assert ak.where(lists > 1, "z", strings).to_list() == [["a", "a"], ["z", "z"]]
+    words = ak.to_regular(ak.Array([["a", "b"], ["a", "b"]]), axis=1)
+    assert (words == strings).to_list() == [[True, False], [False, True]]
+
+    missing = ak.mask(ak.Array([[1.0, 2.5], [3.0, 0.5]]), [True, False])
+    result = ak.where(np.array([[False, False], [True, True]]), missing, strings)
+    assert result.to_list() == [["a", "a"], [None, None]]

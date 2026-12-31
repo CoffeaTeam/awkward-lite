@@ -84,17 +84,19 @@ def _merge_as_union(
     contents: Sequence[Content], parameters=None
 ) -> ak.contents.UnionArray:
     length = sum(c.length for c in contents)
-    first = contents[0]
-    tags = ak.index.Index8.empty(length, first.backend.nplike)
-    index = ak.index.Index64.empty(length, first.backend.nplike)
+    nplike = contents[0].backend.nplike
+    if len(contents) <= 2**7:
+        tags = ak.index.Index8.empty(length, nplike)
+    else:
+        # `simplified` merges the contents, so that Index8 is enough
+        tags = ak.index.Index64.empty(length, nplike)
+    index = ak.index.Index64.empty(length, nplike)
 
     offset = 0
     for i, content in enumerate(contents):
-        content.backend.maybe_kernel_error(
-            content.backend["awkward_UnionArray_filltags_const", tags.dtype.type](
-                tags.data, offset, content.length, i
-            )
-        )
+        start = nplike.shape_item_as_index(offset)
+        stop = nplike.shape_item_as_index(offset + content.length)
+        tags.data[start:stop] = i
         content.backend.maybe_kernel_error(
             content.backend["awkward_UnionArray_fillindex_count", index.dtype.type](
                 index.data, offset, content.length

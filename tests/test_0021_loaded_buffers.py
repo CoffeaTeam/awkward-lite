@@ -61,6 +61,8 @@ def two_jets(events):
         lambda e: ak.drop_none(e.jets, axis=1),
         lambda e: ak.singletons(ak.firsts(e.jets)),
         lambda e: ak.cartesian([ak.mask(e.jets, two_jets(e)), e.jets]),
+        lambda e: ak.with_field(e.jets, [None, [1], [1, 2]], "x"),
+        lambda e: ak.with_field(ak.firsts(e.jets), [None, 1, 2], "x"),
     ],
 )
 def test_only_offsets_of_records(function):

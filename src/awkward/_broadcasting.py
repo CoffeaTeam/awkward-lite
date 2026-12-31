@@ -1028,11 +1028,12 @@ def apply_step(
         )
         return masked
 
-    def broadcast_missing_lists_akwhere(i):
+    def broadcast_missing_lists(i):
         """
         The missing lists of input `i` become lists of missing values. If they don't
-        have a length, they are broadcast like missing scalars, separately from the
-        lists that are not missing.
+        have a length, they get the lengths of the records' lists in ak.with_field. In
+        ak.where, they are broadcast like missing scalars, separately from the lists
+        that are not missing.
         """
         nplike = backend.nplike
 
@@ -1069,6 +1070,49 @@ def apply_step(
             )
 
         is_missing = inputs[i].mask_as_bool(valid_when=False)
+
+        if options["function_name"] == "ak.with_field":
+            # This does not touch the fields of the records, which may be virtual.
+            base = inputs[0]
+            lists = inputs[i].project()
+            missing = nplike.nonzero(is_missing)[0]
+            valid = nplike.nonzero(nplike.logical_not(is_missing))[0]
+            counts = base.stops.data[missing] - base.starts.data[missing]
+            size = nplike.shape_item_as_index(lists.content.length)
+
+            starts = nplike.empty(is_missing.shape[0], dtype=np.int64)
+            stops = nplike.empty(is_missing.shape[0], dtype=np.int64)
+            starts[valid] = lists.starts.data
+            stops[valid] = lists.stops.data
+            starts[missing] = size
+            stops[missing] = size + counts
+
+            index = nplike.concat(
+                [
+                    nplike.arange(size, dtype=np.int64),
+                    nplike.full(
+                        nplike.index_as_shape_item(nplike.sum(counts)),
+                        -1,
+                        dtype=np.int64,
+                    ),
+                ]
+            )
+            lists = ListArray(
+                Index64(starts),
+                Index64(stops),
+                IndexedOptionArray.simplified(Index64(index), lists.content),
+                parameters=lists._parameters,
+            )
+            return apply_step(
+                backend,
+                [lists if j == i else x for j, x in enumerate(inputs)],
+                action,
+                depth,
+                copy.copy(depth_context),
+                lateral_context,
+                options,
+            )
+
         index = nplike.empty(is_missing.shape[0], dtype=np.int64)
 
         outcontents = []
@@ -1261,16 +1305,22 @@ def apply_step(
             # ak.where selects the elements at the innermost level of the condition.
             # Above that level, only a missing list of the condition is missing in
             # the output. Missing values of x and y are broadcast to the elements.
+            # In the same way, only the records of ak.with_field are missing in the
+            # output, and missing values of the new field are broadcast to them.
+            main = None
             if options["function_name"] == "ak.where" and inputs[2].purelist_depth != 1:
-                if isinstance(inputs[2], UnmaskedArray):
-                    return broadcast_any_option_all_UnmaskedArray(
-                        lambda x: x is inputs[2]
-                    )
-                elif inputs[2].is_option:
-                    return broadcast_any_option(lambda x: x is inputs[2])
-                for i, x in enumerate(inputs[:2]):
+                main = inputs[2]
+            elif options["function_name"] == "ak.with_field":
+                main = inputs[0]
+
+            if main is not None:
+                if isinstance(main, UnmaskedArray):
+                    return broadcast_any_option_all_UnmaskedArray(lambda x: x is main)
+                elif main.is_option:
+                    return broadcast_any_option(lambda x: x is main)
+                for i, x in enumerate(inputs):
                     if isinstance(x, Content) and x.is_option and x.purelist_depth != 1:
-                        return broadcast_missing_lists_akwhere(i)
+                        return broadcast_missing_lists(i)
                 return broadcast_any_list()
             elif all(not x.is_option or isinstance(x, UnmaskedArray) for x in contents):
                 return broadcast_any_option_all_UnmaskedArray()

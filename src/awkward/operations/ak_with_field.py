@@ -182,6 +182,7 @@ def _impl(base, what, where, highlevel, behavior, attrs):
             depth_context=depth_context,
             lateral_context=lateral_context,
             right_broadcast=False,
+            function_name="ak.with_field",
         )
 
         assert isinstance(out, tuple) and len(out) == 1

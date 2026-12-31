@@ -260,6 +260,7 @@ def records_that_contain(make):
         lambda x: getattr(x, "is_all_materialized", None),
         lambda x: getattr(x, "is_any_materialized", None),
         lambda x: getattr(x, "form", x).to_dict(),
+        lambda x: getattr(x, "form", x).columns(),
         lambda x: getattr(x, "form", x).select_columns("x*"),
         lambda x: ak.forms.UnmaskedForm.simplified(getattr(x, "form", x)),
         *(

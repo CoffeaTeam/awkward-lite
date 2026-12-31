@@ -217,7 +217,7 @@ def test_what_becomes_a_layout_or_form_has_at_most_400_levels():
 
 
 def records_that_contain(make):
-    """A record and a union whose list of contents was changed later"""
+    """A record, a union and their forms, whose list of contents was changed later"""
     numbers = ak.contents.NumpyArray(np.arange(3))
     record = ak.contents.RecordArray([numbers], ["x"])
     form = record.form.copy()
@@ -228,8 +228,10 @@ def records_that_contain(make):
         ak.index.Index64([0, 1, 2]),
         [numbers, ak.contents.RecordArray([numbers], ["x"])],
     )
+    union_form = union.form.copy()
+    union_form.contents[1] = make(union_form)
     union.contents[1] = make(union)
-    return record, union, form
+    return record, union, form, union_form
 
 
 @pytest.mark.parametrize(
@@ -250,6 +252,11 @@ def records_that_contain(make):
         lambda x: getattr(x, "form", x) == getattr(x, "form", x),
         lambda x: x[:2] if isinstance(x, ak.contents.Content) else None,
         lambda x: ak.isclose(x, x) if isinstance(x, ak.contents.Content) else None,
+        lambda x: (
+            list(ak._do._number_dtypes(x))
+            if isinstance(x, ak.contents.Content)
+            else None
+        ),
         lambda x: getattr(x, "is_all_materialized", None),
         lambda x: getattr(x, "is_any_materialized", None),
     ],
@@ -264,22 +271,37 @@ def test_layouts_that_contain_themselves(function):
 
     # nothing is wrong if the new contents are only deeper than the old ones
     lists = ak.contents.NumpyArray(np.zeros((3, 1, 1, 1))).to_RegularArray()
-    record, union, form = records_that_contain(
+    changed = records_that_contain(
         lambda x: lists if isinstance(x, ak.contents.Content) else lists.form
     )
-    function(record), function(union), function(form)
-    assert record.minmax_depth == form.minmax_depth == (4, 4)
+    for x in changed:
+        function(x)
+    assert [x.minmax_depth for x in changed] == [(4, 4), (1, 4), (4, 4), (1, 4)]
 
 
 def test_generator_that_needs_its_own_array():
-    form = ak.forms.RecordForm([ak.forms.NumpyForm("int64", form_key="x")], ["x"])
+    form = ak.forms.RecordForm(
+        [
+            ak.forms.ListOffsetForm(
+                "i64", ak.forms.NumpyForm("int64", form_key="x"), form_key="y"
+            )
+        ],
+        ["x"],
+    )
     arrays = {}
     arrays["a"] = ak.from_buffers(
-        form, 3, {"x-data": lambda: arrays["a"].layout.contents[0].data}
+        form,
+        3,
+        {
+            "x-data": lambda: arrays["a"].layout.contents[0].content.data,
+            "y-offsets": lambda: arrays["a"].layout.contents[0].offsets.data,
+        },
     )
-    with pytest.raises(RecursionError):
-        arrays["a"].x.to_list()
+    for function in (ak.sum, ak.to_list, ak.to_packed):
+        with pytest.raises(RecursionError):
+            function(arrays["a"].x)
 
+    form = ak.forms.RecordForm([ak.forms.NumpyForm("int64", form_key="x")], ["x"])
     # a generator can return another virtual array
     data = ak.from_buffers(form, 3, {"x-data": lambda: np.arange(3)}).layout
     other = ak.from_buffers(form, 3, {"x-data": lambda: data.contents[0].data})
@@ -497,3 +519,23 @@ def test_no_reference_cycles():
         assert gc.collect() == 0
     finally:
         gc.enable()
+
+
+@pytest.mark.thread_unsafe(reason="starts its own threads")
+@pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
+def test_many_threads_can_wait_for_the_same_buffer():
+    # more threads than nested calls are allowed
+    number = 410
+    everybody = threading.Barrier(number)
+
+    def generator():
+        everybody.wait(timeout=60)
+        return np.arange(3)
+
+    array = VirtualNDArray(Numpy.instance(), (3,), np.dtype(np.int64), generator)
+    previous_size = threading.stack_size(256 * 1024)
+    try:
+        run_in_threads(lambda i, barrier: array.materialize(), number)
+    finally:
+        threading.stack_size(previous_size)
+    assert array.materialize().tolist() == [0, 1, 2]

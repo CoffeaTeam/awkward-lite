@@ -15,7 +15,6 @@ from awkward._meta.meta cimport (
     IS_UNION,
     IS_UNKNOWN,
     IS_UNMASKED,
-    check_nesting_again,
     contents_to_visit,
 )
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
@@ -1243,7 +1242,7 @@ cdef class Step:
             if x.is_union:
                 tags = x.tags.raw(nplike)
                 union_tags.append(tags)
-                union_num_contents.append(len(x.contents))
+                union_num_contents.append(len(contents_to_visit(x)))
 
                 if length is unknown_length:
                     length = tags.shape[0]
@@ -1473,9 +1472,6 @@ def broadcast_and_apply(
     # Expect arrays to already have common backend
     backend = backend_of(*inputs, coerce_to_common=False)
     isscalar = []
-    for x in inputs:
-        if isinstance(x, Content):
-            check_nesting_again(<Content>x, 0)
     out = apply_step(
         backend,
         broadcast_pack(inputs, isscalar),

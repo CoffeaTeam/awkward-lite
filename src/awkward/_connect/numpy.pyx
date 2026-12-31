@@ -5,7 +5,7 @@
 
 from awkward._backends.backend cimport Backend
 from awkward._broadcasting cimport Action
-from awkward._meta.meta cimport IS_INDEXED, IS_NUMPY
+from awkward._meta.meta cimport IS_INDEXED, IS_NUMPY, Meta, contents_to_visit
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content
 from awkward.contents.numpyarray cimport NumpyArray
@@ -593,7 +593,7 @@ def _contains_record(form) -> bool:
     if form.is_record:
         return True
     elif form.is_union:
-        return any(_contains_record(x) for x in form.contents)
+        return any([_contains_record(x) for x in contents_to_visit(<Meta?>form)])
     elif form.is_numpy or form.is_unknown:
         return False
     else:

@@ -72,6 +72,38 @@ def test_drop_none_of_records_and_unions():
         assert ak.drop_none(lists, axis=axis).to_list() == [[], [], [1, "a"]]
 
 
+def test_drop_none_at_different_levels():
+    def drop_none(x, axis):
+        # typetracers have the same type
+        result = ak.drop_none(x, axis=axis)
+        tracer = ak.Array(x.layout.to_typetracer(forget_length=True))
+        assert ak.drop_none(tracer, axis=axis).type.content == result.type.content
+        assert ak.is_valid(result)
+        return result.to_list()
+
+    # the innermost values are the numbers, also where they are next to lists
+    numbers, lists = ak.Array([1, None]), ak.Array([[2, None], None, []])
+    union = ak.concatenate([numbers, lists])
+    assert drop_none(union, -1) == [1, [2], None, []]
+    assert drop_none(union, -2) == [1, None, [2, None], []]
+    assert drop_none(union, 0) == [1, [2, None], []]
+    assert drop_none(union[[4, 1, 2, 0, 3]], -1) == [[], [2], 1, None]
+
+    nested = ak.Array([[1, None, [2, None]], [None], [[None]]])
+    assert drop_none(nested, -1) == [[1, [2]], [], [[]]]
+    assert drop_none(ak.to_regular(nested[:, :1], axis=1), -1) == [[1], [], [[]]]
+
+    # a record cannot lose the value of only one field
+    records = ak.zip({"x": nested, "y": ak.Array([[1, None]] * 3)}, depth_limit=1)
+    assert drop_none(records, -1)[0] == {"x": [1, [2]], "y": [1]}
+    records = ak.zip({"x": nested, "y": ak.Array([1, None, 2])}, depth_limit=1)
+    with pytest.raises(AxisError, match="different levels"):
+        ak.drop_none(records, axis=-1)
+
+    with pytest.raises(AxisError, match="exceeds the depth"):
+        ak.drop_none(numbers, axis=-2)
+
+
 @pytest.mark.parametrize("one", [[1, 2, 3], []])
 @pytest.mark.parametrize("two", [["a", "b"], []])
 def test_nested_cartesian_at_axis_0(one, two):

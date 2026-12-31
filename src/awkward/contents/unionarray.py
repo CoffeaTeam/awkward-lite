@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import ctypes
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from operator import attrgetter
 
 import awkward as ak
 from awkward._backends.backend import Backend
@@ -745,12 +746,14 @@ class UnionArray(UnionMeta[Content], Content):
         _, out = self._drop_none_outindex()
         return out
 
-    def _drop_none_outindex(self) -> tuple[Index64, Content]:
+    def _drop_none_outindex(
+        self, is_dropped: Callable[[Content], bool] = attrgetter("is_option")
+    ) -> tuple[Index64, Content]:
         # the outindex of each content is the position in the projected content of its tag
         nplike = self._backend.nplike
         outindexes, contents = [], []
         for content in self._contents:
-            if content.is_option:
+            if is_dropped(content):
                 outindex, content = content._drop_none_outindex()
             else:
                 outindex = Index64(nplike.arange(content.length, dtype=np.int64))

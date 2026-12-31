@@ -98,21 +98,53 @@ def _impl(array, axis, highlevel, behavior, attrs):
         max_axis = layout.branch_depth[1] - 1
         if axis > max_axis:
             raise AxisError(f"axis={axis} exceeds the depth ({max_axis}) of this array")
+        elif axis < -layout.minmax_depth[1]:
+            raise AxisError(
+                f"axis={axis} exceeds the depth ({layout.minmax_depth[1]}) of this array"
+            )
 
-        def action(layout, depth, **kwargs):
+        # A negative axis can be at different levels in the contents of records and
+        # unions. A union can lose elements of only some of its contents.
+        def posaxes(layout, depth):
+            posaxis = maybe_posaxis(layout, axis, depth)
+            if posaxis is not None:
+                return {posaxis}
+            elif layout.is_union or layout.is_record:
+                return set().union(*(posaxes(x, depth) for x in layout.contents))
+            else:
+                return posaxes(layout.content, depth + 1 if layout.is_list else depth)
+
+        def drop_from_union(layout, depth):
+            return layout._drop_none_outindex(
+                lambda x: x.is_option and maybe_posaxis(x, axis, depth) == depth - 1
+            )
+
+        def action(layout, depth, continuation, **kwargs):
             if layout.is_record:
-                posaxises = {maybe_posaxis(x, axis, depth) for x in layout.contents}
-                if len(posaxises) > 1 and any(x < depth for x in posaxises):
+                levels = set().union(*(posaxes(x, depth) for x in layout.contents))
+                if len(levels) > 1 and any(x < depth for x in levels):
                     raise AxisError(
                         f"axis={axis} implies different levels in records that might require part of a record to be dropped, which is impossible"
                     )
             posaxis = maybe_posaxis(layout, axis, depth)
             if posaxis == 0:
-                return layout.drop_none() if layout.dimension_optiontype else layout
+                return layout
             elif posaxis == depth and layout.is_list:
                 return layout.drop_none()
+            elif posaxis is None and layout.is_list and layout.content.is_union:
+                out = continuation()
+                if depth not in posaxes(layout.content, depth + 1):
+                    return out
+                next = out.to_ListOffsetArray64(True)
+                return next._rebuild_without_nones(
+                    *drop_from_union(next.content, depth + 1)
+                )
 
     out = ak._do.recursively_apply(layout, action)
+
+    # the outermost dimension
+    if axis is not None and 0 in posaxes(out, 1) and out.dimension_optiontype:
+        out = drop_from_union(out, 1)[1] if out.is_union else out.drop_none()
 
     return ctx.wrap(
         out,

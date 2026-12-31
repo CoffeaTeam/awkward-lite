@@ -54,7 +54,7 @@ def test_numpy_broadcasting(columns):
         for ak_y in ak_ys:
             result = ak.where(ak.Array(condition), ak_x, ak_y)
             assert result.to_list() == expected.tolist()
-            assert str(result.type) == "3 * 3 * ?int64"
+            assert str(result.type) == f"3 * 3 * ?{x.dtype}"
             tracers = [
                 ak.Array(z.layout.to_typetracer(forget_length=True))
                 for z in (ak.Array(condition), ak_x, ak_y)

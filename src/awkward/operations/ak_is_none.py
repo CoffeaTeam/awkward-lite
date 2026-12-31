@@ -43,6 +43,9 @@ def is_none(array, axis=0, *, highlevel=True, behavior=None, attrs=None):
     Returns:
         An array whose value is True where an element of `array` is None;
         False otherwise (at a given `axis` depth).
+
+        A record is None if the whole record is missing, not if one of its fields
+        is None. Apply this function to the field to find these.
     """
     # Dispatch
     yield (array,)
@@ -70,7 +73,7 @@ def _impl(array, axis, highlevel, behavior, attrs):
         posaxis = maybe_posaxis(layout, axis, depth)
 
         if posaxis is not None and posaxis + 1 == depth:
-            if layout.is_union or layout.is_record:
+            if layout.is_union:
                 return None
 
             elif layout.is_option:

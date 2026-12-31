@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import ctypes
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from operator import attrgetter
 
 import awkward as ak
 from awkward._backends.backend import Backend
@@ -741,6 +742,35 @@ class UnionArray(UnionMeta[Content], Content):
             parameters=parameters_union(self._parameters, parameters),
         )
 
+    def _drop_none(self) -> Content:
+        _, out = self._drop_none_outindex()
+        return out
+
+    def _drop_none_outindex(
+        self, is_dropped: Callable[[Content], bool] = attrgetter("is_option")
+    ) -> tuple[Index64, Content]:
+        # the outindex of each content is the position in the projected content of its tag
+        nplike = self._backend.nplike
+        outindexes, contents = [], []
+        for content in self._contents:
+            if is_dropped(content):
+                outindex, content = content._drop_none_outindex()
+            else:
+                outindex = Index64(nplike.arange(content.length, dtype=np.int64))
+            outindexes.append(
+                ak.contents.NumpyArray(outindex.data, backend=self._backend)
+            )
+            contents.append(content)
+        outindex = UnionArray.simplified(self._tags, self._index, outindexes).data
+        nextcarry = nplike.nonzero(outindex >= 0)[0]
+        out = UnionArray.simplified(
+            Index8(self._tags.data[nextcarry]),
+            Index64(outindex[nextcarry]),
+            contents,
+            parameters=self._parameters,
+        )
+        return Index64(outindex), out
+
     def project(self, index):
         lentags = self._tags.length
         assert (
@@ -942,7 +972,7 @@ class UnionArray(UnionMeta[Content], Content):
             raise AxisError("axis=0 not allowed for flatten")
 
         else:
-            has_offsets = False
+            has_offsets = []
             offsetsraws = self._backend.nplike.empty(len(self._contents), dtype=np.intp)
             contents = []
 
@@ -951,10 +981,42 @@ class UnionArray(UnionMeta[Content], Content):
                 offsets, flattened = self._contents[i]._offsets_and_flattened(
                     axis, depth
                 )
-                offsetsraws[i] = offsets.ptr
+                if self._backend.nplike.known_data:
+                    offsetsraws[i] = offsets.ptr
                 keep_offsets.append(offsets)
                 contents.append(flattened)
-                has_offsets = offsets.length != 0
+                has_offsets.append(
+                    offsets.length is unknown_length or offsets.length != 0
+                )
+
+            if any(has_offsets) and not all(has_offsets):
+                raise ValueError(
+                    f"cannot flatten a union at axis={axis}, which is at different "
+                    "levels in its contents"
+                )
+
+            has_offsets = any(has_offsets)
+            if has_offsets and not self._backend.nplike.known_data:
+                # The output length depends on tags, indices, and child offsets.
+                # Record those dependencies without constructing device/host pointers.
+                self._touch_data(recursive=False)
+                for offsets in keep_offsets:
+                    offsets._touch_data()
+                return (
+                    ak.index.Index64.empty(
+                        self._tags.length + 1, nplike=self._backend.nplike
+                    ),
+                    UnionArray(
+                        ak.index.Index8.empty(
+                            unknown_length, nplike=self._backend.nplike
+                        ),
+                        ak.index.Index64.empty(
+                            unknown_length, nplike=self._backend.nplike
+                        ),
+                        contents,
+                        parameters=self._parameters,
+                    ),
+                )
 
             if has_offsets:
                 total_length = ak.index.Index64.empty(1, nplike=self._backend.nplike)
@@ -1301,6 +1363,8 @@ class UnionArray(UnionMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._combinations_axis0(n, replacement, recordlookup, parameters)
         else:
+            if n != 1:
+                self._check_same_level(axis, depth)
             contents = []
             for content in self._contents:
                 contents.append(
@@ -1470,6 +1534,8 @@ class UnionArray(UnionMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         else:
+            if clip:
+                self._check_same_level(axis, depth, target)
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))
@@ -1685,6 +1751,9 @@ class UnionArray(UnionMeta[Content], Content):
                 )
                 index[is_tag] = new_index_values
                 contents[tag] = self.project(tag)
+                if contents[tag].is_indexed and not contents[tag].is_option:
+                    # a lazy carry of records
+                    contents[tag] = contents[tag].to_packed(recursive=False)
 
             contents[tag] = (
                 contents[tag].to_packed(True) if recursive else contents[tag]

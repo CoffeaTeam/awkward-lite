@@ -59,7 +59,7 @@ def _calculate_regulararray_length(
         length_of_content = content.length
     else:
         length_of_content = ak._util.maybe_length_of(content)
-    if length_of_content is unknown_length or size is unknown_length:
+    if size is unknown_length or (length_of_content is unknown_length and size != 0):
         length = unknown_length
     elif size != 0:
         length = content.length // size  # floor division
@@ -634,6 +634,9 @@ class RegularArray(RegularMeta[Content], Content):
             return self._getitem_next_ellipsis(tail, advanced)
 
         elif isinstance(head, ak.index.Index64):
+            self._maybe_mask_length_error(
+                head.metadata.get("mask_length"), self._size, head.data
+            )
             head = head.to_nplike(nplike)
             flathead = nplike.reshape(nplike.asarray(head.data), (-1,))
             regular_flathead = ak.index.Index64.empty(flathead.shape[0], nplike)
@@ -745,6 +748,13 @@ class RegularArray(RegularMeta[Content], Content):
                     head,
                     f"cannot fit jagged slice with length {head.length} into {type(self).__name__} of size {self._size}",
                 )
+
+            if self.length is not unknown_length and self.length == 1:
+                # there is only one list, for which the slice is not repeated
+                down = self._content._getitem_next_jagged(
+                    head.starts, head.stops, head._content, tail
+                )
+                return RegularArray(down, head.length, 1, parameters=self._parameters)
 
             multistarts = ak.index.Index64.empty(head.length * self.length, nplike)
             multistops = ak.index.Index64.empty(head.length * self.length, nplike)
@@ -1285,7 +1295,7 @@ class RegularArray(RegularMeta[Content], Content):
 
         is_bytestring = self.parameter("__array__") == "bytestring"
 
-        akcontent = self._content[: self.length * self._size]
+        akcontent = self._content[: length * self._size]
 
         if is_bytestring:
             assert isinstance(akcontent, ak.contents.NumpyArray)
@@ -1298,16 +1308,18 @@ class RegularArray(RegularMeta[Content], Content):
                     mask_node,
                     self,
                 ),
-                self.length,
+                length,
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
-                    pyarrow.py_buffer(*maybe_materialize(akcontent._raw(numpy))),
+                    pyarrow.py_buffer(
+                        *maybe_materialize(akcontent.to_contiguous()._raw(numpy))
+                    ),
                 ],
             )
 
         else:
             paarray = akcontent._to_arrow(
-                pyarrow, None, None, self.length * self._size, options
+                pyarrow, None, None, length * self._size, options
             )
 
             content_type = pyarrow.list_(paarray.type).value_field.with_nullable(
@@ -1322,7 +1334,7 @@ class RegularArray(RegularMeta[Content], Content):
                     mask_node,
                     self,
                 ),
-                self.length,
+                length,
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
                 ],
@@ -1360,7 +1372,10 @@ class RegularArray(RegularMeta[Content], Content):
                 return contents
 
     def _drop_none(self) -> Content:
-        return self.to_ListOffsetArray64()._drop_none()
+        if self._content.dimension_optiontype:
+            return self.to_ListOffsetArray64()._drop_none()
+        else:
+            return self
 
     def _recursively_apply(
         self,

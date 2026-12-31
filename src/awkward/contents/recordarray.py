@@ -465,7 +465,7 @@ class RecordArray(RecordMeta[Content], Content):
         return False
 
     def _getitem_at(self, where: IndexType):
-        if self._backend.nplike.known_data and where < 0:
+        if self.length is not unknown_length and where < 0:
             where += self.length
 
         if not (self.length is unknown_length or (0 <= where < self.length)):
@@ -644,6 +644,7 @@ class RecordArray(RecordMeta[Content], Content):
             next = RecordArray(
                 contents,
                 self._fields,
+                self.length,
                 parameters=parameters,
                 backend=self._backend,
             )
@@ -676,7 +677,7 @@ class RecordArray(RecordMeta[Content], Content):
                     )
                 contents.append(flattened)
             offsets = ak.index.Index64.zeros(
-                1,
+                0,
                 nplike=self._backend.nplike,
                 dtype=np.int64,
             )
@@ -786,7 +787,7 @@ class RecordArray(RecordMeta[Content], Content):
             from operator import attrgetter
 
             minlength = self.length
-            minlength += sum(map(attrgetter("length"), others))
+            minlength += sum(map(attrgetter("length"), headless))
 
         next = RecordArray(
             nextcontents,
@@ -860,13 +861,6 @@ class RecordArray(RecordMeta[Content], Content):
         raise NotImplementedError
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
-        if len(self.fields) == 0:
-            return ak.contents.NumpyArray(
-                self._backend.nplike.instance().empty(0, dtype=np.int64),
-                parameters=None,
-                backend=self._backend,
-            )
-
         contents = []
         for content in self._contents:
             # Fields may extend past the record. Option layouts allocate carries
@@ -891,6 +885,8 @@ class RecordArray(RecordMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._combinations_axis0(n, replacement, recordlookup, parameters)
         else:
+            if n != 1:
+                self._check_same_level(axis, depth)
             contents = []
             for content in self._contents:
                 contents.append(
@@ -1079,6 +1075,8 @@ class RecordArray(RecordMeta[Content], Content):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         else:
+            if clip:
+                self._check_same_level(axis, depth, target)
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))
@@ -1138,7 +1136,10 @@ class RecordArray(RecordMeta[Content], Content):
         )
 
     def _to_backend_array(self, allow_missing, backend):
-        contents = [x._to_backend_array(allow_missing, backend) for x in self._contents]
+        contents = [
+            self.content(i)._to_backend_array(allow_missing, backend)
+            for i in range(len(self._contents))
+        ]
         if any(len(x.shape) != 1 for x in contents):
             raise ValueError(f"cannot convert {self} into np.ndarray")
 
@@ -1198,11 +1199,13 @@ class RecordArray(RecordMeta[Content], Content):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.nplike.known_data:
-            contents = [x[: self.length] for x in self._contents]
-        else:
-            self._touch_data(recursive=False)
-            contents = self._contents
+        def trimmed_contents():
+            # only if they are needed, because this reads the masks of BitMaskedArrays
+            if self._backend.nplike.known_data:
+                return [x[: self.length] for x in self._contents]
+            else:
+                self._touch_data(recursive=False)
+                return self._contents
 
         if options["return_array"]:
 
@@ -1220,7 +1223,7 @@ class RecordArray(RecordMeta[Content], Content):
                             lateral_context,
                             options,
                         )
-                        for content in contents
+                        for content in trimmed_contents()
                     ],
                     self._fields,
                     self.length,
@@ -1231,7 +1234,7 @@ class RecordArray(RecordMeta[Content], Content):
         else:
 
             def continuation():
-                for content in contents:
+                for content in trimmed_contents():
                     content._recursively_apply(
                         action,
                         depth,

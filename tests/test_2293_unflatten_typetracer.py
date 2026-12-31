@@ -28,7 +28,7 @@ def test_array_without_length():
 
 def test_scalar():
     array = ak.Array(
-        [[100.0, 200.0, 22.0, 8.0], [4.0, 5.0, 5.0, 8.0], [8.0, 9.0, 10.0, 8.0]],
+        [[100.0, 200.0, 22.0, 8.0], [4.0, 5.0, 5.0, 8.0]],
         backend="typetracer",
     )
     ak.unflatten(array, 2)

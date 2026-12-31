@@ -490,7 +490,7 @@ def test_bool_missing():
     ]
     array2 = ak.highlevel.Array(mask, check_valid=True).layout
 
-    for mask in itertools.repeat([True, False, None], 5):
+    for mask in itertools.product([True, False, None], repeat=5):
         expected = [
             m if m is None else x
             for x, m in zip(data, mask, strict=False)
@@ -1332,15 +1332,8 @@ def test_jagged_missing_mask():
         array.to_typetracer()[[[True, True, None], [], [False, True]]].form
         == array[[[True, True, None], [], [False, True]]].form
     )
-    assert to_list(array[[[True, True, False], [None], [False, True]]]) == [
-        [1.1, 2.2],
-        [None],
-        [5.5],
-    ]
-    assert (
-        array.to_typetracer()[[[True, True, False], [None], [False, True]]].form
-        == array[[[True, True, False], [None], [False, True]]].form
-    )
+    with pytest.raises(IndexError):
+        array[[[True, True, False], [None], [False, True]]]
 
 
 def test_array_boolean_to_int():

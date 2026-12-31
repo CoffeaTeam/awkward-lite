@@ -363,14 +363,11 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 parameters=self._parameters,
             )
 
-    def mask_as_bool(self, valid_when=None):
-        if valid_when is None:
-            valid_when = self._valid_when
-
+    def mask_as_bool(self, valid_when: bool = True) -> ArrayLike:
         if valid_when == self._valid_when:
             return self._mask.raw(self._backend.nplike) != 0
         else:
-            return self._mask.raw(self._backend.nplike) != 1
+            return self._mask.raw(self._backend.nplike) == 0
 
     def _getitem_nothing(self):
         return self._content._getitem_range(0, 0)
@@ -398,7 +395,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
             where += self.length
         if self._backend.nplike.known_data and not 0 <= where < self.length:
             raise ak._errors.index_error(self, where)
-        if self._mask[where] == self._valid_when:
+        if (self._mask[where] != 0) == self._valid_when:
             return self._content._getitem_at(where)
         else:
             return None
@@ -450,7 +447,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
 
         return ByteMaskedArray.simplified(
             nextmask,
-            self._content._carry(carry, allow_lazy),
+            self._content[: self._mask.length]._carry(carry, allow_lazy),
             self._valid_when,
             parameters=self._parameters,
         )
@@ -677,7 +674,7 @@ class ByteMaskedArray(ByteMaskedMeta[Content], Content):
                 )
             )
 
-            return self._content._carry(nextcarry, False)
+            return self._content._carry(nextcarry, True)
 
     def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
         posaxis = maybe_posaxis(self, axis, depth)

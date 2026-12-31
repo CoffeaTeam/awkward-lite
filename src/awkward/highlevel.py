@@ -10,7 +10,6 @@ import io
 import keyword
 import pickle
 import re
-import weakref
 from collections.abc import Iterable, Mapping, Sequence, Sized
 
 import awkward as ak
@@ -160,6 +159,11 @@ def _has_plain_setattr(cls: type) -> bool:
         base in (Array, Record, object) or _PLAIN_STATE_NAMES.isdisjoint(vars(base))
         for base in cls.__mro__
     )
+
+
+def _pickle_buffers(container):
+    # as bytes, because NumPy has no buffers of date-times
+    return {k: pickle.PickleBuffer(v.view(np.uint8)) for k, v in container.items()}
 
 
 class Array(NDArrayOperatorsMixin, Iterable, Sized):
@@ -546,19 +550,13 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
     class Mask:
         def __init__(self, array):
-            self._array = weakref.ref(array)
+            self._array = array
 
         def __getitem__(self, where):
-            array = self._array()
-            if array is None:
-                msg = "The array to mask was deleted before it could be masked. "
-                msg += "If you want to construct this mask, you must either keep the array alive "
-                msg += "or use 'ak.mask' explicitly."
-                raise ValueError(msg)
             with ak._errors.OperationErrorContext(
-                "ak.Array.mask", args=[array, where], kwargs={}
+                "ak.Array.mask", args=[self._array, where], kwargs={}
             ):
-                return ak.operations.mask(array, where, valid_when=True)
+                return ak.operations.mask(self._array, where, valid_when=True)
 
     @property
     def mask(self):
@@ -1171,7 +1169,8 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
             indexed_layout = prepare_layout(self._layout._getitem(where, NamedAxis))
 
-            if NamedAxis.mapping:
+            # a missing list has no axes
+            if NamedAxis.mapping and indexed_layout is not None:
                 return ak.operations.ak_with_named_axis._impl(
                     indexed_layout,
                     named_axis=NamedAxis.mapping,
@@ -1744,7 +1743,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
         # For pickle >= 5, we can avoid copying the buffers
         if protocol >= 5:
-            container = {k: pickle.PickleBuffer(v) for k, v in container.items()}
+            container = _pickle_buffers(container)
 
         if self._behavior is ak.behavior:
             behavior = None
@@ -2615,7 +2614,7 @@ class Record(NDArrayOperatorsMixin):
 
         # For pickle >= 5, we can avoid copying the buffers
         if protocol >= 5:
-            container = {k: pickle.PickleBuffer(v) for k, v in container.items()}
+            container = _pickle_buffers(container)
 
         if self._behavior is ak.behavior:
             behavior = None
@@ -2921,6 +2920,12 @@ class ArrayBuilder(Sized):
         The high-level type of this accumulated array, presented as a string.
         """
         return str(self.type)
+
+    def __reduce_ex__(self, protocol: int):
+        if protocol < 2:
+            # pybind11 would terminate the process
+            raise TypeError(f"cannot pickle {type(self).__name__!r} object")
+        return super().__reduce_ex__(protocol)
 
     def __len__(self):
         """

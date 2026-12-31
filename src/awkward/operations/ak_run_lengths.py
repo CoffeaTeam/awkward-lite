@@ -103,7 +103,22 @@ def _impl(array, highlevel, behavior, attrs):
     with HighLevelContext(behavior=behavior, attrs=attrs) as ctx:
         layout = ctx.unwrap(array, allow_record=False, primitive_policy="error")
 
-    def lengths_of(data, offsets):
+    def values_and_missing(layout):
+        if layout.is_option:
+            is_none = layout.mask_as_bool(valid_when=False)
+            # any value can stand for the ones that are missing
+            if layout.content.is_unknown:
+                nplike = layout.backend.nplike
+                return ak.contents.NumpyArray(nplike.zeros(layout.length)), is_none
+            elif layout.is_indexed:
+                layout = layout.to_ByteMaskedArray(valid_when=True)
+            return layout.content[: layout.length], is_none
+        elif layout.is_indexed:
+            return layout.project(), None
+        else:
+            return layout, None
+
+    def lengths_of(data, is_none, offsets):
         backend = layout.backend
 
         if backend.nplike.is_own_array(data):
@@ -114,7 +129,17 @@ def _impl(array, highlevel, behavior, attrs):
         if size is not unknown_length and size == 0:
             return backend.nplike.empty(0, dtype=np.int64), offsets
         else:
-            diffs = backend.nplike.asarray(data[1:] != data[:-1])
+            diffs = data[1:] != data[:-1]
+            if isinstance(diffs, ak.highlevel.Array):
+                diffs = diffs.layout.to_backend_array()
+            if is_none is not None:
+                # missing values are equal to each other, and to nothing else
+                diffs = backend.nplike.logical_or(
+                    backend.nplike.logical_and(
+                        diffs, backend.nplike.logical_not(is_none[1:])
+                    ),
+                    is_none[1:] != is_none[:-1],
+                )
             # Do we have list boundaries to consider?
             if offsets is not None:
                 # When checking to see whether one element equals its following neighbour
@@ -149,15 +174,18 @@ def _impl(array, highlevel, behavior, attrs):
             return nextcontent, nextoffsets
 
     def action(layout, **kwargs):
-        if layout.branch_depth == (False, 1):
-            if layout.is_indexed:
-                layout = layout.project()
+        if layout.is_union and layout.minmax_depth[0] == 1:
+            # the contents would get different lengths
+            raise NotImplementedError("run_lengths on " + type(layout).__name__)
+
+        elif layout.branch_depth == (False, 1):
+            layout, is_none = values_and_missing(layout)
 
             if (
                 layout.parameter("__array__") == "string"
                 or layout.parameter("__array__") == "bytestring"
             ):
-                nextcontent, _ = lengths_of(ak.highlevel.Array(layout), None)
+                nextcontent, _ = lengths_of(ak.highlevel.Array(layout), is_none, None)
                 return ak.contents.NumpyArray(nextcontent)
 
             if layout.is_unknown:
@@ -165,45 +193,36 @@ def _impl(array, highlevel, behavior, attrs):
             elif not layout.is_numpy:
                 raise NotImplementedError("run_lengths on " + type(layout).__name__)
 
-            nextcontent, _ = lengths_of(layout.data, None)
+            nextcontent, _ = lengths_of(layout.data, is_none, None)
             return ak.contents.NumpyArray(nextcontent)
 
-        elif layout.branch_depth == (False, 2):
+        elif layout.branch_depth == (False, 2) and not layout.is_option:
             if layout.is_indexed:
                 layout = layout.project()
 
             if not layout.is_list:
                 raise NotImplementedError("run_lengths on " + type(layout).__name__)
 
-            if (
-                layout.content.parameter("__array__") == "string"
-                or layout.content.parameter("__array__") == "bytestring"
-            ):
-                # We also want to trim the _upper_ bound of content,
-                # so we manually convert the list type to zero-based
-                listoffsetarray = layout.to_ListOffsetArray64(False)
-                content = listoffsetarray.content[
+            # We also want to trim the _upper_ bound of content,
+            # so we manually convert the list type to zero-based
+            listoffsetarray = layout.to_ListOffsetArray64(False)
+            offsets = listoffsetarray.offsets.data
+            content, is_none = values_and_missing(
+                listoffsetarray.content[
                     listoffsetarray.offsets[0] : listoffsetarray.offsets[-1]
                 ]
+            )
 
-                if content.is_indexed:
-                    content = content.project()
-
-                offsets = listoffsetarray.offsets.data
+            if (
+                content.parameter("__array__") == "string"
+                or content.parameter("__array__") == "bytestring"
+            ):
                 nextcontent, nextoffsets = lengths_of(
-                    ak.highlevel.Array(content), offsets - offsets[0]
+                    ak.highlevel.Array(content), is_none, offsets - offsets[0]
                 )
                 return ak.contents.ListOffsetArray(
                     ak.index.Index64(nextoffsets), ak.contents.NumpyArray(nextcontent)
                 )
-
-            listoffsetarray = layout.to_ListOffsetArray64(False)
-            content = listoffsetarray.content[
-                listoffsetarray.offsets[0] : listoffsetarray.offsets[-1]
-            ]
-
-            if content.is_indexed:
-                content = content.project()
 
             if content.is_unknown:
                 content = content.to_NumpyArray(np.float64)
@@ -215,8 +234,9 @@ def _impl(array, highlevel, behavior, attrs):
                     + type(content).__name__
                 )
 
-            offsets = listoffsetarray.offsets.data
-            nextcontent, nextoffsets = lengths_of(content.data, offsets - offsets[0])
+            nextcontent, nextoffsets = lengths_of(
+                content.data, is_none, offsets - offsets[0]
+            )
             return ak.contents.ListOffsetArray(
                 ak.index.Index64(nextoffsets), ak.contents.NumpyArray(nextcontent)
             )

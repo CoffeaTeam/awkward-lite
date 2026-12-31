@@ -28,4 +28,7 @@ class NumpyBackend(Backend):
         self._numpy = Numpy.instance()
 
     def _new_kernel(self, index: KernelKeyType) -> NumpyKernel:
+        # NumPy has two types for some integers, such as np.int64 and np.longlong
+        name, *dtypes = index
+        index = (name, *(np.dtype(np.dtype(x).str).type for x in dtypes))
         return NumpyKernel(awkward._cpp.cpu_kernels.kernel[index], index)

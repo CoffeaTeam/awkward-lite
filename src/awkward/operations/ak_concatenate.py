@@ -3,6 +3,7 @@
 
 from functools import reduce
 from itertools import permutations
+from operator import attrgetter
 
 import awkward as ak
 from awkward._backends.dispatch import backend_of_obj
@@ -173,12 +174,20 @@ def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
             for x in content_or_others
         ]
         batches = [[content_or_others[0]]]
+        references = [content_or_others[0]]
         for x in content_or_others[1:]:
             batch = batches[-1]
-            if ak._do.mergeable(batch[-1], x, mergebool=mergebool):
+            if all(ak._do.mergeable(y, x, mergebool=mergebool) for y in references):
                 batch.append(x)
+                # An unknown type merges with types that do not merge with each
+                # other, so it cannot stand for the arrays before it
+                if not ak._do.any_node(x, attrgetter("is_unknown")):
+                    references = [x]
+                elif all(x.form.type != y.form.type for y in references):
+                    references.append(x)
             else:
                 batches.append([x])
+                references = [x]
 
         contents = [ak._do.mergemany(b) for b in batches]
         if len(contents) > 1:
@@ -214,7 +223,11 @@ def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
             if any(isinstance(x, ak.contents.Content) and x.is_option for x in inputs):
                 nextinputs = []
                 for x in inputs:
-                    if x.is_option and x.content.is_list:
+                    if (
+                        isinstance(x, ak.contents.Content)
+                        and x.is_option
+                        and x.content.is_list
+                    ):
                         empty = ak.to_backend([], backend)
                         nextinputs.append(fill_none(x, empty, axis=0, highlevel=False))
                     else:
@@ -259,6 +272,7 @@ def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
                                     )
                                 ),
                                 1,
+                                length,
                             )
                         )
                     sizes.append(regulararrays[-1].size)
@@ -291,7 +305,7 @@ def _impl(arrays, axis, mergebool, highlevel, behavior, attrs):
                     mergebool=mergebool,
                 )
 
-                return (ak.contents.RegularArray(inner, prototype.size),)
+                return (ak.contents.RegularArray(inner, prototype.size, length),)
 
             elif all(
                 (isinstance(x, ak.contents.Content) and x.is_list)  # Case 1

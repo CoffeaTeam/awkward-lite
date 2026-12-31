@@ -7982,6 +7982,20 @@
           "error": false,
           "message": "",
           "inputs": {
+            "fromadvanced": [0,1,0,1],
+            "fromarray": [1,0],
+            "length": 4,
+            "size": 2
+          },
+          "outputs": {
+            "toadvanced": [0,1,0,1],
+            "tocarry": [1,2,5,6]
+          }
+        },
+        {
+          "error": false,
+          "message": "",
+          "inputs": {
             "fromadvanced": [],
             "fromarray": [],
             "length": 0,
@@ -20129,9 +20143,25 @@
               123
             ],
             "toadvanced": [
-              0,
+              1,
               123
             ]
+          }
+        },
+        {
+          "error": false,
+          "message": "",
+          "inputs": {
+            "fromadvanced": [0,1,0,1],
+            "fromarray": [1,0],
+            "fromstarts": [0,2,5,7],
+            "fromstops": [2,5,7,9],
+            "lencontent": 9,
+            "lenstarts": 4
+          },
+          "outputs": {
+            "toadvanced": [0,1,0,1],
+            "tocarry": [1,2,6,7]
           }
         }
       ]

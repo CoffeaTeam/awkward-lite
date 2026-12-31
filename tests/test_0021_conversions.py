@@ -105,8 +105,23 @@ def test_loaded_virtual_buffers():
             buffers[name].materialize()
         with pytest.raises(ValueError, match="Mismatch of dtypes"):
             ak.from_buffers(floats.layout.form_with_key("node{id}"), 2, buffers)
-        # the byte order is the one of the machine, whatever the container has
-        for byteorder in "<>":
-            form = integers.layout.form_with_key("node{id}")
-            result = ak.from_buffers(form, 2, buffers, byteorder=byteorder)
-            assert result.to_list() == integers.to_list()
+        form = integers.layout.form_with_key("node{id}")
+        array = ak.from_buffers(form, 2, buffers)
+        assert array.to_list() == integers.to_list()
+
+
+@pytest.mark.parametrize("byteorder", ["<", ">"])
+@pytest.mark.parametrize("loaded", [False, True])
+def test_byteorder_of_virtual_buffers(loaded, byteorder):
+    array = ak.Array([[1, 2], [3]])
+    form, length, container = ak.to_buffers(array)
+    lazy = {k: lambda v=v: v for k, v in container.items()}
+    virtual = ak.from_buffers(form, length, lazy)
+    if loaded:
+        ak.materialize(virtual)
+    buffers = ak.to_buffers(virtual, byteorder=byteorder)
+    assert ak.from_buffers(*buffers, byteorder=byteorder).to_list() == array.to_list()
+    # the same, but the buffers are loaded in between
+    for buffer in buffers[2].values():
+        np.asarray(buffer)
+    assert ak.from_buffers(*buffers, byteorder=byteorder).to_list() == array.to_list()

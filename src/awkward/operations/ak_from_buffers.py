@@ -227,15 +227,12 @@ def _from_buffer(
             raise ValueError(
                 f"Mismatch of lengths. Got {count}, but VirtualNDArray has {buffer._shape[0]}."
             )
-        if not buffer.is_materialized:
-            return buffer
-
-        # the data is used like any other data, but it has the native byte order
-        byteorder = ak._util.native_byteorder
-        if count is unknown_length:
+        if buffer.is_materialized and count is not unknown_length:
+            buffer = buffer.materialize()
+        elif buffer.is_materialized or byteorder != ak._util.native_byteorder:
             buffer = buffer.materialize
         else:
-            buffer = buffer.materialize()
+            return buffer
 
     if callable(buffer):
         # This is the case where we automatically create VirtualNDArrays

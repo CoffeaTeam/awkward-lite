@@ -81,6 +81,7 @@ from awkward._typing import (
     TypedDict,
 )
 from awkward._util import UNSET
+from awkward.errors import AxisError
 from awkward.forms.form import Form, FormKeyPathT
 
 if TYPE_CHECKING:
@@ -353,6 +354,20 @@ cdef class Content(Meta):
         message = self._backend.format_kernel_error(error)
         raise ak._errors.index_error(self, slicer, message)
 
+    def _maybe_mask_length_error(self, mask_length: ShapeItem | None, sizes, slicer):
+        nplike = self._backend.nplike
+        # an empty array selects nothing, whatever its type is
+        if mask_length is None or not nplike.known_data or mask_length == 0:
+            return
+        # `sizes` is one integer or an array
+        differs = sizes != mask_length
+        if differs if isinstance(differs, bool) else nplike.any(differs):
+            raise ak._errors.index_error(
+                self,
+                slicer,
+                f"boolean array of length {mask_length} does not have the length of the dimension that it slices",
+            )
+
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise TypeError(
             "do not apply NumPy functions to low-level layouts (Content subclasses); put them in ak.highlevel.Array"
@@ -438,8 +453,6 @@ cdef class Content(Meta):
         raw: Content,
         length: int,
     ) -> RegularArray:
-        # if this is in a tuple-slice and really should be 0, it will be trimmed later
-        length = 1 if length is not unknown_length and length == 0 else length
         index = head.index
         indexlength = index.length
         index = index.to_nplike(self._backend.nplike)
@@ -468,7 +481,7 @@ cdef class Content(Meta):
             outindex, raw.content, parameters=self._parameters
         )
         return RegularArray(
-            out, indexlength, 1, parameters=self._parameters
+            out, indexlength, length, parameters=self._parameters
         )
 
     def _getitem_next_missing_jagged(
@@ -478,40 +491,20 @@ cdef class Content(Meta):
         jagged = head.content.to_ListOffsetArray64()
         index = head._index
         content = that._getitem_at(0)
-        if self._backend.known_data and content.length < index.length:
+        if self._backend.known_data and content.length != index.length:
             raise ak._errors.index_error(
                 self,
                 head,
                 f"cannot fit masked jagged slice with length {index.length} into {type(that).__name__} of size {content.length}",
             )
 
-        outputmask = Index64.empty(index.length, self._backend.nplike)
-        starts = Index64.empty(index.length, self._backend.nplike)
-        stops = Index64.empty(index.length, self._backend.nplike)
-
-        assert (
-            index.nplike is self._backend.nplike
-            and jagged._offsets.nplike is self._backend.nplike
-            and outputmask._nplike is self._backend.nplike
-            and starts._nplike is self._backend.nplike
-            and stops._nplike is self._backend.nplike
+        # the slice has lists only for the elements that are not missing
+        nextcarry = Index64(self._backend.nplike.nonzero(index.data >= 0)[0])
+        tmp = content._carry(nextcarry, True)._getitem_next_jagged(
+            jagged.starts, jagged.stops, jagged.content, tail
         )
-        self._maybe_index_error(
-            kernels.awkward_Content_getitem_next_missing_jagged_getmaskstartstop(
-                self._backend,
-                index.data,
-                jagged._offsets.data,
-                outputmask._data,
-                starts._data,
-                stops._data,
-                index.length,
-            ),
-            head,
-        )
-
-        tmp = content._getitem_next_jagged(starts, stops, jagged.content, tail)
         out = IndexedOptionArray.simplified(
-            outputmask, tmp, parameters=self._parameters
+            index, tmp, parameters=self._parameters
         )
         return RegularArray(
             out, index.length, 1, parameters=self._parameters
@@ -538,7 +531,7 @@ cdef class Content(Meta):
             return self._getitem_next_missing_jagged(head, tail, advanced, self)
 
         if isinstance(head.content, NumpyArray):
-            headcontent = Index64(head.content.data)
+            headcontent = Index64(head.content.data, metadata=head.index.metadata)
             nextcontent = self._getitem_next(headcontent, tail, advanced)
         else:
             nextcontent = self._getitem_next(head.content, tail, advanced)
@@ -751,12 +744,14 @@ cdef class Content(Meta):
                 )
             elif np.issubdtype(where.dtype, np.bool_):
                 if len(where.data.shape) == 1:
+                    self._maybe_mask_length_error(
+                        data_as_index.shape[0], self.length, data_as_index
+                    )
                     where = self._backend.nplike.nonzero(data_as_index)[0]
                     carry = Index64(where, nplike=self._backend.nplike)
                     allow_lazy = "copied"  # True, but also can be modified in-place
                 else:
-                    wheres = self._backend.nplike.nonzero(data_as_index)
-                    return self._getitem(wheres, named_axis)
+                    return self._getitem((where,), named_axis)
             else:
                 raise TypeError(
                     "array slice must be an array of integers or booleans, not\n\n    {}".format(
@@ -765,12 +760,9 @@ cdef class Content(Meta):
                 )
 
             out = getitem_next_array_wrap(
-                self._carry(carry, allow_lazy), where.shape
+                self._carry(carry, allow_lazy), where.shape, 1
             )
-            if out.length is not unknown_length and out.length == 0:
-                return out._getitem_nothing()
-            else:
-                return out._getitem_at(0)
+            return out._getitem_at(0)
 
         elif isinstance(where, RegularArray):
             maybe_numpy = where.maybe_to_NumpyArray()
@@ -1101,6 +1093,24 @@ cdef class Content(Meta):
 
         return IndexedOptionArray.simplified(index, self)
 
+    def _check_same_level(self, axis, depth, target=None):
+        # A negative axis can be at the level of this node for some of its contents.
+        # The node only needs them to be long enough, if their length is the target.
+        for content in self._contents:
+            posaxis = maybe_posaxis(content, axis, depth)
+            length = self.length if self.is_record else content.length
+            if (
+                posaxis is not None
+                and posaxis + 1 == depth
+                and (
+                    target is None or (length is not unknown_length and target < length)
+                )
+            ):
+                raise AxisError(
+                    f"axis={axis} implies different levels in the contents of a record "
+                    "or union that would give them different lengths, which is impossible"
+                )
+
     def _pad_none(self, target: int, axis: int, depth: int, clip: bool) -> Content:
         raise NotImplementedError
 
@@ -1162,6 +1172,11 @@ cdef class Content(Meta):
 
     def _drop_none(self) -> Content:
         raise NotImplementedError
+
+    def _drop_none_outindex(self) -> tuple[Index64, Content]:
+        # outindex: -1 where an element is None, otherwise its new position
+        _, nextcarry, outindex = self._nextcarry_outindex()
+        return outindex.to64(), self._content._carry(nextcarry, True)
 
     def _remove_structure(
         self, Backend backend, options: RemoveStructureOptions
@@ -1376,7 +1391,8 @@ cdef class Content(Meta):
         else:
             parameters = copy.copy(self._parameters)
         parameters[key] = value
-        out._parameters = parameters
+        # this also checks whether the layout can have the parameter
+        out._init(parameters, self._backend)
 
         return out
 

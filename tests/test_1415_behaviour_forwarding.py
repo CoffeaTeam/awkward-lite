@@ -187,7 +187,7 @@ def test_behavior_forwarding_structure(operation_behavior):
     )
 
     assert (
-        ak.operations.unflatten(five, 2, behavior=operation_behavior).behavior
+        ak.operations.unflatten(five, 5, behavior=operation_behavior).behavior
         == merged_behavior
     )
     assert (

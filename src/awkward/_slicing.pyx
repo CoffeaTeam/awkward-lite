@@ -20,6 +20,7 @@ from awkward.contents.unionarray cimport UnionArray
 from awkward.contents.unmaskedarray cimport UnmaskedArray
 from awkward.index cimport Index, Index64, last_of
 
+import math
 import operator
 
 import awkward as ak
@@ -121,6 +122,7 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
     # NumPy broadcasts the positions that a boolean array selects, not the array
     nplike = backend.nplike
     expanded = []
+    mask_lengths = []
     for item in items:
         if (
             nplike.is_own_array(item)
@@ -128,8 +130,10 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
             and item.ndim != 0
         ):
             expanded.extend(nplike.nonzero(item))
+            mask_lengths.extend(item.shape)
         else:
             expanded.append(item)
+            mask_lengths.append(None)
     items = expanded
 
     # First identify which items need to be broadcast
@@ -176,7 +180,9 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
 
     # And re-assemble the index with the broadcasted items
     prepared = []
-    for i_broadcast, item in zip(broadcastable_index, items, strict=True):
+    for i_broadcast, item, mask_length in zip(
+        broadcastable_index, items, mask_lengths, strict=True
+    ):
         # Non-broadcasted item
         if i_broadcast is None:
             prepared.append(item)
@@ -201,6 +207,10 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
                     repr(x).replace("\n", "\n    ")
                 )
             )
+
+        # The dimension that a boolean array slices has to have the same length
+        if mask_length is not None:
+            prepared[-1].metadata["mask_length"] = mask_length
 
     # Finally, ensure that we don't have an unsupported mode of NumPy indexing
     # We do this here, rather than above the broadcast, because unlike the
@@ -282,8 +292,7 @@ cpdef object normalise_item(object item, Backend backend):
         as_numpy = item.maybe_to_NumpyArray()
 
         if as_numpy is None:
-            out = _normalise_item_bool_to_int(_normalise_item_nested(item), backend)
-            assert out.backend is backend
+            out = _normalise_item_nested(item).to_backend(backend)
             assert not isinstance(out, NumpyArray)
             return out
         else:
@@ -293,12 +302,15 @@ cpdef object normalise_item(object item, Backend backend):
 
     # Ragged indexing should be performed with integer contents
     elif isinstance(item, Content):
-        out = _normalise_item_bool_to_int(_normalise_item_nested(item), backend)
-        assert out.backend is backend
+        out = _normalise_item_nested(item)
         if isinstance(out, NumpyArray):
-            return out.data
+            return out.to_backend(backend).data
+        elif is_jagged_bool(out):
+            nextout = _normalise_item_bool_to_int(out, backend)
+            nextout.index.metadata["mask_length"] = out.length
+            return nextout
         else:
-            return out
+            return out.to_backend(backend)
 
     # Fallback for sized objects
     elif is_sized_iterable(item):
@@ -395,24 +407,19 @@ cdef Content _normalise_item_nested(Content item):
 
     elif isinstance(
         item,
-        ListOffsetArray,
-    ) and issubclass(item.offsets.dtype.type, np.int64):
-        return ListOffsetArray(
-            item.offsets,
-            _normalise_item_nested(item.content),
-            parameters=item.parameters,
-        )
-
-    elif isinstance(
-        item,
         (
             ListOffsetArray,
             ListArray,
             RegularArray,
         ),
     ):
-        next = item.to_ListOffsetArray64(False)
-        return _normalise_item_nested(next)
+        # drop any content before the first list and after the last one
+        next = item.to_ListOffsetArray64(True)
+        return ListOffsetArray(
+            next.offsets,
+            _normalise_item_nested(next.content[: next.offsets[-1]]),
+            parameters=item.parameters,
+        )
 
     elif isinstance(
         item,
@@ -508,17 +515,52 @@ cdef Content _normalise_item_nested(Content item):
         )
 
 
+cpdef bint is_jagged_bool(Content slicecontent) except -1:
+    if slicecontent.is_option:
+        slicecontent = slicecontent.content
+    return slicecontent.is_numpy and np.issubdtype(slicecontent.dtype, np.bool_)
+
+
+cpdef Content normalise_jagged(Index starts, Index stops, Content content):
+    """
+    Args:
+        starts: starts of the lists of a slice
+        stops: stops of the lists of a slice
+        content: content of the lists of a slice
+
+    Returns the lists without gaps between them. There are gaps if some of the lists
+    that they slice are missing, for example.
+    """
+    cdef bint known_data = content._backend.known_data
+    out = ListArray(starts, stops, content).to_ListOffsetArray64(known_data)
+    if known_data and out.content is not content and not content.is_numpy:
+        # the lists have been moved, so options have to be normalised again
+        out = _normalise_item_nested(out)
+    return out
+
+
+cpdef Content normalise_jagged_bool(Index starts, Index stops, Content content):
+    """
+    Like #normalise_jagged, but the content is booleans, of which some may be missing,
+    and the lists have the positions of the ones that are True.
+
+    The lists that these booleans slice call this function, after they have compared
+    the lengths, because lists of positions can have any length.
+    """
+    cdef Content item = normalise_jagged(starts, stops, content)
+    return _normalise_item_bool_to_int(item, item._backend)
+
+
 cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
     """
     Args:
-        item: content to normalise
+        item: content to normalise, whose lists have no gaps between them
         backend: backend of the result
 
     Normalise boolean mask advanced indices into integer advanced indices.
     """
     cdef Backend item_backend = item._backend
     cdef Index nextoffsets
-    cdef NumpyArray flat_mask
 
     # actually convert leaf-node booleans to integers
     if (
@@ -528,15 +570,11 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
     ):
         if item_backend.known_data:
             nplike = item_backend.nplike
-            item = item.to_ListOffsetArray64(True)
             offsets = (<ListOffsetArray>item)._offsets
-            # ak._do.flatten(item, axis=1), but faster
-            flat_mask = <NumpyArray?>first(
-                (<ListOffsetArray>item)._content, last_of(offsets)
-            )
+            flat_mask = item.content.data[: last_of(offsets)]
 
             # bool and int8 have the same width, so this is a view, not a copy
-            mask_data = nplike.ascontiguousarray(flat_mask._data).view(np.int8)
+            mask_data = nplike.ascontiguousarray(flat_mask).view(np.int8)
             nextoffsets = Index64.empty(offsets.length_(), nplike)
             carrylength = nplike.index_as_shape_item(nplike.count_nonzero(mask_data))
             nextcarry = Index64.empty(carrylength, nplike)
@@ -554,7 +592,7 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
             nextcontent = nextcarry._data
 
         else:
-            item._touch_data(recursive=False)
+            item._touch_data(recursive=True)
             nextoffsets = item.offsets
             nextcontent = item_backend.nplike.empty(unknown_length, dtype=np.int64)
 
@@ -570,6 +608,8 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
         and np.issubdtype(item.content.content.dtype, np.bool_)
     ):
         if item_backend.known_data:
+            item = ListOffsetArray(item.offsets, item.content[: item.offsets[-1]])
+
             # missing values as any integer other than -1 are extremely rare
             isnegative = item.content.index.data < 0
             if item_backend.nplike.any(item.content.index.data < -1):
@@ -623,17 +663,7 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
             ),
         ).to_backend(backend)
 
-    elif isinstance(item, ListOffsetArray):
-        return ListOffsetArray(
-            item.offsets, _normalise_item_bool_to_int(item.content, backend)
-        ).to_backend(backend)
-
     elif isinstance(item, IndexedOptionArray):
-        if isinstance(item.content, ListOffsetArray):
-            return IndexedOptionArray(
-                item.index, _normalise_item_bool_to_int(item.content, backend)
-            ).to_backend(backend)
-
         if isinstance(item.content, NumpyArray) and issubclass(
             item.content.dtype.type, (bool, np.bool_)
         ):
@@ -695,10 +725,11 @@ cpdef Content _normalise_item_bool_to_int(Content item, Backend backend):
 
 
 cpdef Content getitem_next_array_wrap(
-    Content outcontent, object shape, object outer_length=0
+    Content outcontent, object shape, object outer_length
 ):
     for i in range(len(shape))[::-1]:
-        length = shape[i - 1] if i > 0 else outer_length
+        # the number of lists, which the content does not tell for size 0
+        length = math.prod(shape[:i], start=outer_length)
         size = shape[i]
         if size is None:
             size = 1

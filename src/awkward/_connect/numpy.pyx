@@ -6,8 +6,10 @@
 from awkward._backends.backend cimport Backend
 from awkward._broadcasting cimport Action
 from awkward._meta.meta cimport IS_INDEXED, IS_NUMPY
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
 from awkward.contents.content cimport Content
 from awkward.contents.numpyarray cimport NumpyArray
+from awkward.index cimport Index8
 from awkward.record cimport Record
 
 import collections
@@ -287,6 +289,7 @@ def _array_ufunc_categorical(
         and isinstance(inputs[1], Content)
         and inputs[1].is_indexed
         and inputs[1].parameter("__array__") == "categorical"
+        and inputs[0].backend.nplike.known_data
     ):
         assert method == "__call__"
         one, two = inputs
@@ -315,12 +318,22 @@ def _array_ufunc_categorical(
 
             one_mapped = one_to_two[one_index]
 
-        out = one_mapped == two_index
-        return (NumpyArray(out),)
+        out = NumpyArray(one_mapped == two_index)
+        if one.is_option or two.is_option:
+            is_missing = numpy.logical_or(one_index < 0, two_index < 0)
+            out = ByteMaskedArray(
+                Index8(is_missing.view(numpy.int8)), out, valid_when=False
+            ).to_IndexedOptionArray64()
+        return (out,)
     else:
         nextinputs = []
         for x in inputs:
-            if isinstance(x, Content) and x.is_indexed:
+            if isinstance(x, Content) and x.is_indexed and x.is_option:
+                # keep the missing values: drop only the parameters, as project() does
+                nextinputs.append(
+                    wrap_layout(x.copy(parameters=None), behavior=behavior)
+                )
+            elif isinstance(x, Content) and x.is_indexed:
                 nextinputs.append(wrap_layout(x.project(), behavior=behavior))
             else:
                 nextinputs.append(wrap_layout(x, behavior=behavior, allow_other=True))
@@ -381,7 +394,8 @@ def _array_ufunc_string_likes(
     possible = nplike.logical_and(out, counts1)
     possible_counts = counts1[possible]
 
-    if len(possible_counts) > 0:
+    # typetracers have no lengths to check, so always follow the comparison
+    if not nplike.known_data or possible_counts.shape[0] > 0:
         onepossible = left[possible]
         twopossible = right[possible]
         reduced = ak.operations.all(
@@ -465,7 +479,9 @@ cdef class UfuncAction(Action):
                 if out is not None:
                     return out
 
-        if all_numpy:
+        # NumPy would align the last dimensions of arrays with different numbers of
+        # dimensions, but the lists above them have aligned the first ones
+        if all_numpy and len({x.data.ndim for x in contents}) == 1:
             # Broadcast parameters against one another
             parameters = functools.reduce(
                 parameters_intersect, [x._parameters for x in contents]

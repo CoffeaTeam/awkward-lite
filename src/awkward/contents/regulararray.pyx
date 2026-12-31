@@ -62,15 +62,7 @@ cdef object _calculate_regulararray_length(
     Content content, object size, object zeros_length, bint materialize=False
 ):
     length = content.length_() if materialize else content.maybe_length()
-    if (
-        length is unknown_length
-        and content._backend.known_data
-        and zeros_length is not unknown_length
-        and size == 0
-    ):
-        # it does not depend on a content that is not loaded yet
-        return zeros_length
-    elif length is unknown_length or size is unknown_length:
+    if size is unknown_length or (length is unknown_length and size != 0):
         return unknown_length
     elif size != 0:
         return length // size  # floor division
@@ -662,6 +654,9 @@ cdef class RegularArray(LazyLengthContent):
             return self._getitem_next_ellipsis(tail, advanced)
 
         elif isinstance(head, Index64):
+            self._maybe_mask_length_error(
+                head.metadata.get("mask_length"), self._size, head.data
+            )
             head = head.to_nplike(nplike)
             flathead = nplike.reshape(nplike.asarray(head.data), (-1,))
             regular_flathead = Index64.empty(flathead.shape[0], nplike)
@@ -761,6 +756,13 @@ cdef class RegularArray(LazyLengthContent):
                     head,
                     f"cannot fit jagged slice with length {head.length} into {type(self).__name__} of size {self._size}",
                 )
+
+            if self.length_() is not unknown_length and self.length_() == 1:
+                # there is only one list, for which the slice is not repeated
+                down = self._content._getitem_next_jagged(
+                    head.starts, head.stops, head._content, tail
+                )
+                return RegularArray(down, head.length, 1, parameters=self._parameters)
 
             multistarts = Index64.empty(head.length * self.length_(), nplike)
             multistops = Index64.empty(head.length * self.length_(), nplike)
@@ -1281,7 +1283,7 @@ cdef class RegularArray(LazyLengthContent):
 
         is_bytestring = self.parameter("__array__") == "bytestring"
 
-        akcontent = self._content[: self.length_() * self._size]
+        akcontent = self._content[: length * self._size]
 
         if is_bytestring:
             assert isinstance(akcontent, NumpyArray)
@@ -1294,16 +1296,18 @@ cdef class RegularArray(LazyLengthContent):
                     mask_node,
                     self,
                 ),
-                self.length_(),
+                length,
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
-                    pyarrow.py_buffer(*maybe_materialize(akcontent._raw(numpy))),
+                    pyarrow.py_buffer(
+                        *maybe_materialize(akcontent.to_contiguous()._raw(numpy))
+                    ),
                 ],
             )
 
         else:
             paarray = akcontent._to_arrow(
-                pyarrow, None, None, self.length_() * self._size, options
+                pyarrow, None, None, length * self._size, options
             )
 
             content_type = pyarrow.list_(paarray.type).value_field.with_nullable(
@@ -1318,7 +1322,7 @@ cdef class RegularArray(LazyLengthContent):
                     mask_node,
                     self,
                 ),
-                self.length_(),
+                length,
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
                 ],
@@ -1356,7 +1360,10 @@ cdef class RegularArray(LazyLengthContent):
                 return contents
 
     def _drop_none(self) -> Content:
-        return self.to_ListOffsetArray64()._drop_none()
+        if self._content.dimension_optiontype:
+            return self.to_ListOffsetArray64()._drop_none()
+        else:
+            return self
 
     def _recursively_apply(
         self,

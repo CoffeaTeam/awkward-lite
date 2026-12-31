@@ -1,20 +1,16 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
-import pytest
-
 import awkward as ak
 
 
-def test_regular_string_mixed_invalid():
+def test_regular_string_mixed_longer():
     strings = ak.to_regular([["abc", "efg"]], axis=2)
     numbers = ak.to_regular([[[1, 2, 3], [3, 4, 3]]], axis=2)
 
-    with pytest.raises(
-        ValueError,
-        match=r"cannot broadcast RegularArray of length 2 with NumpyArray of length 6",
-    ):
-        ak.broadcast_arrays(strings, numbers, right_broadcast=False)
+    x, y = ak.broadcast_arrays(strings, numbers, right_broadcast=False)
+    assert x.tolist() == [[["abc", "abc", "abc"], ["efg", "efg", "efg"]]]
+    assert y.tolist() == [[[1, 2, 3], [3, 4, 3]]]
 
 
 def test_regular_string_mixed_valid():

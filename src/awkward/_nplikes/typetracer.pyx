@@ -427,6 +427,10 @@ cdef class TypeTracerArray(ArrayOperators):
         out._dtype = dtype
         return out
 
+    def __deepcopy__(self, memo) -> Self:
+        # copies report to the same report
+        return self._new(self._dtype, self._shape, self._form_key, self._report)
+
     def forget_length(self) -> Self:
         return self.with_shape((unknown_length, *self._shape[1:]))
 
@@ -1288,7 +1292,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         # Populate placeholders
         new_shape = [*shape]
         for i, item in enumerate(shape):
-            if item == -1:
+            if item is not unknown_length and item == -1:
                 if new_size is not unknown_length and new_size == 0:
                     # A zero-size array can only be reshaped with `-1` if the
                     # remaining size is also zero, in which case the placeholder
@@ -1319,7 +1323,7 @@ class TypeTracer(NumpyLike[TypeTracerArray], metaclass=NominalMeta):
         assert isinstance(x, TypeTracerArray)
         # array
         try_touch_data(x)
-        return (new_tracer(np.dtype(np.int64), shape=(unknown_length,)),) * len(
+        return (new_tracer(np.dtype(np.intp), shape=(unknown_length,)),) * len(
             x.shape
         )
 

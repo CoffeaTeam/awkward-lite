@@ -227,9 +227,14 @@ def _from_buffer(
             raise ValueError(
                 f"Mismatch of lengths. Got {count}, but VirtualNDArray has {buffer._shape[0]}."
             )
-        return buffer
+        if buffer.is_materialized and count is not unknown_length:
+            buffer = buffer.materialize()
+        elif buffer.is_materialized or byteorder != ak._util.native_byteorder:
+            buffer = buffer.materialize
+        else:
+            return buffer
 
-    elif callable(buffer):
+    if callable(buffer):
         # This is the case where we automatically create VirtualNDArrays
         # We use recursion here to pass down the from_buffer and byteorder transformations to the generator
         assert callable(shape_generator), "shape_generator must be callable"
@@ -289,6 +294,30 @@ def _from_buffer(
         return ak._util.native_to_byteorder(array, byteorder)
 
 
+class _LazyContainer:
+    """
+    The buffers below a virtual array, which gives them their length. They can only
+    be trimmed after it is loaded, so they have to be virtual arrays, too.
+    """
+
+    def __init__(self, container):
+        self._container = container
+
+    def __getitem__(self, key):
+        buffer = self._container[key]
+        if callable(buffer) or isinstance(buffer, (VirtualNDArray, PlaceholderArray)):
+            return buffer
+        else:
+            return lambda: buffer
+
+
+def _container_below(container, *arrays):
+    if any(isinstance(x, VirtualNDArray) for x in arrays):
+        return _LazyContainer(container)
+    else:
+        return container
+
+
 def _reconstitute(
     form,
     length,
@@ -331,7 +360,25 @@ def _reconstitute(
             ),
         )
         if form.inner_shape != ():
-            data = backend.nplike.reshape(data, (length, *form.inner_shape))
+            if length is unknown_length and isinstance(data, VirtualNDArray):
+                flat_data = data
+
+                def _inner_shape_generator():
+                    return (*shape_generator(), *form.inner_shape)
+
+                data = VirtualNDArray(
+                    backend.nplike,
+                    (unknown_length, *form.inner_shape),
+                    dtype,
+                    lambda: backend.nplike.reshape(
+                        flat_data.materialize(), _inner_shape_generator()
+                    ),
+                    _inner_shape_generator,
+                    key,
+                    __enable_caching__=flat_data.__enable_caching__,
+                )
+            else:
+                data = backend.nplike.reshape(data, (length, *form.inner_shape))
 
         return ak.contents.NumpyArray(
             data, parameters=form._parameters, backend=backend
@@ -482,7 +529,7 @@ def _reconstitute(
         content = _reconstitute(
             form.content,
             next_length,
-            container,
+            _container_below(container, index),
             getkey,
             backend,
             byteorder,
@@ -532,7 +579,7 @@ def _reconstitute(
         content = _reconstitute(
             form.content,
             next_length,
-            container,
+            _container_below(container, index),
             getkey,
             backend,
             byteorder,
@@ -600,7 +647,7 @@ def _reconstitute(
         content = _reconstitute(
             form.content,
             next_length,
-            container,
+            _container_below(container, starts, stops),
             getkey,
             backend,
             byteorder,
@@ -653,7 +700,7 @@ def _reconstitute(
         content = _reconstitute(
             form.content,
             next_length,
-            container,
+            _container_below(container, offsets),
             getkey,
             backend,
             byteorder,
@@ -788,7 +835,7 @@ def _reconstitute(
             _reconstitute(
                 content,
                 lengths[i],
-                container,
+                _container_below(container, tags, index),
                 getkey,
                 backend,
                 byteorder,

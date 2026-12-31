@@ -8,3 +8,7 @@ cdef class ListArray(Content):
     cdef readonly Index _starts
     cdef readonly Index _stops
     cdef readonly Content _content
+
+    cdef Index _getitem_jagged_descend(
+        self, Index slicestarts, Index slicestops, Content slicecontent
+    )

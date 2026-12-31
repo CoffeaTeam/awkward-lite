@@ -35,6 +35,7 @@ import functools
 import itertools
 from collections.abc import Sequence
 
+import awkward as ak
 from awkward._backends.dispatch import backend_of
 from awkward._namedaxis import (
     NAMED_AXIS_KEY,
@@ -401,6 +402,17 @@ cdef Content broadcast_to_offsets_avoiding_carry(Content list_content, Index off
         raise AssertionError
 
 
+cdef object _option_parameters(object parameters):
+    """
+    The parameters of an option-type node that takes the place of other nodes. It is
+    not a string or categorical itself, even if they are.
+    """
+    if parameters is None or "__array__" not in parameters:
+        return parameters
+    else:
+        return {k: v for k, v in parameters.items() if k != "__array__"}
+
+
 cdef class Action:
     cdef tuple run(self, list inputs, list contents, Backend backend):
         raise NotImplementedError
@@ -676,7 +688,10 @@ cdef class Step:
                         and (<RegularArray>x)._size == 1
                     )
                     # Will this non-list be left-broadcast?
-                    or (options["left_broadcast"] and not x.flags & IS_LIST)
+                    or (
+                        options["left_broadcast"]
+                        and (x.is_string_like() or not x.flags & IS_LIST)
+                    )
                 ) and (
                     # Does the computed dim_size support broadcasting
                     dimsize_maybe_broadcastable and size_one_carry_index is None
@@ -698,8 +713,8 @@ cdef class Step:
             # b. any (exactly) size-1 content broadcasts to the `size_one_carry_index``
             # c. otherwise, the list size should equal the dimension; recurse into the content as-is
 
-            # Non-lists are left-broadcast to the dimension size, as in the general case below.
-            # Strings are appended as-is.
+            # Non-lists and strings are left-broadcast to the dimension size, as in the
+            # general case below.
             nextinputs = []
             nextparameters = []
             for i, o in enumerate(self.inputs):
@@ -749,7 +764,7 @@ cdef class Step:
                 elif (
                     options["left_broadcast"]
                     and isinstance(o, Content)
-                    and not (<Content>o).flags & IS_LIST
+                    and (is_string_like(o) or not (<Content>o).flags & IS_LIST)
                 ):
                     if dimsize_is_zero:
                         nextinputs.append(o[:0])
@@ -866,11 +881,12 @@ cdef class Step:
                 ]
             )
 
-    cdef tuple broadcast_any_option_all_UnmaskedArray(self):
+    # `only` is the one input whose missing values count, or None for all of them
+    cdef tuple broadcast_any_option_all_UnmaskedArray(self, Content only=None):
         nextinputs = []
         nextparameters = []
         for x in self.inputs:
-            if isinstance(x, UnmaskedArray):
+            if isinstance(x, UnmaskedArray) and (only is None or x is only):
                 nextinputs.append(x.content)
                 nextparameters.append(x._parameters)
             elif isinstance(x, Content):
@@ -893,16 +909,16 @@ cdef class Step:
 
         return tuple(
             [
-                UnmaskedArray(x, parameters=p)
+                UnmaskedArray.simplified(x, parameters=_option_parameters(p))
                 for x, p in zip(outcontent, parameters, strict=True)
             ]
         )
 
-    cdef tuple broadcast_any_option(self):
+    cdef tuple broadcast_any_option(self, Content only=None):
         nplike = self.backend.nplike
         mask = None
         for x in self.contents:
-            if x.is_option:
+            if x.is_option and (only is None or x is only):
                 m = x.mask_as_bool(valid_when=False)
                 if mask is None:
                     mask = m
@@ -925,11 +941,15 @@ cdef class Step:
         nextinputs = []
         nextparameters = []
         for x in self.inputs:
-            if isinstance(x, IndexedOptionArray):
+            if isinstance(x, IndexedOptionArray) and (only is None or x is only):
                 carry = Index64(x.index.raw(nplike)[valid_positions.data])
                 nextinputs.append(x.content._carry(carry, True))
                 nextparameters.append(x._parameters)
-            elif isinstance(x, Content) and x.is_option:
+            elif (
+                isinstance(x, Content)
+                and x.is_option
+                and (only is None or x is only)
+            ):
                 nextinputs.append(x.project(nextmask))
                 nextparameters.append(x._parameters)
             elif isinstance(x, Content):
@@ -952,7 +972,9 @@ cdef class Step:
 
         return tuple(
             [
-                IndexedOptionArray.simplified(index, x, parameters=p)
+                IndexedOptionArray.simplified(
+                    index, x, parameters=_option_parameters(p)
+                )
                 for x, p in zip(outcontent, parameters, strict=True)
             ]
         )
@@ -995,10 +1017,10 @@ cdef class Step:
             elif not isinstance(xyc.form, ByteMaskedForm) or xyc.form.valid_when:
                 # Must make existing mask conform to our convention
                 xyc_as_bytemasked = xyc.to_ByteMaskedArray(valid_when=False)
-                unmasked.append(xyc_as_bytemasked.content)
+                unmasked.append(xyc_as_bytemasked.content[: xyc.length])
                 masks.append(NumpyArray(xyc_as_bytemasked.mask.data))
             else:
-                unmasked.append(xyc.content)
+                unmasked.append(xyc.content[: xyc.length])
                 masks.append(NumpyArray(xyc.mask.data))
 
         # (1) Apply ak_where action to unmasked inputs
@@ -1069,19 +1091,10 @@ cdef class Step:
 
         # (4) Apply mask to unmasked selection results, recursively
         def apply_mask_action(inputs, backend, **kwargs):
-            if all(
-                [
-                    x.is_leaf or (x.branch_depth == (False, 1) and is_string_like(x))
-                    for x in inputs
-                ]
-            ):
-                content, mask = inputs
-                if hasattr(mask, "content"):
-                    mask_as_idx = Index8(mask.content.data)
-                else:
-                    mask_as_idx = Index8(mask.data)
-                out = ByteMaskedArray(
-                    mask_as_idx,
+            content, mask = inputs
+            if mask.is_numpy:
+                out = ByteMaskedArray.simplified(
+                    Index8(mask.data),
                     content,
                     valid_when=False,
                 )
@@ -1101,6 +1114,116 @@ cdef class Step:
             simple_options,
         )
         return masked
+
+    cdef object list_lengths(self, Content x):
+        """
+        The lengths of the lists of an input, and 1 for its missing lists if they do not
+        have a fixed size. None if they are broadcast to the lists of the other inputs.
+        """
+        nplike = self.backend.nplike
+        lists = x.content if x.is_option else x
+        if lists.is_numpy:
+            lists = lists.to_RegularArray()
+
+        if lists.is_regular:
+            if lists.size is not unknown_length and lists.size == 1:
+                return None
+            size = nplike.shape_item_as_index(lists.size)
+            return nplike.full(x.length_(), size, dtype=np.int64)
+        elif x.is_option:
+            lists = x.project()
+            lengths = nplike.ones(x.length_(), dtype=np.int64)
+            valid = nplike.nonzero(x.mask_as_bool())[0]
+            lengths[valid] = lists.stops.data - lists.starts.data
+            return lengths
+        else:
+            return lists.stops.data - lists.starts.data
+
+    cdef tuple broadcast_missing_lists(self, int i, Content main):
+        """
+        The missing lists of input `i` become lists of missing values, as long as the
+        lists of the other inputs. This does not touch the contents of these inputs.
+        """
+        nplike = self.backend.nplike
+
+        option = self.inputs[i]
+        lists = option.content
+        if lists.is_numpy:
+            lists = lists.to_RegularArray()
+        if (
+            self.options["function_name"] == "ak.where"
+            and lists.content.is_indexed
+            and not lists.content.is_option
+            and lists.content.parameter("__array__") == "categorical"
+        ):
+            # categorical arrays of option-type cannot be merged
+            lists = lists.copy(content=lists.content.project())
+        option = option.copy(content=lists)
+
+        if isinstance(option, UnmaskedArray):
+            lists = lists.copy(content=UnmaskedArray.simplified(lists.content))
+        elif lists.is_regular and (
+            main.flags & IS_REGULAR
+            or (lists.size is not unknown_length and lists.size == 1)
+        ):
+            size = nplike.shape_item_as_index(lists.size)
+            index = option.to_IndexedOptionArray64().index.data
+            index = nplike.repeat(index, size)
+            local = nplike.arange(index.shape[0], dtype=np.int64) % size
+            nextindex = index * size + local
+            nextindex[index < 0] = -1
+            lists = RegularArray(
+                IndexedOptionArray.simplified(Index64(nextindex), lists.content),
+                lists.size,
+                option.length,
+                parameters=lists._parameters,
+            )
+        else:
+            is_missing = option.mask_as_bool(valid_when=False)
+            missing = nplike.nonzero(is_missing)[0]
+            valid = nplike.nonzero(nplike.logical_not(is_missing))[0]
+            lists = option.project()
+
+            # The lists of missing values are after the end of the content
+            size = nplike.shape_item_as_index(lists.content.length)
+            lengths = self.list_lengths(main)
+            for x in self.inputs:
+                if lengths is None and isinstance(x, Content) and x.purelist_depth != 1:
+                    lengths = None if x is self.inputs[i] else self.list_lengths(x)
+            if lengths is None:
+                lengths = nplike.ones(is_missing.shape[0], dtype=np.int64)
+            counts = lengths[missing]
+            total = nplike.index_as_shape_item(nplike.sum(counts))
+            index = nplike.concat(
+                [
+                    nplike.arange(size, dtype=np.int64),
+                    nplike.full(total, -1, dtype=np.int64),
+                ]
+            )
+            starts = nplike.empty(is_missing.shape[0], dtype=np.int64)
+            stops = nplike.empty(is_missing.shape[0], dtype=np.int64)
+            starts[valid] = lists.starts.data
+            stops[valid] = lists.stops.data
+            starts[missing] = size
+            stops[missing] = size + counts
+            lists = ListArray(
+                Index64(starts),
+                Index64(stops),
+                IndexedOptionArray.simplified(Index64(index), lists.content),
+                parameters=lists._parameters,
+            )
+
+        nextinputs = list(self.inputs)
+        nextinputs[i] = lists
+        return apply_step(
+            self.backend,
+            nextinputs,
+            self.action,
+            self.depth,
+            copy_context(self.depth_context),
+            self.lateral_context,
+            self.options,
+        )
 
     cdef tuple broadcast_any_union(self):
         nplike = self.backend.nplike
@@ -1238,7 +1361,7 @@ cdef class Step:
         )
 
     cdef tuple continuation(self):
-        cdef Content x
+        cdef Content x, main = None
         # One loop for all questions is faster than `any(...)` for each of them
         cdef int flags = 0
         cdef bint any_nd_numpy = False, any_indexed = False, any_list = False
@@ -1272,9 +1395,33 @@ cdef class Step:
 
         # Any option-types?
         elif flags & IS_OPTION:
-            if all_unmasked:
+            # ak.where selects the elements at the innermost level of the condition.
+            # Above that level, only a missing list of the condition is missing in
+            # the output. Missing values of x and y are broadcast to the elements.
+            # In the same way, only the records of ak.with_field are missing in the
+            # output, and missing values of the new field are broadcast to them.
+            function_name = self.options["function_name"]
+            if function_name == "ak.where":
+                main = self.inputs[2]
+                if main.purelist_depth_() == 1:
+                    main = None
+            elif function_name == "ak.with_field":
+                main = self.inputs[0]
+
+            if main is not None:
+                if main.flags & IS_UNMASKED:
+                    return self.broadcast_any_option_all_UnmaskedArray(main)
+                elif main.flags & IS_OPTION:
+                    return self.broadcast_any_option(main)
+                for i, o in enumerate(self.inputs):
+                    if isinstance(o, Content):
+                        x = o
+                        if x.flags & IS_OPTION and x.purelist_depth_() != 1:
+                            return self.broadcast_missing_lists(i, main)
+                return self.broadcast_any_list()
+            elif all_unmasked:
                 return self.broadcast_any_option_all_UnmaskedArray()
-            elif self.options["function_name"] == "ak.where":
+            elif function_name == "ak.where":
                 return self.broadcast_any_option_akwhere()
             else:
                 return self.broadcast_any_option()
@@ -1341,3 +1488,23 @@ def broadcast_and_apply(
         },
     )
     return tuple([broadcast_unpack(x, isscalar) for x in out])
+
+
+def broadcast_missing_values(*layouts: Content | None) -> tuple[Content | None, ...]:
+    """
+    Broadcasts the layouts, of which some may be None. Where a value is missing in one
+    of them, it is missing in all of them.
+    """
+
+    def may_change(x):
+        is_multidimensional = x.is_numpy and len(x.inner_shape) != 0
+        return x.is_option or x.is_union or x.is_regular or is_multidimensional
+
+    present = [x for x in layouts if x is not None]
+    if len({(x.length, x.minmax_depth) for x in present}) == 1 and not any(
+        [ak._do.any_node(x, may_change) for x in present]
+    ):
+        return layouts
+
+    out = iter(ak.operations.broadcast_arrays(*present, highlevel=False))
+    return tuple([None if x is None else next(out) for x in layouts])

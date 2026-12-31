@@ -300,9 +300,11 @@ cdef class NumpyArray(Content):
     ):
         assert isinstance(form, self.form_cls)
         key = getkey(self, form, "data")
-        container[key] = ak._util.native_to_byteorder(
-            self._raw(backend.nplike), byteorder
-        )
+        raw = self._raw(backend.nplike)
+        if raw.ndim > 1:
+            # from_buffers reads this buffer as a one-dimensional array
+            raw = backend.nplike.reshape(raw, (-1,))
+        container[key] = ak._util.native_to_byteorder(raw, byteorder)
 
     def _to_typetracer(self, forget_length: bool) -> Self:
         backend = TypeTracerBackend.instance()
@@ -481,6 +483,29 @@ cdef class NumpyArray(Content):
         if head is NO_HEAD:
             return self
 
+        # NumPy would see only the positions of a boolean array and only the items of an
+        # array with several dimensions, and it has no lists or missing values.
+        if self._data.ndim > 1 and any(
+            isinstance(x, Content)
+            or (
+                isinstance(x, Index)
+                and (
+                    "mask_length" in x.metadata or len(x.metadata.get("shape", ())) > 1
+                )
+            )
+            for x in (head, *tail)
+        ):
+            return self.to_RegularArray()._getitem_next(head, tail, advanced)
+
+        # The first array has made one row for each of its items, so the other arrays
+        # give one item for each row.
+        if advanced is not None:
+            rows = self._backend.nplike.arange(self.length, dtype=np.int64)
+            head, *tail = (
+                Index64(x.data[advanced.data]) if isinstance(x, Index) else x
+                for x in (head, *tail)
+            )
+
         # Pass the raw buffers of any Index in the tail, not the Index itself:
         # indexing with an Index goes through __array_interface__ (see #2749).
         rawtail = tuple(x.data if isinstance(x, Index) else x for x in tail)
@@ -518,7 +543,7 @@ cdef class NumpyArray(Content):
                 where = (slice(None), head.data, *rawtail)
             else:
                 where = (
-                    self._backend.nplike.asarray(advanced._data),
+                    rows,
                     head.data,
                     *rawtail,
                 )
@@ -1113,13 +1138,7 @@ cdef class NumpyArray(Content):
         posaxis = maybe_posaxis(self, axis, depth)
         if posaxis is not None and posaxis + 1 != depth:
             raise AxisError(f"axis={axis} exceeds the depth of this array ({depth})")
-        if not clip:
-            if self.length_() is unknown_length or target < self.length_():
-                return self
-            else:
-                return self._pad_none(target, axis, depth, clip=True)
-        else:
-            return self._pad_none_axis0(target, clip=True)
+        return self._pad_none_axis0(target, clip)
 
     def _nbytes_part(self):
         return self.data.nbytes
@@ -1136,7 +1155,8 @@ cdef class NumpyArray(Content):
             return self.to_RegularArray()._to_arrow(
                 pyarrow, mask_node, validbytes, length, options
             )
-        (nparray,) = maybe_materialize(self._raw(numpy))
+        # Arrow buffers have no strides
+        (nparray,) = maybe_materialize(self.to_contiguous()._raw(numpy))
 
         if nparray.dtype.kind in "mM":
             unit, count = np.datetime_data(nparray.dtype)

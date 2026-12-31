@@ -159,6 +159,15 @@ cdef RecordArray new_recordarray(
     return out
 
 
+cdef list trimmed_contents(RecordArray layout):
+    # a function of the module, because a nested one would be a reference cycle
+    if layout._backend.known_data:
+        return [first(<Content?>x, layout.length_()) for x in layout._contents]
+    else:
+        layout._touch_data(recursive=False)
+        return layout._contents
+
+
 cdef class RecordArray(LazyLengthContent):
     """RecordArray(contents, fields, length=None, length_generator=None, *, parameters=None, backend=None)
 --
@@ -549,7 +558,7 @@ cdef class RecordArray(LazyLengthContent):
         return False
 
     cpdef object _getitem_at(self, object where):
-        if self._backend.known_data and where < 0:
+        if self.length_() is not unknown_length and where < 0:
             where += self.length_()
 
         if not (self.length_() is unknown_length or (0 <= where < self.length_())):
@@ -738,6 +747,7 @@ cdef class RecordArray(LazyLengthContent):
             next = RecordArray(
                 contents,
                 self._fields,
+                self.length,
                 parameters=parameters,
                 backend=self._backend,
             )
@@ -770,7 +780,7 @@ cdef class RecordArray(LazyLengthContent):
                     )
                 contents.append(flattened)
             offsets = Index64.zeros(
-                1,
+                0,
                 nplike=self._backend.nplike,
                 dtype=np.int64,
             )
@@ -880,7 +890,7 @@ cdef class RecordArray(LazyLengthContent):
             from operator import attrgetter
 
             minlength = self.length_()
-            minlength += sum(map(attrgetter("length"), others))
+            minlength += sum(map(attrgetter("length"), headless))
 
         next = RecordArray(
             nextcontents,
@@ -954,13 +964,6 @@ cdef class RecordArray(LazyLengthContent):
         raise NotImplementedError
 
     def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
-        if len(self.fields) == 0:
-            return NumpyArray(
-                self._backend.nplike.instance().empty(0, dtype=np.int64),
-                parameters=None,
-                backend=self._backend,
-            )
-
         contents = []
         for content in self._contents:
             # Fields may extend past the record. Option layouts allocate carries
@@ -985,6 +988,8 @@ cdef class RecordArray(LazyLengthContent):
         if posaxis is not None and posaxis + 1 == depth:
             return self._combinations_axis0(n, replacement, recordlookup, parameters)
         else:
+            if n != 1:
+                self._check_same_level(axis, depth)
             contents = []
             for content in self._contents:
                 contents.append(
@@ -1162,6 +1167,8 @@ cdef class RecordArray(LazyLengthContent):
         if posaxis is not None and posaxis + 1 == depth:
             return self._pad_none_axis0(target, clip)
         else:
+            if clip:
+                self._check_same_level(axis, depth, target)
             contents = []
             for content in self._contents:
                 contents.append(content._pad_none(target, axis, depth, clip))
@@ -1221,7 +1228,10 @@ cdef class RecordArray(LazyLengthContent):
         )
 
     def _to_backend_array(self, allow_missing, backend):
-        contents = [x._to_backend_array(allow_missing, backend) for x in self._contents]
+        contents = [
+            self.content(i)._to_backend_array(allow_missing, backend)
+            for i in range(len(self._contents))
+        ]
         if any(len(x.shape) != 1 for x in contents):
             raise ValueError(f"cannot convert {self} into np.ndarray")
 
@@ -1281,11 +1291,6 @@ cdef class RecordArray(LazyLengthContent):
         lateral_context: Mapping[str, Any] | None,
         options: ApplyActionOptions,
     ) -> Content | None:
-        if self._backend.known_data:
-            contents = [first(<Content?>x, self.length_()) for x in self._contents]
-        else:
-            self._touch_data(recursive=False)
-            contents = self._contents
 
         if options["return_array"]:
 
@@ -1303,7 +1308,7 @@ cdef class RecordArray(LazyLengthContent):
                             lateral_context,
                             options,
                         )
-                        for content in contents
+                        for content in trimmed_contents(self)
                     ],
                     self._fields,
                     self.length_(),
@@ -1314,7 +1319,7 @@ cdef class RecordArray(LazyLengthContent):
         else:
 
             def continuation():
-                for content in contents:
+                for content in trimmed_contents(self):
                     content._recursively_apply(
                         action,
                         depth,

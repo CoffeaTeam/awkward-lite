@@ -472,11 +472,8 @@ cdef class BitMaskedArray(LazyLengthContent):
                 parameters=self._parameters,
             )
 
-    def mask_as_bool(self, valid_when=None):
+    def mask_as_bool(self, valid_when: bool = True) -> ArrayLike:
         cdef Index bytemask
-        if valid_when is None:
-            valid_when = self._valid_when
-
         bytemask = Index8.empty(self._mask.length_() * 8, self._backend.nplike)
         assert (
             bytemask._nplike is self._backend.nplike
@@ -600,6 +597,9 @@ cdef class BitMaskedArray(LazyLengthContent):
 
         else:
             raise AssertionError(repr(head))
+
+    def _nextcarry_outindex(self) -> tuple[int, ak.index.Index64, ak.index.Index64]:
+        return self.to_ByteMaskedArray()._nextcarry_outindex()
 
     def project(self, mask=None):
         return self.to_ByteMaskedArray().project(mask)

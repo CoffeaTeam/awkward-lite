@@ -9,6 +9,9 @@ from awkward._slicing cimport (
     NO_HEAD,
     getitem_next_array_wrap,
     head_tail,
+    is_jagged_bool,
+    normalise_jagged,
+    normalise_jagged_bool,
     normalize_integer_like,
 )
 from awkward.contents.content cimport Content, copy_context, check_string_content
@@ -17,6 +20,7 @@ from awkward.contents.indexedoptionarray cimport IndexedOptionArray
 from awkward.contents.listoffsetarray cimport ListOffsetArray
 from awkward.contents.numpyarray cimport NumpyArray
 from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
 from awkward.index cimport (
     Index,
     Index32,
@@ -195,7 +199,17 @@ cdef class ListArray(Content):
 
     @property
     def stops(self) -> Index:
-        return self._stops
+        starts_length = ak._util.maybe_length_of(self._starts)
+        stops_length = ak._util.maybe_length_of(self._stops)
+        if (
+            starts_length is not unknown_length
+            and stops_length is not unknown_length
+            and starts_length != stops_length
+        ):
+            # there may be more stops than lists
+            return self._stops[:starts_length]
+        else:
+            return self._stops
 
     @property
     def content(self) -> Content:
@@ -461,6 +475,7 @@ cdef class ListArray(Content):
                 f"cannot broadcast RegularArray of length {self._starts.length_()} to length {offsets.length_() - 1}"
             )
 
+        offsets = offsets.to64()
         nextcarry = Index64.empty(
             self._backend.nplike.index_as_shape_item(offsets[-1]),
             self._backend.nplike,
@@ -487,6 +502,38 @@ cdef class ListArray(Content):
 
         return ListOffsetArray(offsets, nextcontent, parameters=self._parameters)
 
+    cdef Index _getitem_jagged_descend(
+        self, Index slicestarts, Index slicestops, Content slicecontent
+    ):
+        """
+        Returns the offsets of the output if the lists of the slice have the same
+        lengths as the lists of this array, and raises an error if they don't.
+        """
+        cdef Index outoffsets = Index64.empty(
+            slicestarts.length_() + 1,
+            self._backend.nplike,
+        )
+        assert (
+            outoffsets._nplike is self._backend.nplike
+            and slicestarts._nplike is self._backend.nplike
+            and slicestops._nplike is self._backend.nplike
+            and self._starts._nplike is self._backend.nplike
+            and self._stops._nplike is self._backend.nplike
+        )
+        error = kernels.awkward_ListArray_getitem_jagged_descend(
+            self._backend,
+            outoffsets._data,
+            slicestarts._data,
+            slicestops._data,
+            slicestarts.length_(),
+            self._starts._data,
+            self._stops._data,
+        )
+        if error is not None:
+            self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
+
+        return outoffsets
+
     def _getitem_next_jagged(
         self, Index slicestarts, Index slicestops, slicecontent: Content, tail
     ) -> Content:
@@ -501,29 +548,30 @@ cdef class ListArray(Content):
                 f"cannot fit jagged slice with length {slicestarts.length_()} into {type(self).__name__} of size {self.length_()}",
             )
 
+        carrylen = None
+        if is_jagged_bool(slicecontent):
+            nplike = self._backend.nplike
+            if self._backend.known_data and not nplike.array_equal(
+                slicestops._data - slicestarts._data,
+                self.stops.data - self._starts._data,
+            ):
+                # raises the error for lists of different lengths
+                self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
+            lists = normalise_jagged_bool(slicestarts, slicestops, slicecontent)
+            slicestarts, slicestops = lists.starts, lists.stops
+            slicecontent = lists.content
+            # every position selects an element
+            carrylen = slicecontent.length
+
+        elif slicecontent.is_option or slicecontent.is_list:
+            lists = normalise_jagged(slicestarts, slicestops, slicecontent)
+            slicestarts, slicestops = lists.starts, lists.stops
+            slicecontent = lists.content
+
         if isinstance(slicecontent, ListOffsetArray):
-            outoffsets = Index64.empty(
-                slicestarts.length_() + 1,
-                self._backend.nplike,
+            outoffsets = self._getitem_jagged_descend(
+                slicestarts, slicestops, slicecontent
             )
-            assert (
-                outoffsets._nplike is self._backend.nplike
-                and slicestarts._nplike is self._backend.nplike
-                and slicestops._nplike is self._backend.nplike
-                and self._starts._nplike is self._backend.nplike
-                and self._stops._nplike is self._backend.nplike
-            )
-            error = kernels.awkward_ListArray_getitem_jagged_descend(
-                self._backend,
-                outoffsets._data,
-                slicestarts._data,
-                slicestops._data,
-                slicestarts.length_(),
-                self._starts._data,
-                self._stops._data,
-            )
-            if error is not None:
-                self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
 
             as_list_offset_array = self.to_ListOffsetArray64(False)
             next_content = as_list_offset_array._content[
@@ -541,22 +589,23 @@ cdef class ListArray(Content):
             )
 
         elif isinstance(slicecontent, NumpyArray):
-            _carrylen = Index64.empty(1, self._backend.nplike)
-            assert (
-                _carrylen._nplike is self._backend.nplike
-                and slicestarts._nplike is self._backend.nplike
-                and slicestops._nplike is self._backend.nplike
-            )
-            error = kernels.awkward_ListArray_getitem_jagged_carrylen(
-                self._backend,
-                _carrylen._data,
-                slicestarts._data,
-                slicestops._data,
-                slicestarts.length_(),
-            )
-            if error is not None:
-                self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
-            carrylen = self._backend.nplike.index_as_shape_item(_carrylen[0])
+            if carrylen is None:
+                _carrylen = Index64.empty(1, self._backend.nplike)
+                assert (
+                    _carrylen._nplike is self._backend.nplike
+                    and slicestarts._nplike is self._backend.nplike
+                    and slicestops._nplike is self._backend.nplike
+                )
+                error = kernels.awkward_ListArray_getitem_jagged_carrylen(
+                    self._backend,
+                    _carrylen._data,
+                    slicestarts._data,
+                    slicestops._data,
+                    slicestarts.length_(),
+                )
+                if error is not None:
+                    self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
+                carrylen = self._backend.nplike.index_as_shape_item(_carrylen[0])
 
             sliceindex = Index64(slicecontent._data)
             outoffsets = Index64.empty(
@@ -665,6 +714,7 @@ cdef class ListArray(Content):
                 slicecontent._content,
                 ListOffsetArray,
             ):
+                self._getitem_jagged_descend(slicestarts, slicestops, slicecontent)
                 # Generate ranges between starts and stops
                 as_list_offset_array = self.to_ListOffsetArray64(True)
                 nextcontent = as_list_offset_array._content._carry(nextcarry, True)
@@ -883,6 +933,12 @@ cdef class ListArray(Content):
 
         elif isinstance(head, Index64):
             lenstarts = self._starts.length_()
+            if "mask_length" in head.metadata:
+                self._maybe_mask_length_error(
+                    head.metadata["mask_length"],
+                    self.stops.data - self.starts.data,
+                    head.data,
+                )
 
             nexthead, nexttail = head_tail(tail)
             flathead = self._backend.nplike.reshape(
@@ -1292,8 +1348,8 @@ cdef class ListArray(Content):
 
     def _nbytes_part(self):
         return (
-            self.starts._nbytes_part()
-            + self.stops._nbytes_part()
+            self._starts._nbytes_part()
+            + self._stops._nbytes_part()
             + self.content._nbytes_part()
         )
 
@@ -1336,7 +1392,15 @@ cdef class ListArray(Content):
                 # TODO: Replace the kernel call with below code once typtracer supports '-'
                 # min_ = self._backend.nplike.min(self._stops._data - self._starts._data)
                 if min_ is not unknown_length and target < min_:
-                    return self
+                    if self._content.is_option:
+                        return self
+                    # the type must not depend on the lengths of the lists
+                    return ListArray(
+                        self._starts,
+                        self._stops,
+                        UnmaskedArray.simplified(self._content),
+                        parameters=self._parameters,
+                    )
                 else:
                     _tolength = Index64.empty(1, self._backend.nplike)
                     assert (
@@ -1483,12 +1547,10 @@ cdef class ListArray(Content):
         return self.to_ListOffsetArray64(False)._remove_structure(backend, options)
 
     def _drop_none(self) -> Content:
-        return self.to_ListOffsetArray64()._drop_none()
-
-    def _rebuild_without_nones(self, none_indexes, new_content):
-        return self.to_ListOffsetArray64()._rebuild_without_nones(
-            none_indexes, new_content
-        )
+        if self._content.dimension_optiontype:
+            return self.to_ListOffsetArray64()._drop_none()
+        else:
+            return self
 
     def _recursively_apply(
         self,
@@ -1600,7 +1662,7 @@ cdef class ListArray(Content):
         return (
             self._is_equal_to_generic(other, all_parameters)
             and self._starts.is_equal_to(other.starts, index_dtype, numpyarray)
-            and self._stops.is_equal_to(other.stops, index_dtype, numpyarray)
+            and self.stops.is_equal_to(other.stops, index_dtype, numpyarray)
             and self._content._is_equal_to(
                 other.content, index_dtype, numpyarray, all_parameters
             )

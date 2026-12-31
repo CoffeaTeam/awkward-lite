@@ -404,7 +404,7 @@ class ArrayModuleNumpyLike(NumpyLike[ArrayLikeT], metaclass=NominalMeta):
         j = None
         length_factor: ShapeItem = 1
         for i, item in enumerate(shape):
-            if item != -1:
+            if item is unknown_length or item != -1:
                 length_factor *= item
             elif j is not None:
                 raise ValueError("can only have one unknown dimension")

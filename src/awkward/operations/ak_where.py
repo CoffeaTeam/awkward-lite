@@ -34,6 +34,14 @@ def where(condition, *args, mergebool=True, highlevel=True, behavior=None, attrs
     for all `i`. The structure of `x` and `y` do not need to be the same; if
     they are incompatible types, the output will have #ak.type.UnionType.
 
+    A missing value (None) in `condition` gives None, and a missing value in `x`
+    or `y` gives None only where it is selected. If `condition` has lists, they
+    select the elements of the lists in `x` and `y`, and a missing list in `x` or
+    `y` is like a list of missing values. For example,
+
+        >>> ak.where([[True, True], [False, True], None], [[1, 2], None, [3]], 0)
+        <Array [[1, 2], [0, None], None] type='3 * option[var * ?int64]'>
+
     Args:
         condition: Array-like data (anything #ak.to_layout recognizes) of booleans.
         x: Optional array-like data (anything #ak.to_layout recognizes) with the same
@@ -115,6 +123,19 @@ def _numeric_leaf(obj, backend):
     return leaf
 
 
+def _without_option(obj):
+    """The content of an option-type ``obj`` that has no parameters, or else ``obj``."""
+    if (
+        isinstance(obj, ak.contents.Content)
+        and obj.is_option
+        and not isinstance(obj, ak.contents.UnmaskedArray)
+        and not obj.parameters
+    ):
+        return obj.content
+    else:
+        return obj
+
+
 def _repeat_string(obj, length, backend):
     """A string (or bytestring) array of ``length`` copies of ``obj``."""
     layout = ak.operations.to_layout(obj, string_policy="promote").to_backend(backend)
@@ -149,28 +170,50 @@ def _impl3(condition, x, y, mergebool, highlevel, behavior, attrs):
             # Two plain numeric buffers merge to a single buffer whose dtype is
             # exactly NumPy's promotion of the two, so `where` can do the whole
             # job without building (and immediately simplifying) a UnionArray.
-            x_leaf = _numeric_leaf(x, backend)
-            y_leaf = None if x_leaf is None else _numeric_leaf(y, backend)
+            # Missing values are selected in the same way, unless this loads virtual
+            # arrays, which the UnionArray does not.
+            x_content, y_content = _without_option(x), _without_option(y)
+            has_missing = x_content is not x or y_content is not y
+            x_leaf = _numeric_leaf(x_content, backend)
+            y_leaf = None if x_leaf is None else _numeric_leaf(y_content, backend)
             if (
                 x_leaf is not None
                 and y_leaf is not None
                 and ak._do.mergeable(x_leaf, y_leaf, mergebool=mergebool)
+                and not (
+                    has_missing
+                    and not (x_leaf.is_all_materialized and y_leaf.is_all_materialized)
+                )
             ):
+                x_missing = y_missing = backend.nplike.asarray(False)
+                if x_content is not x:
+                    x = x.to_ByteMaskedArray(valid_when=False)
+                    x_leaf = x.content[: x.length]
+                    x_missing = x.mask_as_bool(valid_when=False)
+                if y_content is not y:
+                    y = y.to_ByteMaskedArray(valid_when=False)
+                    y_leaf = y.content[: y.length]
+                    y_missing = y.mask_as_bool(valid_when=False)
                 # projecting gathers only the selected entries; the UnionArray path
                 # below would merge the whole content
                 if isinstance(x_leaf, ak.contents.IndexedArray):
                     x_leaf = x_leaf.project()
                 if isinstance(y_leaf, ak.contents.IndexedArray):
                     y_leaf = y_leaf.project()
-                return (
-                    ak.contents.NumpyArray(
-                        backend.nplike.where(npcondition, x_leaf.data, y_leaf.data),
-                        parameters=parameters_intersect(
-                            x_leaf._parameters, y_leaf._parameters
-                        ),
-                        backend=backend,
+                out = ak.contents.NumpyArray(
+                    backend.nplike.where(npcondition, x_leaf.data, y_leaf.data),
+                    parameters=parameters_intersect(
+                        x_leaf._parameters, y_leaf._parameters
                     ),
+                    backend=backend,
                 )
+                if has_missing:
+                    index = backend.nplike.arange(out.length, dtype=np.int64)
+                    index[backend.nplike.where(npcondition, x_missing, y_missing)] = -1
+                    out = ak.contents.IndexedOptionArray(
+                        ak.index.Index64(index, nplike=backend.nplike), out
+                    )
+                return (out,)
 
             tags = ak.index.Index8((npcondition == 0).view(np.int8))
             index = ak.index.Index64(

@@ -116,7 +116,7 @@ def test_integerindex_null_more_2():
         None,
         [None],
     ]
-    assert to_list(a[c]) == [[[1, None], None], [[4], None], None, [None]]
+    assert to_list(a[c]) == [[[1, None], None], [[3], None], None, [None]]
     assert a.to_typetracer()[c].form == a[c].form
 
 

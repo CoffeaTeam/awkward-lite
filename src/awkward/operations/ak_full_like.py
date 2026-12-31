@@ -202,7 +202,11 @@ def _impl(array, fill_value, highlevel, behavior, dtype, including_unknown, attr
                         nplike=nplike,
                     ),
                     ak.index.Index64(
-                        nplike.full(layout.length, len(asbytes), dtype=np.int64)
+                        nplike.full(
+                            layout.length,
+                            nplike.shape_item_as_index(asbytes.shape[0]),
+                            dtype=np.int64,
+                        )
                     ),
                     ak.contents.NumpyArray(
                         asbytes, parameters={"__array__": charlike_type}

@@ -125,8 +125,8 @@ def test_option_same_categories():
         False,
         True,
         True,
-        True,
-        False,
+        None,
+        None,
         False,
         False,
     ]
@@ -150,8 +150,8 @@ def test_option_different_categories():
         False,
         False,
         True,
-        False,
-        True,
+        None,
+        None,
         False,
         False,
     ]
@@ -172,8 +172,8 @@ def test_option_one_extra():
     array2 = ak.Array(categorical2)
     assert (array1 == array2).to_list() == [
         False,
-        True,
-        False,
+        None,
+        None,
         True,
         True,
         False,
@@ -197,8 +197,8 @@ def test_option_two_extra():
     array2 = ak.Array(categorical2)
     assert (array1 == array2).to_list() == [
         False,
-        True,
-        False,
+        None,
+        None,
         False,
         False,
         True,

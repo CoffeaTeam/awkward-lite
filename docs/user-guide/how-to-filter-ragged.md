@@ -277,7 +277,7 @@ NumPy, lacking a ragged array structure, has to flatten the result whereas Awkwa
 ```{code-cell} ipython3
 numbers[
     [[True, False, True, False],
-     [False],
-     [False, True, False]]
+     [False, False, False],
+     [False, True, False, False, False]]
 ]
 ```

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import awkward as ak
 from awkward._dispatch import high_level_function
 from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._regularize import is_integer
 
 __all__ = ("argcartesian",)
 
@@ -126,9 +127,11 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
             parameters = dict(parameters)
         parameters["__record__"] = with_name
 
+    # The local index ends at the level of a negative axis, which is its
+    # innermost level
     return ak.operations.cartesian(
         index_arrays,
-        axis=axis,
+        axis=-1 if is_integer(axis) and axis < 0 else axis,
         nested=nested,
         parameters=parameters,
         highlevel=highlevel,

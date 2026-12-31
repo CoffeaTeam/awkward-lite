@@ -498,7 +498,13 @@ def _type_is_enforceable(
 
     elif layout.is_list:
         if isinstance(type_, ak.types.RegularType):
-            return _type_is_enforceable(layout.content, type_.content)
+            content_is_enforceable, _ = _type_is_enforceable(
+                layout.content, type_.content
+            )
+            # Lists that aren't visible to the user can have any size
+            return _TypeEnforceableResult(
+                is_enforceable=content_is_enforceable, requires_packing=True
+            )
 
         elif isinstance(type_, ak.types.ListType):
             return _type_is_enforceable(layout.content, type_.content)
@@ -596,12 +602,17 @@ def _recurse_indexed_any(
 
     if content_enforceable.requires_packing:
         # To ensure that we can project out options, we need to know
-        # exactly what's visible to the user, so we'll project our contents
-        return _enforce_type(layout.project(), type_)
+        # exactly what's visible to the user, so we'll project our contents.
+        # Only the fields of a record that need it are projected
+        return _enforce_type(layout._push_inside_record_or_project(), type_)
     else:
         # If the types match, then we don't need to project, as only parameters
         # are changed (if at all)
-        return layout.copy(content=_enforce_type(layout.content, type_))
+        return ak.contents.IndexedArray.simplified(
+            layout.index,
+            _enforce_type(layout.content, type_),
+            parameters=layout._parameters,
+        )
 
 
 def _recurse_unknown_any(
@@ -1076,8 +1087,7 @@ def _recurse_list_any(
         content_enforceable = _type_is_enforceable(layout.content, type_.content)
         if content_enforceable.requires_packing:
             # Need to pack the content!
-            layout = layout.to_ListOffsetArray64(True)
-            layout = layout[: layout.offsets[-1]]
+            layout = layout.to_packed(recursive=False)
             return layout.copy(
                 content=_enforce_type(layout.content, type_.content),
                 parameters=type_._parameters,

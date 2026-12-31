@@ -112,6 +112,11 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
             ),
         )
 
+    # a value only counts if its partner and its weight are not missing
+    x_layout, y_layout, weight_layout = ak._broadcasting.broadcast_missing_values(
+        x_layout, y_layout, weight_layout
+    )
+
     x = ctx.wrap(ak._do.real_numbers_to_float64(x_layout))
     y = ctx.wrap(ak._do.real_numbers_to_float64(y_layout))
     if weight_layout is not None:

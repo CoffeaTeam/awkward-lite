@@ -138,6 +138,4 @@ def test_is_none_union():
 
     array = ak.concatenate([left, right], axis=2)
 
-    assert ak.is_none(array, axis=-1).tolist() == [
-        [[{"x": False, "y": True}, {"a": False, "b": True}]]
-    ]
+    assert ak.is_none(array, axis=-1).tolist() == [[[False, False]]]

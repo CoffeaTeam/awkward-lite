@@ -124,6 +124,12 @@ def apply_positional_corrections(
         )
 
 
+cdef object _nat_as_largest(NumpyArray array):
+    # NaT is the smallest integer, but it is not smaller than any other time. The
+    # subtraction makes it the largest one, and keeps the order of all others
+    return array._data.view(np.dtype(np.int64)) - 1
+
+
 class ArgMin(KernelReducer):
     name: Final = "argmin"
     preferred_dtype: Final = np.int64
@@ -147,6 +153,8 @@ class ArgMin(KernelReducer):
     ) -> NumpyArray:
         assert isinstance(array, NumpyArray)
         kernel_array_data = array._data.view(self._dtype_for_kernel(array.dtype))
+        if array.dtype.kind in "mM":
+            kernel_array_data = _nat_as_largest(array)
         result = array._backend.nplike.empty(outlength, dtype=np.int64)
         if array.dtype.kind == "c":
             assert offsets._nplike is array._backend.nplike
@@ -581,9 +589,12 @@ class Min(KernelReducer):
     def _identity_for(self, dtype: DTypeLike | None):
         dtype = np.dtype(dtype)
 
-        assert dtype.kind.upper() != "M", (
-            "datetime64/timedelta64 should be converted to int64 before reduction"
-        )
+        if dtype.kind in "mM":
+            # the kernels reduce the integers of the date-times
+            if self._initial is not None:
+                initial = numpy.asarray(self._initial, dtype=dtype)
+                return int(initial.view(np.dtype(np.int64)))
+            dtype = np.dtype(np.int64)
         if self._initial is None:
             if dtype == np.bool_:
                 return True
@@ -627,6 +638,12 @@ class Min(KernelReducer):
             return NumpyArray(result, parameters=None, backend=array._backend)
         else:
             kernel_array_data = array._data.view(self._dtype_for_kernel(array.dtype))
+            is_time = array.dtype.kind in "mM"
+            identity = self._identity_for(array.dtype)
+            if is_time:
+                kernel_array_data = _nat_as_largest(array)
+                if self._initial is not None:
+                    identity -= 1
             result = array._backend.nplike.empty(
                 self._length_for_kernel(array.dtype, outlength),
                 dtype=kernel_array_data.dtype,
@@ -652,9 +669,15 @@ class Min(KernelReducer):
                         kernel_array_data,
                         offsets._data,
                         outlength,
-                        self._identity_for(result.dtype),
+                        identity,
                     )
                 )
+            if is_time:
+                result = result + 1
+                if self._initial is None:
+                    # lists that have only NaT are different from empty lists
+                    is_empty = offsets._data[1:] == offsets._data[:-1]
+                    result[is_empty] = identity
             return NumpyArray(
                 result.view(array.dtype),
                 parameters=None,
@@ -691,6 +714,10 @@ class AxisNoneMin(Min):
                     nplike.isnan(data), self._identity_for(data.dtype), data
                 )
                 result_scalar = nplike.min(data, axis=None)
+            elif data.dtype.kind in "mM" and nplike.isnan(result_scalar):
+                data = data[nplike.logical_not(nplike.isnan(data))]
+                if data.size != 0:
+                    result_scalar = nplike.min(data, axis=None)
             if self.initial is not None:
                 initial_val = nplike.asarray(self.initial, dtype=data.dtype)
                 result_scalar = nplike.minimum(result_scalar, initial_val)
@@ -718,9 +745,12 @@ class Max(KernelReducer):
     def _identity_for(self, dtype: DTypeLike | None):
         dtype = np.dtype(dtype)
 
-        assert dtype.kind.upper() != "M", (
-            "datetime64/timedelta64 should be converted to int64 before reduction"
-        )
+        if dtype.kind in "mM":
+            # the kernels reduce the integers of the date-times
+            if self._initial is not None:
+                initial = numpy.asarray(self._initial, dtype=dtype)
+                return int(initial.view(np.dtype(np.int64)))
+            dtype = np.dtype(np.int64)
         if self._initial is None:
             if dtype == np.bool_:
                 return False
@@ -789,7 +819,7 @@ class Max(KernelReducer):
                         kernel_array_data,
                         offsets._data,
                         outlength,
-                        self._identity_for(result.dtype),
+                        self._identity_for(array.dtype),
                     )
                 )
             return NumpyArray(
@@ -828,6 +858,10 @@ class AxisNoneMax(Max):
                     nplike.isnan(data), self._identity_for(data.dtype), data
                 )
                 result_scalar = nplike.max(data, axis=None)
+            elif data.dtype.kind in "mM" and nplike.isnan(result_scalar):
+                data = data[nplike.logical_not(nplike.isnan(data))]
+                if data.size != 0:
+                    result_scalar = nplike.max(data, axis=None)
             if self.initial is not None:
                 initial_val = nplike.asarray(self.initial, dtype=data.dtype)
                 result_scalar = nplike.maximum(result_scalar, initial_val)

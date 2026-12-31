@@ -593,7 +593,7 @@ cdef class ListOffsetArray(Content):
             elif (
                 self._offsets.length_() is not unknown_length and self._offsets.length_() == 1
             ):
-                tooffsets = Index64([inneroffsets[0]])
+                tooffsets = Index64(inneroffsets.data[:1])
                 return (
                     offsets,
                     ListOffsetArray(tooffsets, flattened, parameters=self._parameters),
@@ -830,6 +830,11 @@ cdef class ListOffsetArray(Content):
         branch, depth = self.branch_depth
         nplike = self._backend.nplike
 
+        if self._offsets.dtype != np.dtype(np.int64):
+            return self.to_ListOffsetArray64(False)._argsort_next(
+                negaxis, starts, shifts, offsets, outlength, ascending, stable
+            )
+
         if (
             self.parameter("__array__") == "string"
             or self.parameter("__array__") == "bytestring"
@@ -872,11 +877,6 @@ cdef class ListOffsetArray(Content):
                 return NumpyArray(
                     nextcarry._data, parameters=None, backend=self._backend
                 )
-
-        if self._offsets.dtype != np.dtype(np.int64):
-            return self.to_ListOffsetArray64(False)._argsort_next(
-                negaxis, starts, shifts, offsets, outlength, ascending, stable
-            )
 
         if not branch and (negaxis == depth):
             if (
@@ -987,6 +987,11 @@ cdef class ListOffsetArray(Content):
 
         nplike = self._backend.nplike
 
+        if self._offsets.dtype != np.dtype(np.int64):
+            return self.to_ListOffsetArray64(False)._sort_next(
+                negaxis, starts, offsets, outlength, ascending, stable
+            )
+
         if (
             self.parameter("__array__") == "string"
             or self.parameter("__array__") == "bytestring"
@@ -1021,11 +1026,6 @@ cdef class ListOffsetArray(Content):
                     )
                 )
                 return self._carry(nextcarry, False)
-
-        if self._offsets.dtype != np.dtype(np.int64):
-            return self.to_ListOffsetArray64(False)._sort_next(
-                negaxis, starts, offsets, outlength, ascending, stable
-            )
 
         if not branch and (negaxis == depth):
             if (
@@ -1679,7 +1679,9 @@ cdef class ListOffsetArray(Content):
                 [
                     ak._connect.pyarrow.to_validbits(validbytes),
                     pyarrow.py_buffer(npoffsets),
-                    pyarrow.py_buffer(*maybe_materialize(akcontent._raw(numpy))),
+                    pyarrow.py_buffer(
+                        *maybe_materialize(akcontent.to_contiguous()._raw(numpy))
+                    ),
                 ],
             )
 
@@ -1816,10 +1818,10 @@ cdef class ListOffsetArray(Content):
                 return contents
 
     def _drop_none(self) -> Content:
-        if self._content.is_option:
-            _, _, none_indexes = self._content._nextcarry_outindex()
-            new_content = self._content._drop_none()
-            return self._rebuild_without_nones(none_indexes, new_content)
+        if self._content.dimension_optiontype:
+            next = self.to_ListOffsetArray64(True)
+            none_indexes, new_content = next._content._drop_none_outindex()
+            return next._rebuild_without_nones(none_indexes, new_content)
         else:
             return self
 
@@ -1844,7 +1846,7 @@ cdef class ListOffsetArray(Content):
                 none_indexes.length,
             )
         )
-        return ListOffsetArray(new_offsets, new_content)
+        return ListOffsetArray(new_offsets, new_content, parameters=self._parameters)
 
     def _recursively_apply(
         self,

@@ -7,7 +7,7 @@ from awkward.contents.emptyarray cimport EmptyArray
 from awkward.index cimport Index64
 
 import copy
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from numbers import Integral
 
 import awkward as ak
@@ -147,6 +147,10 @@ def combinations(
 
 
 def is_unique(layout, axis: Integral | None = None) -> bool:
+    if not (axis == -1 or axis is None):
+        raise AxisError(
+            f"is_unique expects axis 'None' or '-1', got axis={axis} that is not supported yet"
+        )
     negaxis = axis if axis is None else -axis
     starts = Index64.zeros(1, nplike=layout._backend.nplike)
     offsets = Index64([0, layout.length], nplike=layout.backend.nplike)
@@ -263,6 +267,99 @@ def num(layout, axis):
     return layout._num(axis, 0)
 
 
+def any_node(layout: Content, predicate: Callable[[Content], bool]) -> bool:
+    """True if `predicate` is true for the layout or for one of its contents"""
+    if predicate(layout):
+        return True
+    elif layout.is_union or layout.is_record:
+        return any(any_node(x, predicate) for x in layout.contents)
+    elif layout.is_numpy or layout.is_unknown:
+        return False
+    else:
+        return any_node(layout.content, predicate)
+
+
+def recursively_apply_to_visible(
+    layout: Content, action: ActionType, applies_to: Callable[[Content], bool]
+) -> Content:
+    """
+    Args:
+        layout: layout to recurse into
+        action: function to apply, see #ak._do.recursively_apply
+        applies_to: whether `action` replaces a layout, without its contents
+
+    Like #ak._do.recursively_apply, for an `action` that raises ValueError for some
+    values. It only raises if these values are visible to the user, and not if a
+    missing value or an index hides them.
+    """
+    # Usually, no hidden value is a problem. This does not load virtual arrays that
+    # the action does not need, and it does not copy.
+    try:
+        return recursively_apply(layout, action)
+    except AxisError:
+        raise
+    except ValueError:
+        pass
+
+    def visible_action(
+        layout, depth, depth_context, lateral_context, options, **kwargs
+    ):
+        if not any_node(layout, applies_to):
+            return layout._recursively_apply(
+                action, depth, copy.copy(depth_context), lateral_context, options
+            )
+
+        def descend(content):
+            return content._recursively_apply(
+                visible_action,
+                depth,
+                copy.copy(depth_context),
+                lateral_context,
+                options,
+            )
+
+        if layout.is_union:
+            packed = layout.to_packed(recursive=False)
+            return ak.contents.UnionArray.simplified(
+                packed.tags,
+                packed.index,
+                [descend(x) for x in packed.contents],
+                parameters=packed.parameters,
+            )
+        elif layout.is_indexed and layout.parameter("__array__") == "categorical":
+            nplike = layout.backend.nplike
+            index = layout.index.data
+            visible = nplike.unique_values(index[index >= 0])
+            nextindex = nplike.searchsorted(visible, index, side="left")
+            nextindex[index < 0] = -1
+            return layout.copy(
+                index=ak.index.Index64(nextindex),
+                content=descend(layout.content._carry(ak.index.Index(visible), False)),
+            )
+        elif layout.is_option:
+            _, nextcarry, outindex = layout._nextcarry_outindex()
+            return ak.contents.IndexedOptionArray.simplified(
+                outindex,
+                descend(layout.content._carry(nextcarry, True)),
+                parameters=layout.parameters,
+            )
+        elif layout.is_indexed:
+            return descend(layout._push_inside_record_or_project())
+        elif isinstance(layout, ak.contents.ListArray):
+            return descend(layout.to_packed(recursive=False))
+        else:
+            return action(
+                layout,
+                depth=depth,
+                depth_context=depth_context,
+                lateral_context=lateral_context,
+                options=options,
+                **kwargs,
+            )
+
+    return recursively_apply(layout, visible_action)
+
+
 def mergeable(
     one: Content | form.Form,
     two: Content | form.Form,
@@ -280,6 +377,42 @@ def mergeable(
 def mergemany(contents: list[Content]) -> Content:
     assert len(contents) != 0
     return contents[0]._mergemany(contents[1:])
+
+
+def merge_leaves(contents: list[Content]) -> Content:
+    """
+    Merge the leaves of an array into a single flat array. Numbers and dates merge if
+    NumPy can concatenate them, everything else if it is #mergeable.
+    """
+    if len(contents) == 1:
+        return contents[0]
+    # an unknown type merges with anything so it cannot be the reference
+    known = [
+        x
+        for x in contents
+        if not (x.is_unknown or (x.is_option and x.content.is_unknown))
+    ]
+    leaves = [x.content if x.is_option else x for x in known]
+    nplike = contents[0].backend.nplike
+    dtypes = [leaves[0].dtype] if leaves and leaves[0].is_numpy else []
+    for leaf, content in zip(leaves[1:], known[1:], strict=True):
+        if dtypes and leaf.is_numpy:
+            if leaf.dtype in dtypes:
+                continue
+            dtypes.append(leaf.dtype)
+            try:
+                nplike.concat([nplike.empty(0, dtype=x) for x in dtypes])
+                can_merge = True
+            except (TypeError, OverflowError):
+                can_merge = False
+        else:
+            can_merge = mergeable(leaves[0], leaf)
+        if not can_merge:
+            raise ValueError(
+                f"cannot merge types {known[0].form.type} and {content.form.type} "
+                "into a single flat array"
+            )
+    return mergemany(contents)
 
 
 def reduce(

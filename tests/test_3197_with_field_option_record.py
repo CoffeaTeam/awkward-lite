@@ -97,6 +97,17 @@ def test_missing_regular_lists_of_the_new_field():
     ]
 
 
+def test_missing_regular_lists_can_have_another_size():
+    array = ak.Array([[{"x": 1}], [{"x": 2}, {"x": 3}], []])
+    what = ak.mask(ak.Array(np.array([[5, 6], [7, 8], [9, 0]])), [False, True, False])
+    result = ak.with_field(array, what, "z")
+    assert result.to_list() == [
+        [{"x": 1, "z": None}],
+        [{"x": 2, "z": 7}, {"x": 3, "z": 8}],
+        [],
+    ]
+
+
 def test_missing_records_stay_missing():
     array = ak.Array([[{"x": 1}, None], None, []])
     result = ak.with_field(array, ak.Array([[None, 5], [6], None]), "z")

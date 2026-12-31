@@ -144,6 +144,15 @@ def test_condition_depth():
         assert result.tolist() == [[1, 2], [12, 13]]
 
 
+def test_missing_lists_of_categorical_strings():
+    pytest.importorskip("pyarrow")
+    strings = ak.str.to_categorical(ak.Array(["a", "b", "a"]))
+    x = ak.mask(ak.unflatten(strings, [2, 1]), [True, False])
+    condition = ak.Array([[True, False], [True]])
+    assert ak.where(condition, x, x).to_list() == [["a", "b"], [None]]
+    assert ak.where(condition, x, "c").to_list() == [["a", "c"], [None]]
+
+
 @pytest.mark.parametrize("dtype", [np.int64, np.float32, np.bool_])
 @pytest.mark.parametrize("kind", ["indexed", "byte", "bit", "empty", "unmasked"])
 def test_numbers_with_missing_values(kind, dtype):

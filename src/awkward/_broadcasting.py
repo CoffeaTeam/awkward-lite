@@ -1053,15 +1053,25 @@ def apply_step(
         """
         nplike = backend.nplike
 
-        lists = inputs[i].content
+        option = inputs[i]
+        lists = option.content
         if lists.is_numpy:
             lists = lists.to_RegularArray()
+        if (
+            options["function_name"] == "ak.where"
+            and lists.content.is_indexed
+            and not lists.content.is_option
+            and lists.content.parameter("__array__") == "categorical"
+        ):
+            # categorical arrays of option-type cannot be merged
+            lists = lists.copy(content=lists.content.project())
+        option = option.copy(content=lists)
 
-        if isinstance(inputs[i], UnmaskedArray):
+        if isinstance(option, UnmaskedArray):
             lists = lists.copy(content=UnmaskedArray.simplified(lists.content))
-        elif lists.is_regular:
+        elif lists.is_regular and main.is_regular:
             size = nplike.shape_item_as_index(lists.size)
-            index = inputs[i].to_IndexedOptionArray64().index.data
+            index = option.to_IndexedOptionArray64().index.data
             index = nplike.repeat(index, size)
             local = nplike.arange(index.shape[0], dtype=np.int64) % size
             nextindex = index * size + local
@@ -1069,14 +1079,14 @@ def apply_step(
             lists = RegularArray(
                 IndexedOptionArray.simplified(Index64(nextindex), lists.content),
                 lists.size,
-                inputs[i].length,
+                option.length,
                 parameters=lists._parameters,
             )
         else:
-            is_missing = inputs[i].mask_as_bool(valid_when=False)
+            is_missing = option.mask_as_bool(valid_when=False)
             missing = nplike.nonzero(is_missing)[0]
             valid = nplike.nonzero(nplike.logical_not(is_missing))[0]
-            lists = inputs[i].project()
+            lists = option.project()
 
             # The lists of missing values are after the end of the content
             size = nplike.shape_item_as_index(lists.content.length)

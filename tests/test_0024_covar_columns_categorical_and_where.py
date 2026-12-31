@@ -32,8 +32,12 @@ def test_covar_and_corr_of_lists_with_different_lengths(weighted, mask_identity)
                 expected[0, 1] / np.sqrt(expected[0, 0] * expected[1, 1])
             )
 
-    assert ak.covar(x, x, axis=0).to_list() == pytest.approx(ak.var(x, axis=0).to_list())
-    assert ak.covar(x, y, axis=0, keepdims=True, **kwargs).to_list() == [covar.to_list()]
+    assert ak.covar(x, x, axis=0).to_list() == pytest.approx(
+        ak.var(x, axis=0).to_list()
+    )
+    assert ak.covar(x, y, axis=0, keepdims=True, **kwargs).to_list() == [
+        covar.to_list()
+    ]
     # another level of lists
     nested = [ak.unflatten(array, [2, 3], axis=0) for array in (x, y)]
     for function in (ak.covar, ak.corr):
@@ -74,7 +78,10 @@ def test_strings_and_categoricals(values):
 
 def test_virtual_where():
     where = VirtualNDArray(
-        Numpy.instance(), (3,), np.dtype(np.bool_), lambda: np.array([True, False, True])
+        Numpy.instance(),
+        (3,),
+        np.dtype(np.bool_),
+        lambda: np.array([True, False, True]),
     )
     result = np.add(np.arange(3.0), 1, out=np.zeros(3), where=where)
     assert result.tolist() == [1, 0, 3]

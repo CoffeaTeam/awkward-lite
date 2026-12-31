@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 cimport awkward._cpp.kernels as kernels
-from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._meta.meta cimport (
+    IS_INDEXED,
+    IS_OPTION,
+    IS_UNION,
+    Meta,
+    contents_to_visit,
+)
 from awkward._slicing cimport NO_HEAD, head_tail
 from awkward.contents.bitmaskedarray cimport BitMaskedArray
 from awkward.contents.bytemaskedarray cimport ByteMaskedArray
@@ -1069,7 +1075,7 @@ cdef class IndexedArray(Content):
             return RecordArray(
                 contents=[
                     IndexedArray.simplified(self._index, c)
-                    for c in self.content.contents
+                    for c in contents_to_visit(self._content)
                 ],
                 fields=self.content._fields,
                 length=self.length_(),

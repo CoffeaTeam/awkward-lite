@@ -246,7 +246,7 @@ cdef class RecordForm(Form):
 
         # Duplicate fields: a field name selects its first occurrence, so fields
         # with the same name are compared in order.
-        self_by_field = contents_by_field(self.fields, self._contents)
+        self_by_field = contents_by_field(self.fields, contents_to_visit(self))
         other_by_field = contents_by_field(other.fields, other._contents)
         if self_by_field.keys() != other_by_field.keys():
             return False

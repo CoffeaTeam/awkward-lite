@@ -266,6 +266,16 @@ def records_that_contain(make):
         *(
             lambda x, f=f: f(x) if isinstance(x, ak.contents.Content) else None
             for f in (
+                list,
+                ak.ravel,
+                lambda x: ak.isclose(
+                    *[
+                        ak.contents.IndexedArray.simplified(
+                            ak.index.Index64([0, 1, 2]), x
+                        )
+                    ]
+                    * 2
+                ),
                 lambda x: x.to_list(),
                 lambda x: x.to_packed(),
                 lambda x: x.to_typetracer(),
@@ -304,6 +314,13 @@ def test_layouts_that_contain_themselves(function):
     for x in changed:
         function(x)
     assert [x.minmax_depth for x in changed] == [(4, 4), (1, 4), (4, 4), (1, 4)]
+
+
+def test_form_with_duplicate_fields_that_contains_itself():
+    form = ak.forms.RecordForm([ak.forms.NumpyForm("int64")] * 2, ["x", "x"])
+    form.contents[1] = form
+    with pytest.raises(RecursionError, match="nested more than 400 levels"):
+        form == form  # noqa: B015
 
 
 def test_generator_that_needs_its_own_array():

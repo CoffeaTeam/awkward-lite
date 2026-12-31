@@ -601,7 +601,7 @@ cdef class UnionArray(Content):
         if self._backend.known_data and not 0 <= where < self.length_():
             raise ak._errors.index_error(self, where)
         tag, index = self._tags[where], self._index[where]
-        return self._contents[tag]._getitem_at(index)
+        return contents_to_visit(self)[tag]._getitem_at(index)
 
     cpdef Content _getitem_range(self, object start, object stop):
         if not self._backend.known_data:
@@ -1577,9 +1577,10 @@ cdef class UnionArray(Content):
             return out
 
         # backends with concrete data
+        contents = contents_to_visit(self)
         for i in range(self._tags.length_()):
             content = (
-                self._contents[self._tags[i]]
+                contents[self._tags[i]]
                 ._carry(Index(self._index._data[i]), False)
                 ._remove_structure(backend, options)
             )

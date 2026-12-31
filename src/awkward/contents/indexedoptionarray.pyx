@@ -739,6 +739,11 @@ cdef class IndexedOptionArray(Content):
         else:
             parameters = self._parameters
 
+        # Categoricals may only survive if all contents are categorical
+        if parameters is not None and parameters.get("__array__") == "categorical":
+            parameters = {**parameters}
+            del parameters["__array__"]
+
         return IndexedOptionArray.simplified(
             index, content, parameters=parameters
         )

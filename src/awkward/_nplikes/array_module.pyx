@@ -323,6 +323,9 @@ class ArrayModuleNumpyLike(NumpyLike[ArrayLikeT], metaclass=NominalMeta):
         args = list(maybe_materialize(*args))
         if kwargs and "out" in kwargs:
             kwargs = {**kwargs, "out": maybe_materialize(*kwargs["out"])}
+        if kwargs and "where" in kwargs:
+            (where,) = maybe_materialize(kwargs["where"])
+            kwargs = {**kwargs, "where": where}
 
         if hasattr(ufunc, "resolve_dtypes"):
             return self._apply_ufunc_nep_50(ufunc, method, args, kwargs)

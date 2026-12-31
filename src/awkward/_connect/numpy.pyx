@@ -289,7 +289,7 @@ def _array_ufunc_categorical(
         and isinstance(inputs[1], Content)
         and inputs[1].is_indexed
         and inputs[1].parameter("__array__") == "categorical"
-        and inputs[0].backend.nplike.known_data
+        and inputs[0].backend.known_data
     ):
         assert method == "__call__"
         one, two = inputs

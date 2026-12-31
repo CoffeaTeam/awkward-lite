@@ -745,7 +745,7 @@ cdef class UnionArray(Content):
             else:
                 outindex = Index64(nplike.arange(content.length, dtype=np.int64))
             outindexes.append(
-                ak.contents.NumpyArray(outindex.data, backend=self._backend)
+                NumpyArray(outindex.data, backend=self._backend)
             )
             contents.append(content)
         outindex = UnionArray.simplified(self._tags, self._index, outindexes).data
@@ -952,7 +952,7 @@ cdef class UnionArray(Content):
                 offsets, flattened = self._contents[i]._offsets_and_flattened(
                     axis, depth
                 )
-                if self._backend.nplike.known_data:
+                if self._backend.known_data:
                     offsetsraws[i] = offsets.ptr
                 keep_offsets.append(offsets)
                 contents.append(flattened)
@@ -967,21 +967,21 @@ cdef class UnionArray(Content):
                 )
 
             has_offsets = any(has_offsets)
-            if has_offsets and not self._backend.nplike.known_data:
+            if has_offsets and not self._backend.known_data:
                 # The output length depends on tags, indices, and child offsets.
                 # Record those dependencies without constructing device/host pointers.
                 self._touch_data(recursive=False)
                 for offsets in keep_offsets:
                     offsets._touch_data()
                 return (
-                    ak.index.Index64.empty(
-                        self._tags.length + 1, nplike=self._backend.nplike
+                    Index64.empty(
+                        self._tags.length_() + 1, nplike=self._backend.nplike
                     ),
                     UnionArray(
-                        ak.index.Index8.empty(
+                        Index8.empty(
                             unknown_length, nplike=self._backend.nplike
                         ),
-                        ak.index.Index64.empty(
+                        Index64.empty(
                             unknown_length, nplike=self._backend.nplike
                         ),
                         contents,

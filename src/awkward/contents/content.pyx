@@ -745,7 +745,7 @@ cdef class Content(Meta):
             elif np.issubdtype(where.dtype, np.bool_):
                 if len(where.data.shape) == 1:
                     self._maybe_mask_length_error(
-                        data_as_index.shape[0], self.length, data_as_index
+                        data_as_index.shape[0], self.length_(), data_as_index
                     )
                     where = self._backend.nplike.nonzero(data_as_index)[0]
                     carry = Index64(where, nplike=self._backend.nplike)
@@ -1098,7 +1098,7 @@ cdef class Content(Meta):
         # The node only needs them to be long enough, if their length is the target.
         for content in self._contents:
             posaxis = maybe_posaxis(content, axis, depth)
-            length = self.length if self.is_record else content.length
+            length = self.length_() if self.is_record else content.length
             if (
                 posaxis is not None
                 and posaxis + 1 == depth

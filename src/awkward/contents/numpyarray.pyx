@@ -486,25 +486,28 @@ cdef class NumpyArray(Content):
         # NumPy would see only the positions of a boolean array and only the items of an
         # array with several dimensions, and it has no lists or missing values.
         if self._data.ndim > 1 and any(
-            isinstance(x, Content)
-            or (
-                isinstance(x, Index)
-                and (
-                    "mask_length" in x.metadata or len(x.metadata.get("shape", ())) > 1
+            [
+                isinstance(x, Content)
+                or (
+                    isinstance(x, Index)
+                    and (
+                        "mask_length" in x.metadata
+                        or len(x.metadata.get("shape", ())) > 1
+                    )
                 )
-            )
-            for x in (head, *tail)
+                for x in (head, *tail)
+            ]
         ):
             return self.to_RegularArray()._getitem_next(head, tail, advanced)
 
         # The first array has made one row for each of its items, so the other arrays
         # give one item for each row.
         if advanced is not None:
-            rows = self._backend.nplike.arange(self.length, dtype=np.int64)
-            head, *tail = (
+            rows = self._backend.nplike.arange(self.length_(), dtype=np.int64)
+            head, *tail = [
                 Index64(x.data[advanced.data]) if isinstance(x, Index) else x
                 for x in (head, *tail)
-            )
+            ]
 
         # Pass the raw buffers of any Index in the tail, not the Index itself:
         # indexing with an Index goes through __array_interface__ (see #2749).

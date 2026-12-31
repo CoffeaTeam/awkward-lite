@@ -545,7 +545,7 @@ cdef class UnmaskedArray(Content):
     def _drop_none(self) -> Content:
         return self.content
 
-    def _drop_none_outindex(self) -> tuple[ak.index.Index64, Content]:
+    def _drop_none_outindex(self) -> tuple[Index64, Content]:
         _, _, outindex = self._nextcarry_outindex()
         return outindex, self._content
 

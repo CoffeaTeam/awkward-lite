@@ -747,7 +747,7 @@ cdef class RecordArray(LazyLengthContent):
             next = RecordArray(
                 contents,
                 self._fields,
-                self.length,
+                self.length_(),
                 parameters=parameters,
                 backend=self._backend,
             )

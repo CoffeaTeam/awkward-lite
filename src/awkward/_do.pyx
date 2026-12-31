@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from awkward.contents.content cimport Content
 from awkward.contents.emptyarray cimport EmptyArray
-from awkward.index cimport Index64
+from awkward.index cimport Index, Index64
 
 import copy
 from collections.abc import Callable, Mapping, MutableMapping
@@ -272,7 +272,7 @@ def any_node(layout: Content, predicate: Callable[[Content], bool]) -> bool:
     if predicate(layout):
         return True
     elif layout.is_union or layout.is_record:
-        return any(any_node(x, predicate) for x in layout.contents)
+        return any([any_node(x, predicate) for x in layout.contents])
     elif layout.is_numpy or layout.is_unknown:
         return False
     else:
@@ -333,8 +333,8 @@ def recursively_apply_to_visible(
             nextindex = nplike.searchsorted(visible, index, side="left")
             nextindex[index < 0] = -1
             return layout.copy(
-                index=ak.index.Index64(nextindex),
-                content=descend(layout.content._carry(ak.index.Index(visible), False)),
+                index=Index64(nextindex),
+                content=descend(layout.content._carry(Index(visible), False)),
             )
         elif layout.is_option:
             _, nextcarry, outindex = layout._nextcarry_outindex()

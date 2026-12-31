@@ -50,6 +50,8 @@ cdef class Meta:
     ) except -1
 
 
+cdef int check_nesting_again(Meta node, int depth) except -1
+cdef list contents_to_visit(Meta self)
 cdef Py_ssize_t field_to_index(Meta self, object field) except -1
 cdef object index_to_field(Meta self, object index)
 cdef bint has_field(Meta self, object field) except -1

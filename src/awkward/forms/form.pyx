@@ -5,7 +5,7 @@ from __future__ import annotations
 cimport cython
 
 from awkward._extension_types cimport MAX_NESTING
-from awkward._meta.meta cimport Meta
+from awkward._meta.meta cimport Meta, check_nesting_again
 
 import itertools
 import json
@@ -593,6 +593,7 @@ cdef class Form(Meta):
                 backend=numpy_backend, highlevel=highlevel, behavior=behavior
             ).to_typetracer()
 
+        check_nesting_again(self, 0)
         container = {}
 
         def prepare(form, length):

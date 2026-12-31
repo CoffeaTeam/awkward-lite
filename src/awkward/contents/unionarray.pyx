@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 cimport awkward._cpp.kernels as kernels
-from awkward._meta.meta cimport IS_UNION
+from awkward._meta.meta cimport IS_UNION, contents_to_visit
 from awkward._slicing cimport NO_HEAD
 from awkward.contents.content cimport Content, copy_context
 from awkward.contents.emptyarray cimport EmptyArray
@@ -1747,7 +1747,7 @@ cdef class UnionArray(Content):
         return (
             self._tags.is_all_materialized
             and self._index.is_all_materialized
-            and all(content.is_all_materialized for content in self._contents)
+            and all([x.is_all_materialized for x in contents_to_visit(self)])
         )
 
     @property
@@ -1755,7 +1755,7 @@ cdef class UnionArray(Content):
         return (
             self._tags.is_any_materialized
             or self._index.is_any_materialized
-            or any(content.is_any_materialized for content in self._contents)
+            or any([x.is_any_materialized for x in contents_to_visit(self)])
         )
 
     def _is_equal_to(

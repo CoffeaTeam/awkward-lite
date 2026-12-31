@@ -643,7 +643,9 @@ class Min(KernelReducer):
             if is_time:
                 kernel_array_data = _nat_as_largest(array)
                 if self._initial is not None:
-                    identity -= 1
+                    # NaT, the smallest integer, becomes the largest one here, too
+                    limits = np.iinfo(np.int64)
+                    identity = limits.max if identity == limits.min else identity - 1
             result = array._backend.nplike.empty(
                 self._length_for_kernel(array.dtype, outlength),
                 dtype=kernel_array_data.dtype,

@@ -218,6 +218,56 @@ def test_what_becomes_a_layout_or_form_has_at_most_400_levels():
 
 @pytest.mark.thread_unsafe(reason="starts its own thread")
 @pytest.mark.skipif(sys.platform == "emscripten", reason="cannot start threads")
+def records_that_contain(make):
+    """A record and a union whose list of contents was changed later"""
+    numbers = ak.contents.NumpyArray(np.arange(3))
+    record = ak.contents.RecordArray([numbers], ["x"])
+    form = record.form.copy()
+    form.contents[0] = make(form)
+    record.contents[0] = make(record)
+    union = ak.contents.UnionArray(
+        ak.index.Index8([0, 1, 0]),
+        ak.index.Index64([0, 1, 2]),
+        [numbers, ak.contents.RecordArray([numbers], ["x"])],
+    )
+    union.contents[1] = make(union)
+    return record, union, form
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        lambda x: x.minmax_depth,
+        lambda x: x.branch_depth,
+        lambda x: x.purelist_depth,
+        lambda x: x.purelist_isregular,
+        lambda x: x.purelist_parameter("y"),
+        lambda x: x.fields,
+        lambda x: x.is_tuple,
+        lambda x: x.dimension_optiontype,
+        lambda x: x._mergeable_next(x, True, "same_kind"),
+        lambda x: getattr(x, "form", x).type,
+        lambda x: getattr(x, "form", x).length_one_array(),
+        lambda x: getattr(x, "is_all_materialized", None),
+        lambda x: getattr(x, "is_any_materialized", None),
+    ],
+)
+def test_layouts_that_contain_themselves(function):
+    for x in records_that_contain(lambda x: x):
+        try:
+            function(x)
+        except RecursionError:
+            pass
+
+    # nothing is wrong if the new contents are only deeper than the old ones
+    lists = ak.contents.NumpyArray(np.zeros((3, 1, 1, 1))).to_RegularArray()
+    record, union, form = records_that_contain(
+        lambda x: lists if isinstance(x, ak.contents.Content) else lists.form
+    )
+    function(record), function(union), function(form)
+    assert record.minmax_depth == form.minmax_depth == (4, 4)
+
+
 def test_nested_layouts_fit_into_a_small_stack():
     # Python 3.13 has a fixed limit of 1000 calls in C there
     few_calls = sys.version_info[:2] == (3, 13) and platform.machine() == "ARM64"

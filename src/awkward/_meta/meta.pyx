@@ -34,6 +34,32 @@ cdef object remember(Meta self, str key, object value):
     return self._cache.setdefault(key, value)
 
 
+cdef int check_nesting_again(Meta node, int depth) except -1:
+    if depth > MAX_NESTING:
+        raise RecursionError(
+            f"{type(node).__name__} is nested more than {MAX_NESTING} levels deep"
+        )
+    if node.flags & (IS_RECORD | IS_UNION):
+        for content in node.contents_():
+            check_nesting_again(<Meta?>content, depth + 1)
+    elif node.flags & (IS_LIST | IS_INDEXED | IS_OPTION):
+        check_nesting_again(node.content_(), depth + 1)
+    return 0
+
+
+cdef list contents_to_visit(Meta self):
+    """
+    The contents, for functions that call themselves for each of them. That needs a limit,
+    which is checked when a node is made, but its list of contents can be changed later.
+    """
+    cdef list contents = self.contents_()
+    for content in contents:
+        if (<Meta?>content).nesting >= self.nesting:
+            check_nesting_again(self, 0)
+            break
+    return contents
+
+
 cdef class Meta:
     """
     The structure that a layout (Content) and its Form have in common, and what can
@@ -141,7 +167,7 @@ cdef class Meta:
                     return self._parameters[key]
 
         if self.flags & IS_UNION:
-            contents = self.contents_()
+            contents = contents_to_visit(self)
             for key in keys:
                 out = (<Meta?>contents[0]).purelist_parameters_((key,))
                 for content in contents[1:]:
@@ -194,7 +220,7 @@ cdef class Meta:
         if self.flags & (IS_NUMPY | IS_UNKNOWN | IS_RECORD):
             return True
         elif self.flags & IS_UNION:
-            for content in self.contents_():
+            for content in contents_to_visit(self):
                 if not (<Meta?>content).purelist_isregular_():
                     return False
             return True
@@ -218,7 +244,7 @@ cdef class Meta:
         elif self.flags & (IS_UNKNOWN | IS_RECORD):
             return 1
         elif self.flags & IS_UNION:
-            contents = self.contents_()
+            contents = contents_to_visit(self)
             assert len(contents) != 0
             out = (<Meta?>contents[0]).purelist_depth_()
             for content in contents[1:]:
@@ -256,7 +282,7 @@ cdef class Meta:
             out = cached(self, "minmax_depth")
             if out is not None:
                 return out
-            contents = self.contents_()
+            contents = contents_to_visit(self)
             if len(contents) == 0:
                 return (1, 1) if self.flags & IS_RECORD else (0, 0)
             mindepth, maxdepth = (<Meta?>contents[0]).minmax_depth_()
@@ -288,7 +314,7 @@ cdef class Meta:
             out = cached(self, "branch_depth")
             if out is not None:
                 return out
-            contents = self.contents_()
+            contents = contents_to_visit(self)
             if len(contents) == 0:
                 return (False, 1)
             any_branch = False
@@ -327,7 +353,7 @@ cdef class Meta:
             out = cached(self, "fields")
             if out is not None:
                 return out
-            contents = self.contents_()
+            contents = contents_to_visit(self)
             field_counts = Counter(
                 [f for c in contents for f in (<Meta?>c).fields_()]
             )
@@ -347,7 +373,7 @@ cdef class Meta:
         elif self.flags & (IS_NUMPY | IS_UNKNOWN):
             return False
         elif self.flags & IS_UNION:
-            contents = self.contents_()
+            contents = contents_to_visit(self)
             for content in contents:
                 if not (<Meta?>content).is_tuple_():
                     return False
@@ -364,7 +390,7 @@ cdef class Meta:
         if self.flags & IS_OPTION:
             return True
         elif self.flags & IS_UNION:
-            for content in self.contents_():
+            for content in contents_to_visit(self):
                 if content.dimension_optiontype:
                     return True
         return False
@@ -498,7 +524,8 @@ cdef bint mergeable_record(
     if not other.flags & IS_RECORD:
         return False
     cdef list left_fields = self.field_list(), right_fields = other.field_list()
-    cdef list left_contents = self.contents_(), right_contents = other.contents_()
+    cdef list left_contents = contents_to_visit(self)
+    cdef list right_contents = contents_to_visit(other)
     if left_fields is None:
         if right_fields is not None or len(left_contents) != len(right_contents):
             return False

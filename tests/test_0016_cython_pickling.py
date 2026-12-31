@@ -214,3 +214,23 @@ def test_contexts():
     context = ak._layout.HighLevelContext(behavior={"a": 1}, attrs={"b": 2}).finalize()
     for out in (copy.copy(context), copy.deepcopy(context), *round_trips(context)):
         assert (out.behavior, out.attrs) == ({"a": 1}, {"b": 2})
+
+
+@pytest.mark.parametrize("protocol", [0, 2, 5])
+def test_typetracers_of_virtual_arrays(protocol):
+    for array in (
+        ak.Array([[{"x": 1}], []]),
+        ak.to_regular(ak.Array([[1, 2], [3, 4]])),
+        ak.Array(
+            ak.mask(ak.Array([1, 2]), [True, False]).layout.to_BitMaskedArray(
+                True, True
+            )
+        ),
+    ):
+        form, length, container = ak.to_buffers(array)
+        lazy = {k: lambda v=v: v for k, v in container.items()}
+        virtual = ak.from_buffers(form, length, lazy, highlevel=False)
+        typetracer = ak.to_backend(virtual, "typetracer", highlevel=False)
+        out = pickle.loads(pickle.dumps(typetracer, protocol))
+        assert out.form == typetracer.form
+        assert out.is_equal_to(typetracer)

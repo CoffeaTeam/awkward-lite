@@ -1492,9 +1492,13 @@ cdef class LazyLengthContent(Content):
         return self._length
 
     def __reduce__(self):
-        # the generator cannot be pickled
+        # the generator cannot be pickled, and typetracers never call it
         self.length_()
-        return Meta.__reduce__(self)
+        new, args, state = Meta.__reduce__(self)
+        for name in ("_length_generator", "_zeros_length_generator"):
+            if name in state:
+                state[name] = None
+        return new, args, state
 
 
 @register_backend_lookup_factory

@@ -6,6 +6,7 @@ from awkward._extension_types cimport check_signals
 cimport awkward._cpp.kernels as kernels
 from awkward._meta.meta cimport (
     IS_RECORD,
+    contents_to_visit,
     field_to_index,
     has_field,
     index_to_field,
@@ -1408,11 +1409,11 @@ cdef class RecordArray(LazyLengthContent):
 
     @property
     def _is_all_materialized(self) -> bool:
-        return all(content.is_all_materialized for content in self._contents)
+        return all([x.is_all_materialized for x in contents_to_visit(self)])
 
     @property
     def _is_any_materialized(self) -> bool:
-        return any(content.is_any_materialized for content in self._contents)
+        return any([x.is_any_materialized for x in contents_to_visit(self)])
 
     def _is_equal_to(
         self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool

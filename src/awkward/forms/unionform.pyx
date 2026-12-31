@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awkward._meta.meta cimport IS_UNION, Meta
+from awkward._meta.meta cimport IS_UNION, Meta, contents_to_visit
 from awkward.forms.form cimport Form
 
 from collections.abc import Callable, Iterable
@@ -158,7 +158,7 @@ cdef class UnionForm(Form):
     @property
     def type(self):
         return ak.types.UnionType(
-            [x.type for x in self._contents],
+            [x.type for x in contents_to_visit(self)],
             parameters=self._parameters,
         )
 

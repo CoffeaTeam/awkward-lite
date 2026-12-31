@@ -5,6 +5,7 @@ from __future__ import annotations
 from awkward._meta.meta cimport (
     IS_RECORD,
     Meta,
+    contents_to_visit,
     field_to_index,
     has_field,
     index_to_field,
@@ -146,7 +147,7 @@ cdef class RecordForm(Form):
     @property
     def type(self):
         return ak.types.RecordType(
-            [x.type for x in self._contents],
+            [x.type for x in contents_to_visit(self)],
             self._fields,
             parameters=self._parameters,
         )

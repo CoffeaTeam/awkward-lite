@@ -229,3 +229,24 @@ def test_unflatten_with_a_remainder():
     for size in (2, 0, -1, 6):
         with pytest.raises(ValueError):
             ak.unflatten(np.arange(5), size)
+
+
+def test_records_are_not_missing_if_their_fields_are():
+    records = ak.Array([{"x": 1, "y": None}, {"x": 2, "y": 3}])
+    for array, expected in (
+        (records, [False, False]),
+        (records[[1, 0]], [False, False]),
+        (ak.mask(records, [True, False]), [False, True]),
+        (ak.zip([records, records]), [False, False]),
+        (ak.concatenate([records, ak.Array(["a"])]), [False, False, False]),
+    ):
+        assert ak.is_none(array).to_list() == expected
+        assert ak.is_none(array[np.newaxis], axis=1).to_list() == [expected]
+        assert array[~ak.is_none(array)].to_list() == (
+            ak.drop_none(array, axis=0).to_list()
+        )
+        assert ak.singletons(array).to_list() == [
+            [] if missing else [x]
+            for x, missing in zip(array.to_list(), expected, strict=True)
+        ]
+    assert ak.is_none(records.y).to_list() == [True, False]

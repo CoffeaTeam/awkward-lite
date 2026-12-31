@@ -5333,7 +5333,8 @@ def test_recordarray_argsort_y_field(recordarray, virtual_recordarray):
 def test_recordarray_is_none(recordarray, virtual_recordarray):
     assert not virtual_recordarray.is_any_materialized
     assert ak.array_equal(ak.is_none(virtual_recordarray), ak.is_none(recordarray))
-    assert virtual_recordarray.is_any_materialized
+    # the records are not missing, whatever is in their fields
+    assert not virtual_recordarray.is_any_materialized
 
 
 def test_recordarray_local_index_x_field(recordarray, virtual_recordarray):

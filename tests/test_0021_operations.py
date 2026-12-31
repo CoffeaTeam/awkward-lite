@@ -210,6 +210,7 @@ def test_lengths_of_layouts():
     )
     assert ak.num(ak.Array(lists)).to_list() == [2, 1]
     assert ak.firsts(ak.Array(lists)).to_list() == [0, 2]
+    assert lists.is_equal_to(lists)
 
     records = ak.contents.RecordArray(
         [ak.contents.NumpyArray(np.arange(5)), ak.contents.NumpyArray(np.arange(3))],
@@ -250,3 +251,32 @@ def test_records_are_not_missing_if_their_fields_are():
             for x, missing in zip(array.to_list(), expected, strict=True)
         ]
     assert ak.is_none(records.y).to_list() == [True, False]
+
+
+def test_bitmasked_arrays():
+    def bitmasked(array, mask):
+        mask = ak.index.Index8(np.array(mask, dtype=np.int8))
+        layout = ak.contents.ByteMaskedArray(mask, array.layout, valid_when=True)
+        return ak.Array(layout.to_BitMaskedArray(True, True))
+
+    numbers = bitmasked(ak.Array([1.5, 2.5, 3.5]), [1, 0, 1])
+    result = ak.enforce_type(numbers, "?float32")
+    assert result.to_list() == [1.5, None, 3.5]
+    assert str(result.type) == "3 * ?float32"
+
+    lists = bitmasked(ak.Array([[1, 2], [3], [4, 5]]), [1, 0, 1])
+    for result in (ak.to_regular(lists), ak.enforce_type(lists, "?2 * int64")):
+        assert result.to_list() == [[1, 2], None, [4, 5]]
+    strings = bitmasked(ak.Array(["1", "bad"]), [1, 0])
+    assert ak.strings_astype(strings, np.int64).to_list() == [1, None]
+
+
+def test_pack_union_of_categorical_array():
+    index = ak.index.Index64(np.array([0, 1, 0]))
+    layout = ak.contents.IndexedArray(
+        index, ak.Array(["a", "b"]).layout, parameters={"__array__": "categorical"}
+    )
+    union = ak.concatenate([ak.Array(layout), ak.Array([1, 2])])
+    packed = ak.to_packed(union[1:])
+    assert packed.to_list() == ["b", "a", 1, 2]
+    assert packed.type == union[1:].type

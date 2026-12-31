@@ -1749,7 +1749,7 @@ class ListArray(ListMeta[Content], Content):
         return (
             self._is_equal_to_generic(other, all_parameters)
             and self._starts.is_equal_to(other.starts, index_dtype, numpyarray)
-            and self._stops.is_equal_to(other.stops, index_dtype, numpyarray)
+            and self.stops.is_equal_to(other.stops, index_dtype, numpyarray)
             and self._content._is_equal_to(
                 other.content, index_dtype, numpyarray, all_parameters
             )

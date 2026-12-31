@@ -596,6 +596,9 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
         else:
             raise AssertionError(repr(head))
 
+    def _nextcarry_outindex(self) -> tuple[int, ak.index.Index64, ak.index.Index64]:
+        return self.to_ByteMaskedArray()._nextcarry_outindex()
+
     def project(self, mask=None):
         return self.to_ByteMaskedArray().project(mask)
 

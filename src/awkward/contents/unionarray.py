@@ -1758,7 +1758,7 @@ class UnionArray(UnionMeta[Content], Content):
                 contents[tag] = self.project(tag)
                 if contents[tag].is_indexed and not contents[tag].is_option:
                     # a lazy carry of records
-                    contents[tag] = contents[tag].project()
+                    contents[tag] = contents[tag].to_packed(recursive=False)
 
             contents[tag] = (
                 contents[tag].to_packed(True) if recursive else contents[tag]

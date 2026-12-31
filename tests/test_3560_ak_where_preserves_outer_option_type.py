@@ -155,6 +155,14 @@ def test_one_value_for_each_list():
     assert records.y.to_list() == [[50, 50], [None], []]
 
 
+def test_missing_lists_with_and_without_a_fixed_size():
+    x = ak.Array([None, [1, 2]])
+    y = ak.mask(ak.Array(np.array([[7, 8], [3, 4]])), [False, True])
+    condition = np.array([[True], [False]])
+    assert ak.where(condition, x, y).to_list() == [[None, None], [3, 4]]
+    assert ak.where(condition, y, x).to_list() == [[None, None], [1, 2]]
+
+
 def test_missing_lists_of_categorical_strings():
     pytest.importorskip("pyarrow")
     strings = ak.str.to_categorical(ak.Array(["a", "b", "a"]))

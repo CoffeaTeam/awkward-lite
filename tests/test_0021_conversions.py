@@ -83,15 +83,30 @@ def test_copies_of_typetracers_share_the_report():
     assert report.data_touched == [form.content("x").form_key]
 
 
-def test_loaded_virtual_buffers_need_the_right_dtype():
-    form, length, container = ak.to_buffers(ak.Array([1, 2, 3]))
-    array = ak.from_buffers(
-        form, length, {k: lambda v=v: v for k, v in container.items()}
-    )
-    form, _, container = ak.to_buffers(ak.Array([1.0, 2.0, 3.0]))
-    virtual = dict.fromkeys(container, array.layout.data)
-    for _ in range(2):
+def test_loaded_virtual_buffers():
+    def virtual_buffers(array):
+        form, length, container = ak.to_buffers(array)
+        lazy = {k: lambda v=v: v for k, v in container.items()}
+        layout = ak.from_buffers(form, length, lazy).layout
+        return {
+            "node0-offsets": layout.offsets.data,
+            "node1-data": layout.content.data,
+        }
+
+    integers, floats = ak.Array([[1, 2], [3]]), ak.Array([[1.0, 2.0], [3.0]])
+    for loaded in (
+        [],
+        ["node0-offsets"],
+        ["node1-data"],
+        ["node0-offsets", "node1-data"],
+    ):
+        buffers = virtual_buffers(integers)
+        for name in loaded:
+            buffers[name].materialize()
         with pytest.raises(ValueError, match="Mismatch of dtypes"):
-            ak.from_buffers(form, length, virtual)
-        # the second time, the buffer is loaded
-        ak.materialize(array)
+            ak.from_buffers(floats.layout.form_with_key("node{id}"), 2, buffers)
+        # the byte order is the one of the machine, whatever the container has
+        for byteorder in "<>":
+            form = integers.layout.form_with_key("node{id}")
+            result = ak.from_buffers(form, 2, buffers, byteorder=byteorder)
+            assert result.to_list() == integers.to_list()

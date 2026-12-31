@@ -1030,21 +1030,27 @@ def apply_step(
 
     def list_lengths(x):
         """
-        The lengths of the lists of an input, and 1 for its missing lists. None if they
-        are broadcast to the lists of the other inputs.
+        The lengths of the lists of an input, and 1 for its missing lists if they do not
+        have a fixed size. None if they are broadcast to the lists of the other inputs.
         """
-        if x.is_option:
-            valid = backend.nplike.nonzero(x.mask_as_bool())[0]
-            lengths = backend.nplike.ones(x.length, dtype=np.int64)
+        nplike = backend.nplike
+        lists = x.content if x.is_option else x
+        if lists.is_numpy:
+            lists = lists.to_RegularArray()
+
+        if lists.is_regular:
+            if lists.size is not unknown_length and lists.size == 1:
+                return None
+            size = nplike.shape_item_as_index(lists.size)
+            return nplike.full(x.length, size, dtype=np.int64)
+        elif x.is_option:
             lists = x.project()
-            if lists.is_numpy:
-                lists = lists.to_RegularArray()
+            lengths = nplike.ones(x.length, dtype=np.int64)
+            valid = nplike.nonzero(x.mask_as_bool())[0]
             lengths[valid] = lists.stops.data - lists.starts.data
             return lengths
-        elif x.is_regular and x.size is not unknown_length and x.size == 1:
-            return None
         else:
-            return x.stops.data - x.starts.data
+            return lists.stops.data - lists.starts.data
 
     def broadcast_missing_lists(i, main):
         """

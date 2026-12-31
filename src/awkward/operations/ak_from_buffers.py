@@ -219,10 +219,6 @@ def _from_buffer(
             raise ValueError(
                 f"Mismatch of dtypes. Got {dtype}, but VirtualNDArray has {buffer.dtype}."
             )
-        if buffer.is_materialized:
-            return _from_buffer(
-                nplike, buffer.materialize(), dtype, count, byteorder, buffer_key
-            )
         if (
             count is not unknown_length
             and buffer._shape[0] is not unknown_length
@@ -231,9 +227,17 @@ def _from_buffer(
             raise ValueError(
                 f"Mismatch of lengths. Got {count}, but VirtualNDArray has {buffer._shape[0]}."
             )
-        return buffer
+        if not buffer.is_materialized:
+            return buffer
 
-    elif callable(buffer):
+        # the data is used like any other data, but it has the native byte order
+        byteorder = ak._util.native_byteorder
+        if count is unknown_length:
+            buffer = buffer.materialize
+        else:
+            buffer = buffer.materialize()
+
+    if callable(buffer):
         # This is the case where we automatically create VirtualNDArrays
         # We use recursion here to pass down the from_buffer and byteorder transformations to the generator
         assert callable(shape_generator), "shape_generator must be callable"
@@ -304,9 +308,7 @@ class _LazyContainer:
 
     def __getitem__(self, key):
         buffer = self._container[key]
-        if isinstance(buffer, VirtualNDArray) and buffer.is_materialized:
-            return buffer.materialize
-        elif callable(buffer) or isinstance(buffer, (VirtualNDArray, PlaceholderArray)):
+        if callable(buffer) or isinstance(buffer, (VirtualNDArray, PlaceholderArray)):
             return buffer
         else:
             return lambda: buffer

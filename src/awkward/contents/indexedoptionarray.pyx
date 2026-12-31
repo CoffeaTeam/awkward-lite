@@ -1736,13 +1736,9 @@ cdef class IndexedOptionArray(Content):
         not_missing = index >= 0
         content = ak.to_backend(self._content, "cpu", highlevel=False)
         nextcontent = content._carry(Index(index[not_missing]), False)
-        out = nextcontent._to_list(behavior, json_conversions)
+        values = iter(nextcontent._to_list(behavior, json_conversions))
 
-        for i, isvalid in enumerate(not_missing):
-            if not isvalid:
-                out.insert(i, None)
-
-        return out
+        return [next(values) if isvalid else None for isvalid in not_missing.tolist()]
 
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)

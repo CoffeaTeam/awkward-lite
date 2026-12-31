@@ -123,6 +123,23 @@ def test_cartesian_with_missing_lists():
     assert ak.cartesian([[one], [two]], axis=2).to_list() == [[None, [(3, 4)]]]
 
 
+def test_nested_cartesian_with_missing_lists():
+    # only the lists of the product that the missing list belongs to are missing
+    x, y = ak.Array([[1, 2], [3]]), ak.Array([[4], None])
+    z = ak.Array([["a", "b"], ["c"]])
+    assert ak.cartesian([x, y], nested=True).to_list() == [[[(1, 4)], [(2, 4)]], [None]]
+    assert ak.cartesian([y, x], nested=True).to_list() == [[[(4, 1), (4, 2)]], None]
+    assert ak.cartesian([x, z, y], nested=True).to_list()[1] == [[None]]
+    assert ak.cartesian([x, z, y], nested=[0]).to_list()[1] == [None]
+    assert ak.cartesian([x, z, y], nested=[1]).to_list()[1] == [None]
+    assert ak.cartesian([x, y, z], nested=[1]).to_list()[1] is None
+
+    # so events without a list of muons keep their jets
+    jet, muon = ak.unzip(ak.cartesian([x, y], nested=True))
+    is_near = ak.any(abs(jet - muon) < 3, axis=2)
+    assert x[~ak.fill_none(is_near, False)].to_list() == [[1], [3]]
+
+
 def test_cartesian_with_missing_strings():
     numbers = ak.Array([[1, 2], [3], []])
     strings = ak.Array(["a", None, "b"])

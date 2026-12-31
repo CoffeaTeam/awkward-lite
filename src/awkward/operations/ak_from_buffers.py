@@ -208,9 +208,6 @@ def _from_buffer(
     shape_generator: Callable | None = None,
     enable_virtualarray_caching: bool = False,
 ) -> ArrayLike:
-    if isinstance(buffer, VirtualNDArray) and buffer.is_materialized:
-        buffer = buffer.materialize()
-
     if isinstance(buffer, VirtualNDArray):
         # This is the case for VirtualNDArrays
         # just some checks to make sure the VirtualNDArray is correctly constructed
@@ -221,6 +218,10 @@ def _from_buffer(
         if dtype != buffer.dtype:
             raise ValueError(
                 f"Mismatch of dtypes. Got {dtype}, but VirtualNDArray has {buffer.dtype}."
+            )
+        if buffer.is_materialized:
+            return _from_buffer(
+                nplike, buffer.materialize(), dtype, count, byteorder, buffer_key
             )
         if (
             count is not unknown_length

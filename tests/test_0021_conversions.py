@@ -81,3 +81,17 @@ def test_copies_of_typetracers_share_the_report():
     layout, report = ak.typetracer.typetracer_with_report(form)
     copy.deepcopy(ak.Array(layout)).x + 1
     assert report.data_touched == [form.content("x").form_key]
+
+
+def test_loaded_virtual_buffers_need_the_right_dtype():
+    form, length, container = ak.to_buffers(ak.Array([1, 2, 3]))
+    array = ak.from_buffers(
+        form, length, {k: lambda v=v: v for k, v in container.items()}
+    )
+    form, _, container = ak.to_buffers(ak.Array([1.0, 2.0, 3.0]))
+    virtual = dict.fromkeys(container, array.layout.data)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="Mismatch of dtypes"):
+            ak.from_buffers(form, length, virtual)
+        # the second time, the buffer is loaded
+        ak.materialize(array)

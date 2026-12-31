@@ -1069,7 +1069,9 @@ def apply_step(
 
         if isinstance(option, UnmaskedArray):
             lists = lists.copy(content=UnmaskedArray.simplified(lists.content))
-        elif lists.is_regular and main.is_regular:
+        elif lists.is_regular and (
+            main.is_regular or (lists.size is not unknown_length and lists.size == 1)
+        ):
             size = nplike.shape_item_as_index(lists.size)
             index = option.to_IndexedOptionArray64().index.data
             index = nplike.repeat(index, size)

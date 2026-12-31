@@ -144,6 +144,17 @@ def test_condition_depth():
         assert result.tolist() == [[1, 2], [12, 13]]
 
 
+def test_one_value_for_each_list():
+    x = ak.Array([[50, 20], [30], []])
+    largest = ak.max(ak.mask(x, [True, False, True]), axis=1, keepdims=True)
+    assert ak.where(x > 25, x, largest).to_list() == [[50, 50], [30], []]
+    assert ak.where(x > 35, x, largest).to_list() == [[50, 50], [None], []]
+
+    records = ak.with_field(ak.zip({"x": x}), largest, "y")
+    assert records.x.to_list() == x.to_list()
+    assert records.y.to_list() == [[50, 50], [None], []]
+
+
 def test_missing_lists_of_categorical_strings():
     pytest.importorskip("pyarrow")
     strings = ak.str.to_categorical(ak.Array(["a", "b", "a"]))

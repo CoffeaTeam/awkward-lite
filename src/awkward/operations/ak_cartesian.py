@@ -387,31 +387,31 @@ def _impl(arrays, axis, nested, parameters, with_name, highlevel, behavior, attr
             the position of the array; the first array is the outermost axis.
             """
             i = lateral_context["i"]
-            if (
-                depth == posaxis
-                and layout.is_option
-                and ak._broadcasting.is_string_like(layout.content)
-            ):
-                # missing strings are broadcast like missing numbers
-                return layout.copy(content=_add_outer_dimensions(layout.content, i))
-            # a missing list stays above the new dimensions, so that it makes the
-            # product a missing list, whichever array it is in
-            elif depth == posaxis and not layout.is_option:
+            if depth == posaxis:
                 n_inside = len(array_layouts) - i - 1
                 n_outside = i
-                if (
-                    layout.parameter("__array__") == "string"
-                    or layout.parameter("__array__") == "bytestring"
-                ):
+                content = layout.content if layout.is_option else layout
+                if not ak._broadcasting.is_string_like(content):
+                    nextlayout = ak._do.recursively_apply(
+                        content,
+                        apply_pad_inner_list,
+                        lateral_context={"n": n_inside},
+                    )
+                elif layout.is_option:
+                    nextlayout = content
+                else:
                     raise ValueError(
                         "ak.cartesian does not compute combinations of the "
                         "characters of a string; please split it into lists"
                     )
-                nextlayout = ak._do.recursively_apply(
-                    layout,
-                    apply_pad_inner_list,
-                    lateral_context={"n": n_inside},
-                )
+                if layout.is_option:
+                    # A missing list stays above the dimensions that are flattened
+                    # below, because #ak.flatten would drop it
+                    while n_outside > 0 and n_outside - 1 not in nested_as_index:
+                        n_outside -= 1
+                    nextlayout = layout.copy(
+                        content=_add_outer_dimensions(nextlayout, i - n_outside)
+                    )
                 return _add_outer_dimensions(nextlayout, n_outside)
             else:
                 return None

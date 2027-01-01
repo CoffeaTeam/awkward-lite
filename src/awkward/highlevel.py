@@ -10,6 +10,7 @@ import io
 import keyword
 import pickle
 import re
+import uuid
 from collections.abc import Iterable, Mapping, Sequence, Sized
 
 import awkward as ak
@@ -145,6 +146,7 @@ _PLAIN_STATE_NAMES = frozenset(
         "_cpp_type",
         "_generator",
         "_lookup",
+        "_dask_token",
     )
 )
 
@@ -298,7 +300,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
     """
 
     # lazily built caches, reset by `_update_class`
-    _numbaview = _cpp_type = _generator = _lookup = None
+    _numbaview = _cpp_type = _generator = _lookup = _dask_token = None
     # see `_has_plain_setattr`
     _plain_setattr = True
     # no overload, which `ak.*` functions would otherwise ask `__getattr__` for
@@ -396,7 +398,10 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
     _histogram_module_ = awkward._connect.hist
 
     def __dask_tokenize__(self):
-        return id(self)
+        # not the `id`, because Python gives it to another array after this one is deleted
+        if self._dask_token is None:
+            self._dask_token = uuid.uuid4().hex
+        return self._dask_token
 
     def _set_state(self, layout, behavior, attrs):
         # skip `__setattr__`'s per-name checks, see `_has_plain_setattr`
@@ -414,19 +419,21 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
         previous_class = self.__class__
         new_class = get_array_class(self._layout, self._behavior)
         # invalidate the cached cppyy type, generator, and lookup: they hold raw
-        # pointers into the old buffers, which are stale after the layout changes
+        # pointers into the old buffers, which are stale after the layout changes,
+        # and the token, which stands for the old data
         if previous_class._plain_setattr:
             state = self.__dict__
             state.pop("_numbaview", None)
             state.pop("_cpp_type", None)
             state.pop("_generator", None)
             state.pop("_lookup", None)
+            state.pop("_dask_token", None)
             # free-threaded Python stops all threads for this
             if new_class is not previous_class:
                 object.__setattr__(self, "__class__", new_class)
         else:
             self._numbaview = None
-            self._cpp_type = self._generator = self._lookup = None
+            self._cpp_type = self._generator = self._lookup = self._dask_token = None
             self.__class__ = new_class
         if hasattr(self, "__awkward_validation__"):
             try:

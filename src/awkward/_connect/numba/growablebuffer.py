@@ -230,7 +230,8 @@ def GrowableBufferType_len(growablebuffer):
 def GrowableBuffer_add_panel(growablebuffer):
     def add_panel(growablebuffer):
         first_panel = growablebuffer._panels[0]
-        panel_length = math.ceil(len(first_panel) * growablebuffer._resize)
+        # guarantee growth: the product is 0 if `initial` or `resize` is 0
+        panel_length = max(1, math.ceil(len(first_panel) * growablebuffer._resize))
 
         growablebuffer._panels.append(numpy.empty((panel_length,), first_panel.dtype))
         growablebuffer._pos_set(0)

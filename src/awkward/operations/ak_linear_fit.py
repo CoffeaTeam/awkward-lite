@@ -6,6 +6,8 @@ from awkward._dispatch import high_level_function
 from awkward._layout import HighLevelContext, ensure_same_backend
 from awkward._nplikes import ufuncs
 from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward.operations.ak_covar import _sum_of_deviations
+from awkward.operations.ak_var import _subtract_mean
 
 __all__ = ("linear_fit",)
 
@@ -153,24 +155,6 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
                 behavior=ctx.behavior,
                 attrs=ctx.attrs,
             )
-            sumwxx = ak.operations.ak_sum._impl(
-                x**2,
-                axis,
-                keepdims,
-                mask_identity,
-                highlevel=True,
-                behavior=ctx.behavior,
-                attrs=ctx.attrs,
-            )
-            sumwxy = ak.operations.ak_sum._impl(
-                x * y,
-                axis,
-                keepdims,
-                mask_identity,
-                highlevel=True,
-                behavior=ctx.behavior,
-                attrs=ctx.attrs,
-            )
         else:
             sumw = ak.operations.ak_sum._impl(
                 x * 0 + weight,
@@ -199,31 +183,38 @@ def _impl(x, y, weight, axis, keepdims, mask_identity, highlevel, behavior, attr
                 behavior=ctx.behavior,
                 attrs=ctx.attrs,
             )
-            sumwxx = ak.operations.ak_sum._impl(
-                (x**2) * weight,
-                axis,
-                keepdims,
-                mask_identity,
-                highlevel=True,
-                behavior=ctx.behavior,
-                attrs=ctx.attrs,
-            )
-            sumwxy = ak.operations.ak_sum._impl(
-                x * y * weight,
-                axis,
-                keepdims,
-                mask_identity,
-                highlevel=True,
-                behavior=ctx.behavior,
-                attrs=ctx.attrs,
-            )
-        if any(s is None for s in (sumw, sumwx, sumwy, sumwxx, sumwxy)):
+        if any(s is None for s in (sumw, sumwx, sumwy)):
             return None
 
-        delta = (sumw * sumwxx) - (sumwx * sumwx)
-        intercept = ((sumwxx * sumwy) - (sumwx * sumwxy)) / delta
-        slope = ((sumw * sumwxy) - (sumwx * sumwy)) / delta
-        intercept_error = ufuncs.sqrt(sumwxx / delta)
+        xmean = sumwx / sumw
+        ymean = sumwy / sumw
+
+        # the squares of large numbers would hide small differences between them
+        xdiff = _subtract_mean(x, xmean, axis, keepdims)
+        ydiff = _subtract_mean(y, ymean, axis, keepdims)
+        if xdiff is None or ydiff is None:
+            sumwxx, sumwxy = (
+                _sum_of_deviations(x, a, weight, axis, keepdims, mask_identity)
+                for a in (x, y)
+            )
+        else:
+            sumwxx, sumwxy = (
+                ak.operations.ak_sum._impl(
+                    xdiff * a if weight is None else xdiff * a * weight,
+                    axis,
+                    keepdims,
+                    mask_identity,
+                    highlevel=True,
+                    behavior=ctx.behavior,
+                    attrs=ctx.attrs,
+                )
+                for a in (xdiff, ydiff)
+            )
+
+        slope = sumwxy / sumwxx
+        intercept = ymean - slope * xmean
+        delta = sumw * sumwxx
+        intercept_error = ufuncs.sqrt((sumwxx + sumwx * xmean) / delta)
         slope_error = ufuncs.sqrt(sumw / delta)
 
         is_scalar = not isinstance(

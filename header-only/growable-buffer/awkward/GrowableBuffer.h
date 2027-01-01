@@ -5,6 +5,7 @@
 
 #include "awkward/BuilderOptions.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 #include <memory>
@@ -401,11 +402,7 @@ namespace awkward {
     ///
     /// @param options Initial size configuration for building a panel.
     GrowableBuffer(const BuilderOptions& options)
-        : GrowableBuffer(options,
-                         std::unique_ptr<PRIMITIVE[]>(
-                             new PRIMITIVE[(size_t)options.initial()]),
-                         0,
-                         options.initial()) {}
+        : GrowableBuffer(empty(options)) {}
 
     /// @brief Move constructor
     ///
@@ -442,9 +439,7 @@ namespace awkward {
     /// options.initial(), and a new #ptr is allocated.
     void
     clear() {
-      panel_ = std::make_unique<Panel<PRIMITIVE>>((size_t)options_.initial());
-      ptr_ = panel_.get();
-      length_ = 0;
+      *this = empty(options_);
     }
 
     /// @brief Last element in last panel
@@ -471,7 +466,9 @@ namespace awkward {
     void
     append(PRIMITIVE datum) {
       if (ptr_->current_length() == ptr_->reserved()) {
-        add_panel((size_t)ceil((double)ptr_->reserved() * options_.resize()));
+        // Guarantee growth: the product is 0 if `initial` or `resize` is 0.
+        add_panel((size_t)std::max(
+            1.0, ceil((double)ptr_->reserved() * options_.resize())));
       }
       fill_panel(datum);
     }

@@ -275,11 +275,13 @@ class RecordArray(RecordMeta[Content], Content):
         parameters=UNSET,
         backend=UNSET,
     ):
+        # before the length, see `length`
+        generator = self._length_generator
         return RecordArray(
             self._contents if contents is UNSET else contents,
             self._fields if fields is UNSET else fields,
             self._length if length is UNSET else length,
-            self._length_generator if length_generator is UNSET else length_generator,
+            generator if length_generator is UNSET else length_generator,
             parameters=self._parameters if parameters is UNSET else parameters,
             backend=self._backend if backend is UNSET else backend,
         )
@@ -321,11 +323,12 @@ class RecordArray(RecordMeta[Content], Content):
         )
 
     def to_tuple(self) -> Self:
+        generator = self._length_generator
         return RecordArray(
             self._contents,
             None,
             self._length,
-            self._length_generator,
+            generator,
             parameters=None,
             backend=self._backend,
         )
@@ -390,10 +393,12 @@ class RecordArray(RecordMeta[Content], Content):
 
     @property
     def length(self) -> ShapeItem:
+        # another thread can set the length and take the generator away, so read it first
+        generator = self._length_generator
         if self._backend.nplike.known_data and self._length is unknown_length:
             gen_length = unknown_length
-            if self._length_generator:
-                gen_length = self._length_generator()
+            if generator:
+                gen_length = generator()
             length = gen_length if gen_length is not unknown_length else None
             self._length = _calculate_recordarray_length(
                 self._contents, length, self._backend
@@ -538,11 +543,12 @@ class RecordArray(RecordMeta[Content], Content):
                 contents = [
                     self.content(i)._getitem_fields(nexthead, nexttail) for i in indexes
                 ]
+        generator = self._length_generator
         return RecordArray(
             contents,
             fields,
             self._length,
-            self._length_generator,
+            generator,
             parameters=None,
             backend=self._backend,
         )
@@ -1299,11 +1305,12 @@ class RecordArray(RecordMeta[Content], Content):
 
     def _to_backend(self, backend: Backend) -> Self:
         contents = [content.to_backend(backend) for content in self._contents]
+        generator = self._length_generator
         return RecordArray(
             contents,
             self._fields,
             length=self._length,
-            length_generator=self._length_generator,
+            length_generator=generator,
             parameters=self._parameters,
             backend=backend,
         )

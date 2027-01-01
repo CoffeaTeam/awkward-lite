@@ -46,3 +46,9 @@ def as_hashable(obj):
         return HashableList(obj)
     else:
         return obj
+
+
+def are_unique(layout):
+    """True if all elements of the layout are different, as in `==` of categoricals"""
+    elements = [as_hashable(x) for x in layout.to_list()]
+    return len(set(elements)) == len(elements)

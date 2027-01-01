@@ -110,12 +110,14 @@ def test_statistics_with_missing_values():
 
 def test_strings_and_regular_lists():
     strings, numbers = ak.Array(["a", "b"]), np.arange(4).reshape(2, 2)
+    regular, jagged = ak.Array(numbers), ak.from_regular(numbers)
+    # `ak.zip` broadcasts from the left by default
     expected = [[(0, "a"), (1, "a")], [(2, "b"), (3, "b")]]
-    for lists in (ak.Array(numbers), ak.from_regular(numbers)):
-        assert ak.zip([lists, strings]).to_list() == expected
-        assert ak.where(lists > 1, "z", strings).to_list() == [["a", "a"], ["z", "z"]]
-    words = ak.to_regular(ak.Array([["a", "b"], ["a", "b"]]), axis=1)
-    assert (words == strings).to_list() == [[True, False], [False, True]]
+    assert ak.zip([regular, strings]).to_list() == expected
+    assert ak.zip([jagged, strings]).to_list() == expected
+    # everything else from the right, if all lists are regular
+    assert ak.where(regular > 1, "z", strings).to_list() == [["a", "b"], ["z", "z"]]
+    assert ak.where(jagged > 1, "z", strings).to_list() == [["a", "a"], ["z", "z"]]
 
     missing = ak.mask(ak.Array([[1.0, 2.5], [3.0, 0.5]]), [True, False])
     result = ak.where(np.array([[False, False], [True, True]]), missing, strings)

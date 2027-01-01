@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import threading
 
 import awkward as ak
 from awkward._nplikes.array_like import (
@@ -24,6 +25,10 @@ if TYPE_CHECKING:
 
 
 UNMATERIALIZED = Sentinel("UNMATERIALIZED", None)
+
+
+# only held to store an array, never while it is loaded
+_caching_lock = threading.RLock()
 
 
 def assert_never():
@@ -166,10 +171,13 @@ class VirtualNDArray(NDArrayOperatorsMixin, MaterializableArray):
     def strides(self) -> tuple[ShapeItem, ...]:
         return self.materialize().strides  # type: ignore[attr-defined]
 
+    # Another thread can load the array at any time, and takes the generators away after it
+    # has set the shape and the array. So always read the generators first.
     def get_shape(self) -> None:
+        shape_generator = self._shape_generator
         if not self._shape_is_known:
-            if self._shape_generator is not None:
-                shape = self._shape_generator()
+            if shape_generator is not None:
+                shape = shape_generator()
             else:
                 shape = self.materialize().shape
             if len(shape) != len(self._shape):
@@ -190,8 +198,9 @@ class VirtualNDArray(NDArrayOperatorsMixin, MaterializableArray):
             self._shape_generator = assert_never
 
     def materialize(self) -> ArrayLike:
+        generator = self._generator
         if self._array is UNMATERIALIZED:
-            array = _lazy_asarray(self._nplike, self._generator)()
+            array = _lazy_asarray(self._nplike, generator)()
             if len(self._shape) != len(array.shape):
                 raise ValueError(
                     f"{type(self).__name__} had shape {self._shape} before materialization while the materialized array has shape {array.shape}"
@@ -208,9 +217,14 @@ class VirtualNDArray(NDArrayOperatorsMixin, MaterializableArray):
             self._shape = array.shape
             self._shape_is_known = True
             if self.__enable_caching__:
-                self._array = array
+                with _caching_lock:
+                    # Another thread may have been faster. Keep its array, because there
+                    # can be pointers to it already.
+                    if self._array is UNMATERIALIZED:
+                        self._array = array
                 self._shape_generator = assert_never
                 self._generator = assert_never
+                return self._array  # type: ignore[return-value]
             return array
         return self._array  # type: ignore[return-value]
 
@@ -290,12 +304,13 @@ class VirtualNDArray(NDArrayOperatorsMixin, MaterializableArray):
         return self.materialize().tobytes(order)  # type: ignore[attr-defined]
 
     def __copy__(self) -> VirtualNDArray:
+        generator, shape_generator = self._generator, self._shape_generator
         new_virtual = type(self)(
             self._nplike,
             self._shape,
             self._dtype,
-            self._generator,
-            self._shape_generator,
+            generator,
+            shape_generator,
             self._buffer_key,
             __enable_caching__=self.__enable_caching__,
         )
@@ -303,13 +318,13 @@ class VirtualNDArray(NDArrayOperatorsMixin, MaterializableArray):
         return new_virtual
 
     def __deepcopy__(self, memo) -> VirtualNDArray:
-        current_generator = self._generator
+        generator, shape_generator = self._generator, self._shape_generator
         new_virtual = type(self)(
             self._nplike,
             self._shape,
             self._dtype,
-            lambda: copy.deepcopy(current_generator(), memo),
-            self._shape_generator,
+            lambda: copy.deepcopy(generator(), memo),
+            shape_generator,
             self._buffer_key,
             __enable_caching__=self.__enable_caching__,
         )

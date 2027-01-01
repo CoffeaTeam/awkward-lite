@@ -225,13 +225,15 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
         *,
         parameters=UNSET,
     ):
+        # before the length, see `length`
+        generator = self._length_generator
         return BitMaskedArray(
             self._mask if mask is UNSET else mask,
             self._content if content is UNSET else content,
             self._valid_when if valid_when is UNSET else valid_when,
             self._length if length is UNSET else length,
             self._lsb_order if lsb_order is UNSET else lsb_order,
-            self._length_generator if length_generator is UNSET else length_generator,
+            generator if length_generator is UNSET else length_generator,
             parameters=self._parameters if parameters is UNSET else parameters,
         )
 
@@ -355,9 +357,11 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
 
     @property
     def length(self) -> ShapeItem:
+        # another thread can set the length and take the generator away, so read it first
+        generator = self._length_generator
         if self._backend.nplike.known_data and self._length is unknown_length:
-            if self._length_generator:
-                self._length = self._length_generator()
+            if generator:
+                self._length = generator()
             assert is_integer(self._length), (
                 f"BitMaskedArray length must be an integer for an array with concrete data, not {type(self._length)}"
             )
@@ -858,13 +862,14 @@ class BitMaskedArray(BitMaskedMeta[Content], Content):
     def _to_backend(self, backend: Backend) -> Self:
         content = self._content.to_backend(backend)
         mask = self._mask.to_nplike(backend.nplike)
+        generator = self._length_generator
         return BitMaskedArray(
             mask,
             content,
             valid_when=self._valid_when,
             length=self._length,
             lsb_order=self._lsb_order,
-            length_generator=self._length_generator,
+            length_generator=generator,
             parameters=self._parameters,
         )
 

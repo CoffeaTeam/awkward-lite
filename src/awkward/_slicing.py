@@ -100,12 +100,13 @@ def head_tail(sequence: S[T]) -> tuple[T | type(NO_HEAD), S[T]]:
         return sequence[0], sequence[1:]
 
 
-def prepare_advanced_indexing(items, backend: Backend):
+def prepare_advanced_indexing(items, backend: Backend, broadcast_integers: bool = True):
     """Broadcast index objects to satisfy NumPy indexing rules
 
     Args:
         items: iterable of index items.
         backend: backend of items
+        broadcast_integers: if False, leave integers as they are
 
     Returns a tuple of broadcasted index items.
 
@@ -149,6 +150,7 @@ def prepare_advanced_indexing(items, backend: Backend):
             )
             or item is np.newaxis
             or item is Ellipsis
+            or (not broadcast_integers and is_integer_like(item))
         ):
             broadcastable_index.append(None)
         else:

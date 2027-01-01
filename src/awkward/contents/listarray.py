@@ -792,7 +792,6 @@ class ListArray(ListMeta[Content], Content):
             return self
 
         elif is_integer_like(head):
-            assert advanced is None
             nexthead, nexttail = ak._slicing.head_tail(tail)
             lenstarts = self._starts.length
             nextcarry = ak.index.Index64.empty(lenstarts, self._backend.nplike)

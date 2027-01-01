@@ -455,7 +455,6 @@ class ListOffsetArray(ListOffsetMeta[Content], Content):
             return self
 
         elif is_integer_like(head):
-            assert advanced is None
             lenstarts = self._offsets.length - 1
             starts, stops = self.starts, self.stops
             nexthead, nexttail = ak._slicing.head_tail(tail)

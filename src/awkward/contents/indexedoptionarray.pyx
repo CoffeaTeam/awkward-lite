@@ -23,6 +23,7 @@ from collections.abc import MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
+from awkward._categorical import are_unique
 from awkward._layout import maybe_posaxis
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
 from awkward._nplikes.numpy import Numpy
@@ -835,7 +836,11 @@ cdef class IndexedOptionArray(Content):
         )
 
         # FIXME: support categorical merging?
-        if parameters is not None and parameters.get("__array__") == "categorical":
+        if (
+            len(contents) > 1
+            and parameters is not None
+            and parameters.get("__array__") == "categorical"
+        ):
             raise NotImplementedError(
                 "merging categorical arrays is currently not implemented. "
                 "Use `ak.enforce_type` to drop the categorical type and use general merging."
@@ -1479,9 +1484,12 @@ cdef class IndexedOptionArray(Content):
             return IndexedOptionArray.simplified(outindex, out, parameters=parameters)
 
     def _validity_error(self, path):
-        if self.parameter("__array__") == "categorical":
-            if not ak._do.is_unique(self._content):
-                return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
+        if (
+            self.parameter("__array__") == "categorical"
+            and self._backend.known_data
+            and not are_unique(self._content)
+        ):
+            return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
 
         assert self.index.nplike is self._backend.nplike
         error = kernels.awkward_IndexedArray_validity(

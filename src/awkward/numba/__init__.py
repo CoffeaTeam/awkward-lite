@@ -135,7 +135,8 @@ class GrowableBuffer:
         self._length_inc(len(data))
 
     def _add_panel(self):
-        panel_length = math.ceil(len(self._panels[0]) * self._resize)
+        # guarantee growth: the product is 0 if `initial` or `resize` is 0
+        panel_length = max(1, math.ceil(len(self._panels[0]) * self._resize))
 
         self._panels.append(numpy.empty((panel_length,), dtype=self.dtype))
         self._pos = 0

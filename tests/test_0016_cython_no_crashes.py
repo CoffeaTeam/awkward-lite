@@ -535,8 +535,10 @@ def test_to_list_can_be_interrupted():
     def interrupt(*args):
         raise KeyboardInterrupt
 
-    # an exception in the callback of a weak reference would be ignored
+    # exceptions are ignored in callbacks of weak references and of the garbage collector,
+    # which other packages can install
     gc.collect()
+    gc.disable()
     previous = signal.signal(signal.SIGALRM, interrupt)
     try:
         signal.setitimer(signal.ITIMER_REAL, 0.05)
@@ -545,6 +547,7 @@ def test_to_list_can_be_interrupted():
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+        gc.enable()
 
 
 def test_no_reference_cycles():

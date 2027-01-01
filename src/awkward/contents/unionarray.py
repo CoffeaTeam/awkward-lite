@@ -1126,80 +1126,24 @@ class UnionArray(UnionMeta[Content], Content):
         return head, tail
 
     def _reverse_merge(self, other):
-        theirlength = other.length
-        mylength = self.length
+        nplike = self._backend.nplike
+        theirlength = nplike.shape_item_as_index(other.length)
 
-        tags = ak.index.Index8.empty(
-            theirlength + mylength,
-            nplike=self._backend.nplike,
-        )
-        index = ak.index.Index64.empty(
-            theirlength + mylength,
-            nplike=self._backend.nplike,
-        )
-
-        contents = [other]
-        contents.extend(self.contents)
-
-        assert tags.nplike is self._backend.nplike
-        self._backend.maybe_kernel_error(
-            self._backend["awkward_UnionArray_filltags_const", tags.dtype.type](
-                tags.data,
-                0,
-                theirlength,
-                0,
-            )
+        tags = ak.index.Index8.zeros(other.length + self.length, nplike=nplike)
+        tags.data[theirlength:] = 1
+        index = ak.index.Index64(
+            nplike.concat(
+                [
+                    nplike.arange(other.length, dtype=np.int64),
+                    nplike.arange(self.length, dtype=np.int64),
+                ]
+            ),
+            nplike=nplike,
         )
 
-        assert index.nplike is self._backend.nplike
-        self._backend.maybe_kernel_error(
-            self._backend["awkward_UnionArray_fillindex_count", index.dtype.type](
-                index.data,
-                0,
-                theirlength,
-            )
-        )
-
-        assert (
-            tags.nplike is self._backend.nplike
-            and self.tags.nplike is self._backend.nplike
-        )
-        self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_UnionArray_filltags",
-                tags.dtype.type,
-                self.tags.dtype.type,
-            ](
-                tags.data,
-                theirlength,
-                self.tags.data,
-                mylength,
-                1,
-            )
-        )
-
-        assert (
-            index.nplike is self._backend.nplike
-            and self.index.nplike is self._backend.nplike
-        )
-        self._backend.maybe_kernel_error(
-            self._backend[
-                "awkward_UnionArray_fillindex",
-                index.dtype.type,
-                self.index.dtype.type,
-            ](
-                index.data,
-                theirlength,
-                self.index.data,
-                mylength,
-            )
-        )
-
-        if len(contents) > MAX_UNION_CONTENTS:
-            raise ValueError("UnionArray cannot have more than 128 content types")
-
+        # `simplified` flattens this union into the new one, and merges the contents
         return ak.contents.UnionArray.simplified(
-            tags, index, contents, parameters=self._parameters
+            tags, index, [other, self], parameters=self._parameters
         )
 
     def _mergemany(self, others: Sequence[Content]) -> Content:

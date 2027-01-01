@@ -701,6 +701,18 @@ cdef class Content(Meta):
 
             out = next._getitem_next(nextwhere[0], nextwhere[1:], None)
 
+            # Arrays that select nothing also broadcast integers to nothing. Check the integers
+            # anyway, as NumPy does, and that boolean arrays fit the lists that they select.
+            if (
+                backend.nplike.known_data
+                and any([is_integer_like(x) for x in items])
+                and any([isinstance(x, Index) and x.length == 0 for x in nextwhere])
+            ):
+                nextwhere = prepare_advanced_indexing(
+                    items, backend, broadcast_integers=False
+                )
+                next._getitem_next(nextwhere[0], nextwhere[1:], None)
+
             if out.length is not unknown_length and out.length == 0:
                 return out._getitem_nothing()
             else:

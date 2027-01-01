@@ -9,7 +9,9 @@ cdef object NO_HEAD
 
 cpdef object normalize_slice(object slice_, object nplike)
 cpdef tuple head_tail(object sequence)
-cpdef tuple prepare_advanced_indexing(object items, Backend backend)
+cpdef tuple prepare_advanced_indexing(
+    object items, Backend backend, bint broadcast_integers=*
+)
 cpdef object normalize_integer_like(object x)
 cpdef list normalise_items(object where, Backend backend)
 cpdef bint is_jagged_bool(Content slicecontent) except -1

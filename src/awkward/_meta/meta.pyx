@@ -225,7 +225,8 @@ cdef class Meta:
                     return False
             return True
         elif self.flags & IS_LIST and not self.flags & IS_REGULAR:
-            return False
+            # strings are items and not lists, as in `purelist_depth`
+            return self.is_string_like()
         else:
             return self.content_().purelist_isregular_()
 

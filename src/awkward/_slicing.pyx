@@ -110,12 +110,15 @@ cpdef tuple head_tail(object sequence):
         return sequence[0], sequence[1:]
 
 
-cpdef tuple prepare_advanced_indexing(object items, Backend backend):
+cpdef tuple prepare_advanced_indexing(
+    object items, Backend backend, bint broadcast_integers=True
+):
     """Broadcast index objects to satisfy NumPy indexing rules
 
     Args:
         items: iterable of index items.
         backend: backend of items
+        broadcast_integers: if False, leave integers as they are
 
     Returns a tuple of broadcasted index items.
 
@@ -159,6 +162,7 @@ cpdef tuple prepare_advanced_indexing(object items, Backend backend):
             )
             or item is np.newaxis
             or item is Ellipsis
+            or (not broadcast_integers and is_integer_like(item))
         ):
             broadcastable_index.append(None)
         else:

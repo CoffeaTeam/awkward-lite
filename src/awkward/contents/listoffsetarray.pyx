@@ -485,7 +485,6 @@ cdef class ListOffsetArray(Content):
             return self
 
         elif is_integer_like(head):
-            assert advanced is None
             lenstarts = self._offsets.length_() - 1
             starts, stops = self.starts, self.stops
             nexthead, nexttail = head_tail(tail)

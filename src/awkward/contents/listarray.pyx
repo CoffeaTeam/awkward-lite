@@ -768,7 +768,6 @@ cdef class ListArray(Content):
             return self
 
         elif is_integer_like(head):
-            assert advanced is None
             nexthead, nexttail = head_tail(tail)
             lenstarts = self._starts.length_()
             nextcarry = Index64.empty(lenstarts, self._backend.nplike)

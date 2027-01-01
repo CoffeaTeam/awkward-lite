@@ -7,6 +7,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 
 import awkward as ak
 from awkward._backends.backend import Backend
+from awkward._categorical import are_unique
 from awkward._layout import maybe_posaxis
 from awkward._meta.indexedmeta import IndexedMeta
 from awkward._nplikes.array_like import ArrayLike, maybe_materialize
@@ -692,7 +693,11 @@ class IndexedArray(IndexedMeta[Content], Content):
         nextcontent = contents[0]._mergemany(tail_contents)
 
         # FIXME: support categorical merging?
-        if parameters is not None and parameters.get("__array__") == "categorical":
+        if (
+            len(contents) > 1
+            and parameters is not None
+            and parameters.get("__array__") == "categorical"
+        ):
             raise NotImplementedError(
                 "merging categorical arrays is currently not implemented. "
                 "Use `ak.enforce_type` to drop the categorical type and use general merging."
@@ -815,9 +820,12 @@ class IndexedArray(IndexedMeta[Content], Content):
         )
 
     def _validity_error(self, path):
-        if self.parameter("__array__") == "categorical":
-            if not ak._do.is_unique(self._content):
-                return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
+        if (
+            self.parameter("__array__") == "categorical"
+            and self._backend.nplike.known_data
+            and not are_unique(self._content)
+        ):
+            return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
         error = self._backend["awkward_IndexedArray_validity", self.index.dtype.type](
             self.index.data, self.index.length, self._content.length, False
         )

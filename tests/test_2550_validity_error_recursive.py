@@ -21,7 +21,5 @@ def test(forget_length):
         ak.validity_error(content)
         == 'at highlevel.content ("<class \'awkward.contents.indexedarray.IndexedArray\'>"): __array__ = "categorical" requires contents to be unique'
     )
-    assert (
-        ak.validity_error(content.to_typetracer(forget_length))
-        == 'at highlevel.content ("<class \'awkward.contents.indexedarray.IndexedArray\'>"): __array__ = "categorical" requires contents to be unique'
-    )
+    # a typetracer has no data that could be wrong
+    assert ak.validity_error(content.to_typetracer(forget_length)) == ""

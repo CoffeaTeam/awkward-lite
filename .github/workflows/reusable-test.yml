@@ -95,6 +95,8 @@ jobs:
         with:
           key: ${{ github.job }}-${{ matrix.runs-on }}-${{ matrix.python-version }}-${{ matrix.python-architecture }}
           save: ${{ github.event_name != 'pull_request' }}
+          # Homebrew has no binaries for Intel any more, and would compile LLVM for ccache
+          install: binary
 
       # ccache needs a Ninja build with the MSVC environment on Windows
       - name: Setup MSVC

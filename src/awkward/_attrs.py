@@ -2,15 +2,16 @@
 
 from collections.abc import MutableMapping
 
+import awkward as ak
 from awkward._typing import Any, JSONMapping
 
 
 def attrs_of_obj(obj, attrs: MutableMapping | None = None) -> MutableMapping | None:
-    from awkward.highlevel import Array, ArrayBuilder, Record
-
     if attrs is not None:
         return attrs
-    elif isinstance(obj, (Array, Record, ArrayBuilder)):
+    elif isinstance(
+        obj, (ak.highlevel.Array, ak.highlevel.Record, ak.highlevel.ArrayBuilder)
+    ):
         return obj._attrs
     else:
         return None

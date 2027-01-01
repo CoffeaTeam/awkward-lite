@@ -24,8 +24,10 @@ def test_guard_rejects_internal_use():
     # own code reaches it; test code (user code) may still call np.asarray.
     index = ak.index.Index64(np.array([0, 1, 2], dtype=np.int64))
     assert np.asarray(index).tolist() == [0, 1, 2]
+    # compiled functions have no frames, so this has to come from a Python file
+    code = compile("numpy.asarray(index)", ak.__file__, "eval")
     with pytest.raises(AssertionError, match=r"use index\.data"):
-        numpy.asarray(index)
+        eval(code, {"numpy": numpy, "index": index})
     conftest._violations.clear()
 
 
@@ -61,7 +63,7 @@ def test_guard_sees_through_numpy_python_functions():
     # np.unique is implemented in Python; the guard must look past its frames.
     index = ak.index.Index64(np.array([2, 1, 2], dtype=np.int64))
     assert np.unique(index).tolist() == [1, 2]
-    code = compile("np.unique(index)", ak.index.__file__, "eval")
+    code = compile("np.unique(index)", ak.__file__, "eval")
     with pytest.raises(AssertionError, match=r"use index\.data"):
         eval(code, {"np": np, "index": index})
     conftest._violations.clear()

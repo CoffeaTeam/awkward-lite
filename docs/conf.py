@@ -12,6 +12,7 @@
 #
 import re
 import subprocess
+import sys
 
 import awkward
 import datetime
@@ -49,7 +50,16 @@ extensions = [
 ]
 
 # -- sphinx-autoapi configuration --------------------------------------------
-autoapi_dirs = ["../src/awkward"]
+# autoapi cannot read Cython files, so it gets a copy of the package with stubs for them
+_here = os.path.dirname(os.path.abspath(__file__))
+_package = os.path.join(_here, "..", "src", "awkward")
+_package_with_stubs = os.path.join(_here, "_autoapi_sources", "awkward")
+sys.path.insert(0, _here)
+import cython_stubs  # noqa: E402
+
+cython_stubs.write_sources(_package, _package_with_stubs)
+
+autoapi_dirs = [_package_with_stubs]
 autoapi_type = "python"
 autoapi_ignore = []
 autoapi_options = [
@@ -159,8 +169,9 @@ def _github_source_link(obj):
     if not file_path:
         return ""
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    file_path = cython_stubs.original_path(file_path, _package, _package_with_stubs)
     rel_path = os.path.relpath(file_path, repo_root)
-    module_name = rel_path.replace("/", ".").replace(".py", "").replace("src.", "")
+    module_name = rel_path.replace("/", ".").rsplit(".", 1)[0].replace("src.", "")
     line_no = source_obj.obj.get("from_line_no")
     base_url = f"https://github.com/CoffeaTeam/awkward-lite/blob/{_latest_commit}/{rel_path}"
     if line_no:
@@ -224,7 +235,7 @@ templates_path = ["_templates"]
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = ["_build", "_templates", "_autoapi_templates", "doxygen/index.md", "Thumbs.db", "jupyter_execute", ".*"]
+exclude_patterns = ["_build", "_templates", "_autoapi_templates", "_autoapi_sources", "doxygen/index.md", "Thumbs.db", "jupyter_execute", ".*"]
 
 # -- Options for HTML output -------------------------------------------------
 

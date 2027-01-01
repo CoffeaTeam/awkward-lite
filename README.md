@@ -83,7 +83,7 @@ The package is still named `awkward`, and the module is still imported with `imp
 
 # Installation for developers
 
-Clone this repository _recursively_ to get the C++ dependencies. With [uv](https://docs.astral.sh/uv/), `uv sync` (or any `uv run` command) compiles the C++ code and installs the package as an editable installation:
+Clone this repository _recursively_ to get the C++ dependencies. With [uv](https://docs.astral.sh/uv/), `uv sync` (or any `uv run` command) compiles the C++ and Cython code and installs the package as an editable installation:
 
 ```bash
 git clone --recursive https://github.com/CoffeaTeam/awkward-lite.git

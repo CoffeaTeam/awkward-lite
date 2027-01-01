@@ -1,0 +1,1444 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+from __future__ import annotations
+
+from awkward._extension_types cimport check_signals
+cimport awkward._cpp.kernels as kernels
+from awkward._meta.meta cimport (
+    IS_RECORD,
+    contents_to_visit,
+    field_to_index,
+    has_field,
+    index_to_field,
+    select_content,
+)
+cimport numpy as cnp
+
+from awkward._backends.backend cimport Backend
+from awkward._slicing cimport NO_HEAD, head_tail
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
+from awkward.contents.content cimport Content, copy_context, LazyLengthContent, first
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport Index, Index64, Index8
+
+import copy
+import json
+from collections.abc import Iterable, MutableMapping, Sequence
+
+import awkward as ak
+from awkward._backends.numpy import NumpyBackend
+from awkward._backends.typetracer import TypeTracerBackend
+from awkward._behavior import find_record_reducer
+from awkward._layout import maybe_posaxis, wrap_layout
+from awkward._nplikes.array_like import ArrayLike
+from awkward._nplikes.numpy import Numpy
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._nplikes.shape import ShapeItem, unknown_length
+from awkward._parameters import (
+    parameters_intersect,
+)
+from awkward._regularize import is_integer
+from awkward._typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Self,
+    SupportsIndex,
+)
+from awkward._util import UNSET
+from awkward.errors import AxisError
+from awkward.forms.form import Form, FormKeyPathT
+from awkward.forms.recordform import RecordForm
+from awkward.record import Record
+
+if TYPE_CHECKING:
+    from awkward._slicing import SliceItem
+
+np = NumpyMetadata.instance()
+numpy = Numpy.instance()
+
+
+def _apply_record_reducer(reducer, layout: Content, mask: bool, behavior) -> Content:
+    # Build a 1D list over these contents
+    array = wrap_layout(layout, behavior=behavior)
+    # Perform the reduction
+    return ak.to_layout(reducer(array, mask))
+
+
+cdef object _calculate_recordarray_length(
+    list contents, object length, Backend backend
+):
+    cdef Content content
+    if length is None:
+        # Require a length if we have no contents
+        if len(contents) == 0:
+            raise TypeError(
+                "RecordArray if len(contents) == 0, a 'length' must be specified"
+            )
+
+        # Take length as minimum length of contents. This will touch shapes
+        it_contents = iter(contents)
+        for content in it_contents:
+            # First time we're setting length, and content.length is not unknown_length
+            if length is None:
+                length = content.length_()
+                # Any unknown_length means all unknown_length
+                if length is unknown_length:
+                    break
+            # `length` is set, can't be unknown_length
+            elif content.length_() is unknown_length:
+                length = unknown_length
+                break
+            # `length` is set, can't be unknown_length
+            else:
+                length = min(length, content.length_())
+        # Touch everything else
+        for content in it_contents:
+            content._touch_shape(False)
+
+    # Otherwise
+    elif length is not unknown_length:
+        # Ensure lengths are not smaller than given length.
+        for content in contents:
+            if (
+                backend.known_data
+                and content.maybe_length() is not unknown_length
+                and content.length_() < length
+            ):
+                raise ValueError(
+                    f"RecordArray len(content) ({content.length}) must be >= length ({length}) for all 'contents'"
+                )
+
+    return length
+
+
+cdef bint wrap_negative(cnp.ndarray where, object length):
+    """
+    Add the length to the negative positions, in place. Returns False if any
+    position is beyond the length.
+    """
+    cdef cnp.npy_int64* positions = <cnp.npy_int64*>cnp.PyArray_DATA(where)
+    cdef cnp.npy_int64 size = length
+    cdef cnp.npy_intp i
+    cdef bint valid = True
+    for i in range(cnp.PyArray_SIZE(where)):
+        if positions[i] < 0:
+            positions[i] += size
+        if positions[i] >= size:
+            valid = False
+    return valid
+
+
+cdef RecordArray new_recordarray(
+    list contents, list fields, object length, object parameters, Backend backend
+):
+    """RecordArray(contents, fields, length, parameters=parameters, backend=backend) with valid arguments."""
+    cdef Content content
+    cdef bint same_backend = True
+    for content in contents:
+        if content._backend is not backend:
+            same_backend = False
+    if not same_backend or (
+        parameters is not None and parameters.get("__array__") is not None
+    ):
+        # check the arguments, and raise an error if they are not valid
+        return RecordArray(
+            contents, fields, length, parameters=parameters, backend=backend
+        )
+    cdef RecordArray out = RecordArray.__new__(RecordArray)
+    out._contents = contents
+    out._fields = fields
+    out._length = _calculate_recordarray_length(contents, length, backend)
+    out._parameters = parameters
+    out._backend = backend
+    out.count_nesting()
+    return out
+
+
+cdef list trimmed_contents(RecordArray layout):
+    # a function of the module, because a nested one would be a reference cycle
+    if layout._backend.known_data:
+        return [first(<Content?>x, layout.length_()) for x in contents_to_visit(layout)]
+    else:
+        layout._touch_data(recursive=False)
+        return contents_to_visit(layout)
+
+
+cdef class RecordArray(LazyLengthContent):
+    """RecordArray(contents, fields, length=None, length_generator=None, *, parameters=None, backend=None)
+--
+
+    RecordArray represents an array of tuples or records, all with the
+    same type. Its `contents` is an ordered list of arrays.
+
+    * If `fields` is None, the data are tuples, indexed only by their order.
+    * Otherwise, `fields` is an ordered list of names with the same length as
+      the `contents`, associating a field name to every content.
+
+    The length of the RecordArray, if not given, is the length of its shortest
+    content; all are aligned element-by-element. If a RecordArray has zero contents,
+    it may still represent a non-empty array. In that case, its length is specified
+    by a `length` parameter.
+
+    RecordArrays correspond to Apache Arrow's
+    [struct type](https://arrow.apache.org/docs/format/Columnar.html#struct-layout).
+
+    To illustrate how the constructor arguments are interpreted, the following is a
+    simplified implementation of `__init__`, `__len__`, and `__getitem__`::
+
+        class RecordArray(Content):
+            def __init__(self, contents, fields, length):
+                assert isinstance(contents, list)
+                assert isinstance(length, int)
+                for x in contents:
+                    assert isinstance(x, Content)
+                    assert len(x) >= length
+                assert fields is None or isinstance(fields, list)
+                if isinstance(fields, list):
+                    assert len(fields) == len(contents)
+                    for x in fields:
+                        assert isinstance(x, str)
+                self.contents = contents
+                self.fields = fields
+                self.length = length
+
+            def __len__(self):
+                return self.length
+
+            def __getitem__(self, where):
+                if isinstance(where, int):
+                    if where < 0:
+                        where += len(self)
+                    assert 0 <= where < len(self)
+                    record = [x[where] for x in self.contents]
+                    if self.fields is None:
+                        return tuple(record)
+                    else:
+                        return dict(zip(self.fields, record))
+
+                elif isinstance(where, slice) and where.step is None:
+                    if len(self.contents) == 0:
+                        start = min(max(where.start, 0), self.length)
+                        stop = min(max(where.stop, 0), self.length)
+                        if stop < start:
+                            stop = start
+                        return RecordArray([], self.fields, stop - start)
+                    else:
+                        return RecordArray(
+                            [x[where] for x in self.contents],
+                            self.fields,
+                            where.stop - where.start,
+                        )
+
+                elif isinstance(where, str):
+                    if self.fields is None:
+                        try:
+                            i = int(where)
+                        except ValueError:
+                            pass
+                        else:
+                            if i < len(self.contents):
+                                return self.contents[i][0 : len(self)]
+                    else:
+                        try:
+                            i = self.fields.index(where)
+                        except ValueError:
+                            pass
+                        else:
+                            return self.contents[i][0 : len(self)]
+                    raise ValueError("field " + repr(where) + " not found")
+
+                else:
+                    raise AssertionError(where)
+    """
+
+    is_record = True
+    form_cls = RecordForm
+    _state_names = (
+        "_contents",
+        "_fields",
+        "_length",
+        "_length_generator",
+        "_backend",
+        "_parameters",
+    )
+
+    def __cinit__(self):
+        self.flags = IS_RECORD
+
+    cdef list contents_(self):
+        return self._contents
+
+    cdef list field_list(self):
+        return self._fields
+
+    cdef int set_state(self, dict state) except -1:
+        self._contents = state["_contents"]
+        self._fields = state["_fields"]
+        return LazyLengthContent.set_state(self, state)
+
+    def __init__(
+        self,
+        contents: Iterable[Content],
+        fields: Iterable[str] | None,
+        length: int | type[unknown_length] | None = None,
+        length_generator: Callable[[], ShapeItem] | None = None,
+        *,
+        parameters=None,
+        backend=None,
+    ):
+        if (
+            length is not None
+            and length is not unknown_length
+            and not (is_integer(length) and length >= 0)
+        ):
+            raise TypeError(
+                f"{type(self).__name__} 'length' must be a non-negative integer or None, not {length}"
+            )
+        if not isinstance(contents, Iterable):
+            raise TypeError(
+                f"{type(self).__name__} 'contents' must be iterable, not {contents!r}"
+            )
+        if type(contents) is not list:
+            contents = list(contents)
+
+        # Take backend from contents
+        for content in contents:
+            if not isinstance(content, Content):
+                raise TypeError(
+                    f"{type(self).__name__} all 'contents' must be Content subclasses, not {content!r}"
+                )
+            if backend is None:
+                backend = (<Content>content)._backend
+            elif backend is not (<Content>content)._backend:
+                raise TypeError(
+                    f"{type(self).__name__} 'contents' must use the same array library (backend): {type(backend).__name__} vs {type(content.backend).__name__}"
+                )
+
+        # If no content backend was found, then choose our own
+        if backend is None:
+            backend = NumpyBackend.instance()
+
+        length = _calculate_recordarray_length(contents, length, backend)
+
+        if isinstance(fields, Iterable):
+            if type(fields) is not list:
+                fields = list(fields)
+            if not all(isinstance(x, str) for x in fields):
+                raise TypeError(
+                    f"{type(self).__name__} 'fields' must all be strings, not {fields!r}"
+                )
+            if not len(contents) == len(fields):
+                raise ValueError(
+                    f"{type(self).__name__} len(contents) ({len(contents)}) must be equal to len(fields) ({len(fields)})"
+                )
+        elif fields is not None:
+            raise TypeError(
+                f"{type(self).__name__} 'fields' must be an iterable or None, not {fields!r}"
+            )
+
+        self._contents = contents
+        self._fields = fields
+        # TODO: maybe need to store original `length` arg separately to the
+        #       computed version (for typetracer conversions)
+        self.init_length(length, length_generator)
+        self._init(parameters, backend)
+
+    @property
+    def contents(self) -> list[Content]:
+        return self._contents
+
+    @property
+    def is_leaf(self) -> bool:
+        return len(self._contents) == 0
+
+    def index_to_field(self, index: int) -> str:
+        return index_to_field(self, index)
+
+    def field_to_index(self, field: str) -> int:
+        return field_to_index(self, field)
+
+    def has_field(self, field: str) -> bool:
+        return has_field(self, field)
+
+    def copy(
+        self,
+        contents=UNSET,
+        fields=UNSET,
+        length=UNSET,
+        length_generator=UNSET,
+        *,
+        parameters=UNSET,
+        backend=UNSET,
+    ):
+        generator = self._length_generator
+        return RecordArray(
+            self._contents if contents is UNSET else contents,
+            self._fields if fields is UNSET else fields,
+            self._length if length is UNSET else length,
+            generator if length_generator is UNSET else length_generator,
+            parameters=self._parameters if parameters is UNSET else parameters,
+            backend=self._backend if backend is UNSET else backend,
+        )
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return self.copy(
+            contents=[copy.deepcopy(x, memo) for x in contents_to_visit(self)],
+            fields=copy.deepcopy(self._fields, memo),
+            parameters=copy.deepcopy(self._parameters, memo),
+        )
+
+    @classmethod
+    def simplified(
+        cls,
+        contents,
+        fields,
+        length=None,
+        length_generator=None,
+        *,
+        parameters=None,
+        backend=None,
+    ):
+        return cls(
+            contents,
+            fields,
+            length,
+            length_generator,
+            parameters=parameters,
+            backend=backend,
+        )
+
+    def to_tuple(self) -> Self:
+        generator = self._length_generator
+        return RecordArray(
+            self._contents,
+            None,
+            self._length,
+            generator,
+            parameters=None,
+            backend=self._backend,
+        )
+
+    def _form_with_key(self, getkey: Callable[[Content], str | None]) -> RecordForm:
+        form_key = getkey(self)
+        return self.form_cls(
+            [x._form_with_key(getkey) for x in contents_to_visit(self)],
+            self._fields,
+            parameters=self._parameters,
+            form_key=form_key,
+        )
+
+    def _form_with_key_path(self, path: FormKeyPathT) -> RecordForm:
+        # explicitly use `self.fields` instead of `self._fields`,
+        # because we want string-typed field names in the path -
+        # also for tuple records
+        contents = [
+            x._form_with_key_path((*path, k))
+            for k, x in zip(self.fields, contents_to_visit(self), strict=True)
+        ]
+
+        return self.form_cls(
+            contents,
+            self._fields,
+            parameters=self._parameters,
+            form_key=repr(path),
+        )
+
+    def _to_buffers(
+        self,
+        form: Form,
+        getkey: Callable[[Content, Form, str], str],
+        container: MutableMapping[str, ArrayLike],
+        Backend backend,
+        byteorder: str,
+    ):
+        assert isinstance(form, self.form_cls)
+        for i, content in enumerate(contents_to_visit(self)):
+            content._to_buffers(form.content(i), getkey, container, backend, byteorder)
+
+    def _to_typetracer(self, forget_length: bool) -> Self:
+        backend = TypeTracerBackend.instance()
+        contents = [x._to_typetracer(forget_length) for x in contents_to_visit(self)]
+        return RecordArray(
+            contents,
+            self._fields,
+            unknown_length if forget_length else self._length,
+            parameters=self._parameters,
+            backend=backend,
+        )
+
+    def _touch_data(self, recursive: bool):
+        if recursive:
+            for x in contents_to_visit(self):
+                x._touch_data(recursive)
+
+    def _touch_shape(self, recursive: bool):
+        if recursive:
+            for x in contents_to_visit(self):
+                x._touch_shape(recursive)
+
+    cdef object compute_length(self, object generator):
+        length = unknown_length if generator is None else generator()
+        length = _calculate_recordarray_length(
+            self._contents, length if length is not unknown_length else None, self._backend
+        )
+        assert is_integer(length), (
+            f"RecordArray length must be an integer for an array with concrete data, not {type(length)}"
+        )
+        return length
+
+    def __repr__(self):
+        return self._repr("", "", "")
+
+    def _repr(self, indent, pre, post):
+        out = [indent, pre, "<RecordArray is_tuple="]
+        out.append(repr(json.dumps(self.is_tuple)))
+        out.append(" len=")
+        out.append(repr(str(ak._util.maybe_length_of(self))))
+        out.append(">")
+        out.extend(self._repr_extra(indent + "    "))
+        out.append("\n")
+
+        if self._fields is None:
+            for i, x in enumerate(contents_to_visit(self)):
+                out.append(f"{indent}    <content index={str(i)!r}>\n")
+                out.append(x._repr(indent + "        ", "", "\n"))
+                out.append(indent + "    </content>\n")
+        else:
+            for i, x in enumerate(contents_to_visit(self)):
+                out.append(
+                    f"{indent}    <content index={str(i)!r} field={self._fields[i]!r}>\n"
+                )
+                out.append(x._repr(indent + "        ", "", "\n"))
+                out.append(indent + "    </content>\n")
+
+        out.append(indent + "</RecordArray>")
+        out.append(post)
+        return "".join(out)
+
+    def content(self, index_or_field: str | SupportsIndex) -> Content:
+        return self.trimmed(select_content(self, index_or_field))
+
+    cdef Content trimmed(self, Content content):
+        length = self.length_()
+        if length is unknown_length:
+            # asking for the content's length would report its shape as touched
+            return content
+        content_length = content.length_()
+        if content_length is unknown_length or content_length == length:
+            return content
+        else:
+            return first(content, length)
+
+    def maybe_content(self, index_or_field) -> Content:
+        if self.has_field(index_or_field):
+            return self.content(index_or_field)
+        else:
+            return IndexedOptionArray(
+                Index64(
+                    self._backend.nplike.full(self.length_(), -1, dtype=np.int64)
+                ),
+                EmptyArray(),
+            )
+
+    cpdef Content _getitem_nothing(self):
+        return self._getitem_range(0, 0)
+
+    def _is_getitem_at_placeholder(self) -> bool:
+        return False
+
+    def _is_getitem_at_virtual(self) -> bool:
+        return False
+
+    cpdef object _getitem_at(self, object where):
+        if self.length_() is not unknown_length and where < 0:
+            where += self.length_()
+
+        if not (self.length_() is unknown_length or (0 <= where < self.length_())):
+            raise ak._errors.index_error(self, where)
+        return Record(self, where)
+
+    cpdef Content _getitem_range(self, object start, object stop):
+        if not self._backend.known_data:
+            self._touch_shape(recursive=False)
+
+            start, stop, _, length = self._backend.nplike.derive_slice_for_length(
+                slice(start, stop), self.length_()
+            )
+        else:
+            start, stop, _ = slice(start, stop).indices(self.length_())
+            length = max(0, stop - start)
+
+        # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
+        # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
+        if self._backend.known_data and (
+            start == 0 and stop == length == self.length_()
+        ):
+            return self
+
+        if len(self._contents) == 0:
+            return RecordArray(
+                [],
+                self._fields,
+                length,
+                parameters=self._parameters,
+                backend=self._backend,
+            )
+        else:
+            return new_recordarray(
+                [
+                    (<Content?>x)._getitem_range(start, stop)
+                    for x in contents_to_visit(self)
+                ],
+                self._fields,
+                length,
+                self._parameters,
+                self._backend,
+            )
+
+    def _getitem_field(
+        self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()
+    ) -> Content:
+        if len(only_fields) == 0:
+            return self.content(where)
+
+        else:
+            nexthead, nexttail = head_tail(only_fields)
+            if isinstance(nexthead, str):
+                return self.content(where)._getitem_field(nexthead, nexttail)
+            else:
+                return self.content(where)._getitem_fields(nexthead, nexttail)
+
+    def _getitem_fields(
+        self, where: list[str | SupportsIndex], only_fields: tuple[str, ...] = ()
+    ) -> Content:
+        indexes = [self.field_to_index(field) for field in where]
+        if self._fields is None:
+            fields = None
+        else:
+            fields = [self._fields[i] for i in indexes]
+
+        if len(only_fields) == 0:
+            contents = [self.content(i) for i in indexes]
+        else:
+            nexthead, nexttail = head_tail(only_fields)
+            if isinstance(nexthead, str):
+                contents = [
+                    self.content(i)._getitem_field(nexthead, nexttail) for i in indexes
+                ]
+            else:
+                contents = [
+                    self.content(i)._getitem_fields(nexthead, nexttail) for i in indexes
+                ]
+        generator = self._length_generator
+        return RecordArray(
+            contents,
+            fields,
+            self._length,
+            generator,
+            parameters=None,
+            backend=self._backend,
+        )
+
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
+        assert isinstance(carry, Index)
+
+        if allow_lazy:
+            where = carry._data
+
+            if allow_lazy != "copied":
+                where = where.copy()
+
+            # look at the array and not at the tag: users can change the dtype of a buffer
+            if (
+                type(where) is cnp.ndarray
+                and cnp.PyArray_TYPE(<cnp.ndarray>where) == cnp.NPY_INT64
+                and cnp.PyArray_ISCARRAY(<cnp.ndarray>where)
+            ):
+                if not wrap_negative(<cnp.ndarray>where, self.length_()):
+                    raise ak._errors.index_error(self, where)
+            elif self._backend.known_data:
+                negative = where < 0
+                if self._backend.nplike.any(negative):
+                    where[negative] += self.length_()
+
+                if self._backend.nplike.any(where >= self.length_()):
+                    raise ak._errors.index_error(self, where)
+
+            nextindex = Index64(where, nplike=self._backend.nplike)
+            return IndexedArray(nextindex, self, parameters=None)
+
+        else:
+            contents = [
+                self.trimmed(x)._carry(carry, allow_lazy)
+                for x in contents_to_visit(self)
+            ]
+
+            # if issubclass(carry.dtype.type, np.integer):
+            #     length = carry.length_()
+            # else:
+            #     length = self.length_()
+            return new_recordarray(
+                contents,
+                self._fields,
+                carry.length_(),
+                self._parameters,
+                self._backend,
+            )
+
+    def _getitem_next_jagged(
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
+    ) -> Content:
+        contents = []
+        for i in range(len(contents_to_visit(self))):
+            contents.append(
+                self.content(i)._getitem_next_jagged(
+                    slicestarts, slicestops, slicecontent, tail
+                )
+            )
+        return RecordArray(
+            contents, self._fields, self.length_(), parameters=None, backend=self._backend
+        )
+
+    def _getitem_next(
+        self,
+        head: SliceItem | tuple,
+        tail: tuple[SliceItem, ...],
+        Index advanced,
+    ) -> Content:
+        if head is NO_HEAD:
+            return self
+
+        elif isinstance(head, str):
+            return self._getitem_next_field(head, tail, advanced)
+
+        elif isinstance(head, list):
+            return self._getitem_next_fields(head, tail, advanced)
+
+        elif isinstance(head, IndexedOptionArray):
+            return self._getitem_next_missing(head, tail, advanced)
+
+        else:
+            nexthead, nexttail = head_tail(tail)
+
+            contents = []
+            for i in range(len(contents_to_visit(self))):
+                contents.append(self.content(i)._getitem_next(head, (), advanced))
+
+            parameters = None
+            if (
+                isinstance(
+                    head,
+                    (
+                        slice,
+                        ListOffsetArray,
+                        IndexedOptionArray,
+                    ),
+                )
+                or head is Ellipsis
+                or advanced is None
+            ):
+                parameters = self._parameters
+            next = RecordArray(
+                contents,
+                self._fields,
+                self.length_(),
+                parameters=parameters,
+                backend=self._backend,
+            )
+            return next._getitem_next(nexthead, nexttail, advanced)
+
+    def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            raise AxisError("axis=0 not allowed for flatten")
+
+        elif posaxis is not None and posaxis + 1 == depth + 1:
+            raise ValueError(
+                "arrays of records cannot be flattened (but their contents can be; try a different 'axis')"
+            )
+
+        else:
+            contents = []
+            for content in contents_to_visit(self):
+                if posaxis is None:
+                    content_posaxis = maybe_posaxis(content, axis, depth)
+                    if content_posaxis is not None and content_posaxis + 1 == depth + 1:
+                        raise ValueError(
+                            "arrays of records cannot be flattened (but their contents can be; try a different 'axis')"
+                        )
+                trimmed = content._getitem_range(0, self.length_())
+                offsets, flattened = trimmed._offsets_and_flattened(axis, depth)
+                if self._backend.known_data and offsets.length != 0:
+                    raise AssertionError(
+                        "RecordArray content with axis > depth + 1 returned a non-empty offsets from offsets_and_flattened"
+                    )
+                contents.append(flattened)
+            offsets = Index64.zeros(
+                0,
+                nplike=self._backend.nplike,
+                dtype=np.int64,
+            )
+            return (
+                offsets,
+                RecordArray(
+                    contents,
+                    self._fields,
+                    self.length_(),
+                    parameters=None,
+                    backend=self._backend,
+                ),
+            )
+
+    def _mergemany(self, others: Sequence[Content]) -> Content:
+        if len(others) == 0:
+            return self
+
+        head, tail = self._merging_strategy(others)
+
+        parameters = self._parameters
+        headless = head[1:]
+
+        for_each_field = []
+        for field in contents_to_visit(self):
+            trimmed = field[0 : self.length_()]
+            for_each_field.append([trimmed])
+
+        if self.is_tuple:
+            for array in headless:
+                if isinstance(array, EmptyArray):
+                    continue
+
+                parameters = parameters_intersect(parameters, array._parameters)
+
+                if isinstance(array, RecordArray):
+                    if self.is_tuple:
+                        if len(self.contents) == len(array.contents):
+                            for i in range(len(self.contents)):
+                                field = array[self.index_to_field(i)]
+                                for_each_field[i].append(field[0 : array.length])
+                        else:
+                            raise ValueError(
+                                "cannot merge tuples with different numbers of fields"
+                            )
+                    else:
+                        raise ValueError("cannot merge tuple with non-tuple record")
+                else:
+                    raise AssertionError(
+                        "cannot merge "
+                        + type(self).__name__
+                        + " with "
+                        + type(array).__name__
+                    )
+
+        else:
+            these_fields = self._fields.copy()
+            these_fields.sort()
+
+            for array in headless:
+                parameters = parameters_intersect(parameters, array._parameters)
+
+                if isinstance(array, RecordArray):
+                    if not array.is_tuple:
+                        those_fields = array._fields.copy()
+                        those_fields.sort()
+
+                        if these_fields == those_fields:
+                            for i in range(len(self.contents)):
+                                field = array[self.index_to_field(i)]
+
+                                trimmed = field[0 : array.length]
+                                for_each_field[i].append(trimmed)
+                        else:
+                            raise AssertionError(
+                                "cannot merge records with different sets of field names"
+                            )
+                    else:
+                        raise AssertionError("cannot merge non-tuple record with tuple")
+
+                elif isinstance(array, EmptyArray):
+                    pass
+                else:
+                    raise AssertionError(
+                        "cannot merge "
+                        + type(self).__name__
+                        + " with "
+                        + type(array).__name__
+                    )
+
+        nextcontents = []
+        minlength = ak._util.UNSET
+        for forfield in for_each_field:
+            merged = forfield[0]._mergemany(forfield[1:])
+
+            nextcontents.append(merged)
+
+            if minlength is ak._util.UNSET or (
+                not (merged.length is unknown_length or minlength is unknown_length)
+                and merged.length < minlength
+            ):
+                minlength = merged.length
+
+        # `not for_each_field`: is a corner-case when all
+        # the arrays are empty and have no fields either.
+        if minlength is unknown_length or not for_each_field:
+            from operator import attrgetter
+
+            minlength = self.length_()
+            minlength += sum(map(attrgetter("length"), headless))
+
+        next = RecordArray(
+            nextcontents,
+            self._fields,
+            minlength,
+            parameters=parameters,
+            backend=self._backend,
+        )
+
+        if len(tail) == 0:
+            return next
+
+        reversed = tail[0]._reverse_merge(next)
+        if len(tail) == 1:
+            return reversed
+        else:
+            return reversed._mergemany(tail[1:])
+
+    def _fill_none(self, value: Content) -> Content:
+        contents = []
+        for content in contents_to_visit(self):
+            contents.append(content._fill_none(value))
+        return RecordArray(
+            contents,
+            self._fields,
+            self.length_(),
+            parameters=self._parameters,
+            backend=self._backend,
+        )
+
+    def _local_index(self, axis, depth):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._local_index_axis0()
+        else:
+            contents = []
+            for content in contents_to_visit(self):
+                contents.append(content._local_index(axis, depth))
+            return RecordArray(
+                contents,
+                self._fields,
+                self.length_(),
+                parameters=self._parameters,
+                backend=self._backend,
+            )
+
+    def _numbers_to_type(self, name, including_unknown):
+        contents = []
+        for x in contents_to_visit(self):
+            contents.append(x._numbers_to_type(name, including_unknown))
+        return RecordArray(
+            contents,
+            self._fields,
+            self.length_(),
+            parameters=self._parameters,
+            backend=self._backend,
+        )
+
+    def _is_unique(self, negaxis, starts, offsets, outlength):
+        for content in contents_to_visit(self):
+            if not content._is_unique(negaxis, starts, offsets, outlength):
+                return False
+        return True
+
+    def _unique(self, negaxis, starts, offsets, outlength):
+        raise NotImplementedError
+
+    def _argsort_next(
+        self, negaxis, starts, shifts, offsets, outlength, ascending, stable
+    ):
+        raise NotImplementedError
+
+    def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
+        contents = []
+        for content in contents_to_visit(self):
+            # Fields may extend past the record. Option layouts allocate carries
+            # from their length, while the sorting offsets cover only records;
+            # trim first so those carries have no unwritten trailing entries.
+            trimmed = content._getitem_range(0, self.length_())
+            contents.append(
+                trimmed._sort_next(
+                    negaxis, starts, offsets, outlength, ascending, stable
+                )
+            )
+        return RecordArray(
+            contents,
+            self._fields,
+            self.length_(),
+            parameters=self._parameters,
+            backend=self._backend,
+        )
+
+    def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._combinations_axis0(n, replacement, recordlookup, parameters)
+        else:
+            if n != 1:
+                self._check_same_level(axis, depth)
+            contents = []
+            for content in contents_to_visit(self):
+                contents.append(
+                    content._combinations(
+                        n, replacement, recordlookup, parameters, axis, depth
+                    )
+                )
+            return RecordArray(
+                contents,
+                recordlookup,
+                self.length_(),
+                parameters=self._parameters,
+                backend=self._backend,
+            )
+
+    def _reduce_next(
+        self,
+        reducer,
+        negaxis,
+        starts,
+        shifts,
+        offsets,
+        outlength,
+        mask,
+        keepdims,
+        behavior,
+    ):
+        cdef Index outmask
+        reducer_recordclass = find_record_reducer(reducer, self, behavior)
+        if reducer_recordclass is None:
+            raise TypeError(
+                "no ak.{} overloads for custom types: {}".format(
+                    reducer.name, ", ".join(self.fields)
+                )
+            )
+        else:
+            # Positional reducers ultimately need to do more work when rebuilding the result
+            # so asking for a mask doesn't help us!
+            reducer_should_mask = mask and not reducer.needs_position
+
+            # In the offsets-pipeline, `offsets` is already monotonic by
+            # construction (one entry per outer bin in order), so we don't
+            # need the parents -> offsets converter that the original
+            # `awkward_RecordArray_reduce_nonlocal_outoffsets_64` provided
+            # nor its companion `carry` rearrangement: the reducer's output
+            # is already in bin order.
+            out = _apply_record_reducer(
+                reducer_recordclass,
+                ListOffsetArray(offsets, self),
+                reducer_should_mask,
+                behavior,
+            )
+
+            if out.is_option and not reducer_should_mask:
+                reason = (
+                    "reducer is positional"
+                    if reducer.needs_position
+                    else "mask is False"
+                )
+                raise TypeError(
+                    f"a custom implementation of the reducer {reducer.name} for {self.parameter('__record__')!r} "
+                    f"returned an option when it was not expected ({reason})"
+                )
+
+            # Record-reducer overrides (e.g. `_argmin_pair`, `overload_argmax`)
+            # already return *row-relative* indices: the user typically writes
+            # something like `ak.argmax(array["rho"], axis=-1, ...)` inside
+            # their override, which yields per-row indices. The standard
+            # `awkward_NumpyArray_reduce_adjust_starts_*` kernels are designed
+            # to convert ABSOLUTE argmin/argmax indices (as produced by the
+            # leaf NumpyArray reducer) into row-relative form by subtracting
+            # `starts[k]`. Applying that subtraction here would be a second
+            # adjustment on already-correct values, producing negatives like
+            # `0 - 3 = -3`. So we skip the `starts` adjustment for record
+            # reducers — the override is the authoritative source of position
+            # info. The `shifts` correction, however, still applies: when an
+            # option-type ancestor dropped missing values *inside* lists,
+            # `shifts[i]` (indexed by absolute position `i` in `self`) restores
+            # positions in the original, with-Nones coordinate system, and the
+            # override cannot know about it.
+            if reducer.needs_position and shifts is not None:
+                assert isinstance(out, NumpyArray)
+                # Under typetracer, overrides use `length_zero_if_typetracer`
+                # and return a length-zero NumPy-backed layout; move it back
+                # onto our backend (where the kernels below are no-ops).
+                if out.backend is not self._backend:
+                    out = out.to_backend(self._backend)
+                assert (
+                    out.backend is self._backend
+                    and offsets.nplike is self._backend.nplike
+                    and starts.nplike is self._backend.nplike
+                    and shifts.nplike is self._backend.nplike
+                )
+                # Step 1: row-relative -> absolute (in the compacted, i.e.
+                # missing-values-projected, coordinate system). The adjust
+                # kernels compute `toptr[k] -= starts[k]` (skipping masked,
+                # negative entries), so passing the *negated* bin starts adds
+                # `offsets[k]` on.
+                negated_bin_starts = Index64(-offsets.data)
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_NumpyArray_reduce_adjust_starts_64(
+                        self._backend,
+                        out.data,
+                        outlength,
+                        offsets.data,
+                        negated_bin_starts._data,
+                    )
+                )
+                # Step 2: the standard correction, identical to the leaf
+                # NumpyArray reducer path: `toptr[k] += shifts[toptr[k]] -
+                # starts[k]`. `shifts[i]` maps absolute compacted positions to
+                # the original (with-Nones) coordinate system and `starts` are
+                # the original row starts, so this also restores row-relative
+                # form.
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_NumpyArray_reduce_adjust_starts_shifts_64(
+                        self._backend,
+                        out.data,
+                        outlength,
+                        offsets.data,
+                        starts.data,
+                        shifts.data,
+                    )
+                )
+
+            if mask:
+                outmask = Index8.empty(outlength, self._backend.nplike)
+                assert outmask._nplike is self._backend.nplike
+
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_NumpyArray_reduce_mask_ByteMaskedArray_64(
+                        self._backend,
+                        outmask._data,
+                        offsets.data,
+                        outlength,
+                    )
+                )
+
+                out = ByteMaskedArray.simplified(
+                    outmask, out, False, parameters=None
+                )
+
+            if keepdims:
+                out = RegularArray(out, 1, self.length_(), parameters=None)
+
+            return out
+
+    def _validity_error(self, path):
+        if self._backend.known_data:
+            for i, cont in enumerate(self.contents):
+                if cont.length < self.length_():
+                    return f"at {path} ({type(self)!r}): len(field({i})) < len(recordarray)"
+        for i, cont in enumerate(contents_to_visit(self)):
+            sub = cont._validity_error(f"{path}.field({i})")
+            if sub != "":
+                return sub
+
+        # Check for duplicate fields
+        if not self.is_tuple:
+            seen_fields = set()
+            for field in self._fields:
+                if field in seen_fields:
+                    return f"at {path} ({type(self)!r}): duplicate field {field!r}"
+                seen_fields.add(field)
+        return ""
+
+    def _nbytes_part(self):
+        result = 0
+        for content in contents_to_visit(self):
+            result = result + content._nbytes_part()
+        return result
+
+    def _pad_none(self, target, axis, depth, clip):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._pad_none_axis0(target, clip)
+        else:
+            if clip:
+                self._check_same_level(axis, depth, target)
+            contents = []
+            for content in contents_to_visit(self):
+                contents.append(content._pad_none(target, axis, depth, clip))
+            return RecordArray(
+                contents,
+                self._fields,
+                self.length_(),
+                parameters=self._parameters,
+                backend=self._backend,
+            )
+
+    def _to_arrow(
+        self,
+        pyarrow: Any,
+        mask_node: Content | None,
+        validbytes: Content | None,
+        length: int,
+        options: ToArrowOptions,
+    ):
+        values = [
+            (x if x.length == length else x[:length])._to_arrow(
+                pyarrow, mask_node, validbytes, length, options
+            )
+            for x in contents_to_visit(self)
+        ]
+
+        types = pyarrow.struct(
+            [
+                pyarrow.field(
+                    self.index_to_field(i),
+                    values[i].type,
+                    nullable=(
+                        mask_node is not None and mask_node._arrow_needs_option_type()
+                    )
+                    or x._arrow_needs_option_type(),
+                    metadata={
+                        b"option_type": b"True"
+                        if x._arrow_needs_option_type()
+                        else b"False",
+                    },
+                )
+                for i, x in enumerate(<object>self._contents)
+            ]
+        )
+
+        return pyarrow.Array.from_buffers(
+            ak._connect.pyarrow.to_awkwardarrow_type(
+                types,
+                options["extensionarray"],
+                options["record_is_scalar"],
+                mask_node,
+                self,
+            ),
+            length,
+            [ak._connect.pyarrow.to_validbits(validbytes)],
+            children=values,
+        )
+
+    def _to_backend_array(self, allow_missing, backend):
+        contents = [
+            self.content(i)._to_backend_array(allow_missing, backend)
+            for i in range(len(contents_to_visit(self)))
+        ]
+        if any(len(x.shape) != 1 for x in contents):
+            raise ValueError(f"cannot convert {self} into np.ndarray")
+
+        if not backend.nplike.supports_structured_dtypes:
+            raise TypeError(
+                f"backend {backend.name!r} does not support structured "
+                f"dtypes required for converting {type(self).__name__} "
+                f"into a backend array"
+            )
+        out = backend.nplike.empty(
+            self.length_(),
+            dtype=[
+                (str(n), x.dtype) for n, x in zip(self.fields, contents, strict=True)
+            ],
+        )
+        mask = None
+        for n, x in zip(self.fields, contents, strict=True):
+            if allow_missing and isinstance(x, self._backend.nplike.ma.MaskedArray):
+                if mask is None:
+                    mask = backend.nplike.ma.zeros(
+                        self.length_(), [(n, np.bool_) for n in self.fields]
+                    )
+                if x.mask is not None:
+                    mask[n] |= x.mask
+            out[n] = x
+
+        if mask is not None:
+            out = backend.nplike.ma.MaskedArray(out, mask)
+
+        return out
+
+    def _remove_structure(
+        self, Backend backend, options: RemoveStructureOptions
+    ) -> list[Content]:
+        if options["flatten_records"]:
+            out = []
+            for content in contents_to_visit(self):
+                out.extend(content[: self.length_()]._remove_structure(backend, options))
+            return out
+        elif options["allow_records"]:
+            return [self]
+        else:
+            in_function = ""
+            if options["function_name"] is not None:
+                in_function = " in " + options["function_name"]
+            raise TypeError(
+                f"encountered a record whilst removing array structure{in_function}, "
+                "but this operation does not support erasing records. "
+                "Try first calling `ak.ravel` or `ak.flatten(..., axis=None)."
+            )
+
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        depth: int,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
+
+        if options["return_array"]:
+
+            def continuation():
+                if not options["allow_records"]:
+                    raise ValueError(
+                        f"cannot broadcast records in {options['function_name']}"
+                    )
+                return new_recordarray(
+                    [
+                        content._recursively_apply(
+                            action,
+                            depth,
+                            copy_context(depth_context),
+                            lateral_context,
+                            options,
+                        )
+                        for content in trimmed_contents(self)
+                    ],
+                    self._fields,
+                    self.length_(),
+                    self._parameters if options["keep_parameters"] else None,
+                    self._backend,
+                )
+
+        else:
+
+            def continuation():
+                for content in trimmed_contents(self):
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
+        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
+
+    def _to_packed(self, recursive: bool = True) -> Self:
+        return RecordArray(
+            [
+                x[: self.length_()].to_packed(True) if recursive else x[: self.length_()]
+                for x in contents_to_visit(self)
+            ],
+            self._fields,
+            self.length_(),
+            parameters=self._parameters,
+            backend=self._backend,
+        )
+
+    def _to_list(self, behavior, json_conversions):
+        if not self._backend.known_data:
+            raise TypeError("cannot convert typetracer arrays to Python lists")
+
+        out = self._to_list_custom(behavior, json_conversions)
+        if out is not None:
+            return out
+
+        if self.is_tuple and json_conversions is None:
+            contents = [
+                x._to_list(behavior, json_conversions) for x in contents_to_visit(self)
+            ]
+            out = [None] * self.length_()
+            for i in range(self.length_()):
+                check_signals(i)
+                out[i] = tuple(x[i] for x in contents)
+            return out
+
+        else:
+            fields = self._fields
+            if fields is None:
+                fields = [str(i) for i in range(len(self._contents))]
+            contents = [
+                x._to_list(behavior, json_conversions) for x in contents_to_visit(self)
+            ]
+            out = [None] * self.length_()
+            for i in range(self.length_()):
+                check_signals(i)
+                out[i] = dict(zip(fields, [x[i] for x in contents], strict=True))
+            return out
+
+    def _to_backend(self, Backend backend) -> Self:
+        contents = [content.to_backend(backend) for content in contents_to_visit(self)]
+        generator = self._length_generator
+        return RecordArray(
+            contents,
+            self._fields,
+            length=self._length,
+            length_generator=generator,
+            parameters=self._parameters,
+            backend=backend,
+        )
+
+    def _materialize(self, type_) -> Self:
+        contents = [content.materialize(type_) for content in contents_to_visit(self)]
+        return RecordArray(
+            contents,
+            self._fields,
+            length=self.length_(),
+            parameters=self._parameters,
+            backend=self._backend,
+        )
+
+    @property
+    def _is_all_materialized(self) -> bool:
+        for content in contents_to_visit(self):
+            if not content.is_all_materialized:
+                return False
+        return True
+
+    @property
+    def _is_any_materialized(self) -> bool:
+        for content in contents_to_visit(self):
+            if content.is_any_materialized:
+                return True
+        return False
+
+    def _is_equal_to(
+        self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool
+    ) -> bool:
+        contents_to_visit(self)
+        return (
+            self._is_equal_to_generic(other, all_parameters)
+            and self.is_tuple == other.is_tuple
+            and set(self.fields) == set(other.fields)
+            and all(
+                self.content(field)._is_equal_to(
+                    other.content(field), index_dtype, numpyarray, all_parameters
+                )
+                for field in self.fields
+            )
+        )

@@ -1,9 +1,12 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
 
+# The modules of the subclasses import each other's types, for which all of them need this one
+from awkward.contents.content import Content  # noqa: F401
+
+# isort: split
 from awkward.contents.bitmaskedarray import BitMaskedArray  # noqa: F401
 from awkward.contents.bytemaskedarray import ByteMaskedArray  # noqa: F401
-from awkward.contents.content import Content  # noqa: F401
 from awkward.contents.emptyarray import EmptyArray  # noqa: F401
 from awkward.contents.indexedarray import IndexedArray  # noqa: F401
 from awkward.contents.indexedoptionarray import IndexedOptionArray  # noqa: F401

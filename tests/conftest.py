@@ -22,6 +22,8 @@ def _strict_array_interface(self):
     # goes through __array_interface__ and fails on placeholder buffers.
     # Use index.data instead. Tests themselves may still call np.asarray(index).
     # Skip NumPy's own Python frames (np.unique, np.sort, ...) to find the caller.
+    # Cython functions have no frames: compiled code is only seen when awkward's
+    # Python code calls it, not when a test calls it directly.
     frame = sys._getframe(1)
     while frame is not None and frame.f_code.co_filename.startswith(_NUMPY_SRC):
         frame = frame.f_back
@@ -33,7 +35,7 @@ def _strict_array_interface(self):
         # Record it too: callers such as np.array_equal swallow exceptions.
         _violations.append(message)
         raise AssertionError(message)
-    return _original_array_interface.fget(self)
+    return _original_array_interface.__get__(self)
 
 
 @pytest.fixture(autouse=True, scope="session")

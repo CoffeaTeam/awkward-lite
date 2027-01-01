@@ -112,7 +112,7 @@ def mask_parameters(awkwardarrow_type):
 
 
 def revertable(modified, original):
-    modified.__pyarrow_original = original
+    modified._pyarrow_original = original
     return modified
 
 
@@ -817,8 +817,11 @@ def to_awkwardarrow_type(
 @lru_cache
 def find_first_content_subclass(cls):
     for base_cls in reversed(cls.mro()):
-        if base_cls is not ak.contents.Content and issubclass(
-            base_cls, ak.contents.Content
+        # the classes of actual layouts, not the bases that they have in common
+        if (
+            base_cls is not ak.contents.Content
+            and issubclass(base_cls, ak.contents.Content)
+            and "form_cls" in vars(base_cls)
         ):
             return base_cls
     raise TypeError
@@ -840,18 +843,20 @@ def direct_Content_subclass_name(node):
 
 
 def is_revertable(akarray):
-    return hasattr(akarray, "__pyarrow_original")
+    return getattr(akarray, "_pyarrow_original", None) is not None
 
 
 def remove_optiontype(akarray):
-    if callable(akarray.__pyarrow_original):
-        return akarray.__pyarrow_original()
-    else:
-        return akarray.__pyarrow_original
+    original = form_remove_optiontype(akarray)
+    return original() if callable(original) else original
 
 
 def form_remove_optiontype(akform):
-    return akform.__pyarrow_original
+    if akform._pyarrow_original is None:
+        raise AttributeError(
+            f"{type(akform).__name__!r} object has no attribute '_pyarrow_original'"
+        )
+    return akform._pyarrow_original
 
 
 def handle_arrow(obj, generate_bitmasks=False, pass_empty_field=False):

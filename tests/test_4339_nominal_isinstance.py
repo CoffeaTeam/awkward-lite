@@ -20,10 +20,13 @@ from awkward._typing import NominalMeta
 
 # Every class that opts into the nominal metaclass.
 NOMINAL_CLASSES = [
-    Backend,
-    MaterializableArray,
     ArrayModuleNumpyLike,
     TypeTracer,
+]
+# Extension types have no other kind of instance check.
+EXTENSION_TYPES = [
+    Backend,
+    MaterializableArray,
     TypeTracerArray,
 ]
 
@@ -56,12 +59,16 @@ def test_real_implementations_are_still_instances():
     assert isinstance(layout.backend, Backend)
     assert isinstance(layout.backend.nplike, TypeTracer)
 
-    # the ArrayLike protocol is still part of the concrete classes' interface
-    assert ArrayLike in MaterializableArray.__mro__
-    assert ArrayLike in TypeTracerArray.__mro__
+    # the concrete classes still have everything in the ArrayLike protocol
+    assert len(ArrayLike.__abstractmethods__) > 20
+    for cls in (PlaceholderArray, VirtualNDArray, TypeTracerArray):
+        for name in ArrayLike.__abstractmethods__:
+            assert hasattr(cls, name)
 
 
-@pytest.mark.parametrize("cls", NOMINAL_CLASSES, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize(
+    "cls", NOMINAL_CLASSES + EXTENSION_TYPES, ids=lambda cls: cls.__name__
+)
 def test_duck_types_are_not_instances(cls):
     """A structurally compatible duck type is *not* an instance.
 
@@ -82,7 +89,8 @@ def test_duck_types_are_not_instances(cls):
             return np.arange(3)
 
     assert not isinstance(Duck(), cls)
-    cls.register(Duck)
+    if cls in NOMINAL_CLASSES:
+        cls.register(Duck)
     assert not isinstance(Duck(), cls)
     assert not issubclass(Duck, cls)
 

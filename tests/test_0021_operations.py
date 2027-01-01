@@ -248,6 +248,10 @@ def test_min_and_max_skip_nat(dtype):
     result = ak.to_numpy(ak.min(array, axis=1, initial=zero, mask_identity=False))
     np.testing.assert_array_equal(result, np.zeros(3, dtype=dtype))
 
+    # NaT as the initial value is the same as none
+    result = ak.min(array, axis=1, initial=np.array("NaT", dtype)[()])
+    np.testing.assert_array_equal(ak.to_numpy(result), data[[2, 3, 4]])
+
 
 def test_largest_time_is_not_nat():
     largest = np.iinfo(np.int64).max

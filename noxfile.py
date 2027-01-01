@@ -116,6 +116,8 @@ def clean(session):
         remove_if_found(
             pathlib.Path("include", "awkward", "kernels.h"),
             pathlib.Path("src", "awkward", "_cpp", "_kernel_signatures.py"),
+            pathlib.Path("src", "awkward", "_cpp", "_kernel_calls.pxi"),
+            pathlib.Path("src", "awkward", "_cpp", "_kernel_declarations.pxi"),
         )
     if args.tests or clean_all:
         remove_if_found(

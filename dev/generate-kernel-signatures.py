@@ -237,8 +237,154 @@ def by_signature(lib):
     print("           src/awkward/_cpp/_kernel_signatures.py...")
 
 
+def parse_type(typename):
+    """The C type and the number of pointers."""
+    pointers = typename.count("List[")
+    return typename.replace("Const[", "").replace("List[", "").rstrip("]"), pointers
+
+
+# the names of the types in awkward._cpp.kernels
+type_to_code = {
+    "bool": "BOOL",
+    "int8_t": "INT8",
+    "uint8_t": "UINT8",
+    "int16_t": "INT16",
+    "uint16_t": "UINT16",
+    "int32_t": "INT32",
+    "uint32_t": "UINT32",
+    "int64_t": "INT64",
+    "uint64_t": "UINT64",
+    "float": "FLOAT32",
+    "double": "FLOAT64",
+    "long double": "LONGDOUBLE",
+}
+
+
+def cython_type(typename):
+    """A type of the specification in Cython."""
+    name, pointers = parse_type(typename)
+    if pointers:
+        return type_to_ctype(typename).replace("bool", "cbool")
+    return "bint" if name == "bool" else name
+
+
+def convert(name, typename):
+    """The conversion of a Python object to a C number."""
+    if typename == "long double":
+        return f"longdouble({name})"
+    elif typename in ("bint", "float", "double"):
+        return name
+    else:
+        return f"integer({name})"
+
+
+def kernels_pxi(specification):
+    """The generated parts of awkward._cpp.kernels: one function for each kernel name,
+    which picks the specialization by the types of its arrays."""
+    print("Generating src/awkward/_cpp/_kernel_{declarations,calls}.pxi...")
+
+    banner = f"""# AUTO GENERATED ON {reproducible_datetime()}
+# DO NOT EDIT BY HAND!
+#
+# To regenerate file, run
+#
+#     python dev/generate-kernel-signatures.py
+#
+# (It is usually run as part of pip install . or localbuild.py.)
+
+"""
+    directory = os.path.join(CURRENT_DIR, "..", "src", "awkward", "_cpp")
+    with (
+        write_if_changed(
+            os.path.join(directory, "_kernel_declarations.pxi")
+        ) as declarations,
+        write_if_changed(os.path.join(directory, "_kernel_calls.pxi")) as calls,
+    ):
+        declarations.write(banner)
+        calls.write(banner + 'cdef extern from "awkward/kernels.h" nogil:\n')
+
+        for spec in specification["kernels"]:
+            for childfunc in spec["specializations"]:
+                # a kernel can have the same name as the function that calls it
+                name = childfunc["name"]
+                args = ", ".join(cython_type(x["type"]) for x in childfunc["args"])
+                calls.write(f'    ERROR c_{name} "{name}"({args})\n')
+
+        for spec in specification["kernels"]:
+            args = ", ".join(
+                f"object {x['name']}" for x in spec["specializations"][0]["args"]
+            )
+            signature = f"cdef object {spec['name']}(\n    Backend backend, {args}\n)"
+            declarations.write(signature + "\n")
+            calls.write(f"\n\n{signature}:\n")
+            write_call(spec, calls)
+
+    print("           src/awkward/_cpp/_kernel_{declarations,calls}.pxi.")
+
+
+def write_call(spec, file):
+    functions = spec["specializations"]
+    names = [x["name"] for x in functions[0]["args"]]
+    # the types of each argument, one for each specialization
+    types = {
+        name: [x["args"][i]["type"] for x in functions] for i, name in enumerate(names)
+    }
+    pointers = {name: parse_type(types[name][0])[1] for name in names}
+    arrays = [name for name in names if pointers[name]]
+    # what an array of pointers points to cannot be seen in the array
+    keys = [name for name in names if pointers[name] == 1]
+    numbers = [name for name in names if not pointers[name]]
+    # numbers that have another type in each specialization
+    varying = [name for name in numbers if len(set(types[name])) > 1]
+
+    file.write("    if not backend.known_data:\n")
+    file.write(f"        return touch(({', '.join(names)}))\n")
+    for name in arrays:
+        file.write(f"    cdef cnp.ndarray _{name} = buffer({name})\n")
+    for name in numbers:
+        if name in varying:
+            for typename in sorted(set(types[name])):
+                variable = f"_{name}_{type_to_code[typename].lower()}"
+                file.write(f"    cdef {typename} {variable}\n")
+        else:
+            typename = cython_type(types[name][0])
+            file.write(f"    cdef {typename} _{name} = {convert(name, typename)}\n")
+    codes = ", ".join(f"t{i} = type_of(_{name})" for i, name in enumerate(keys))
+    file.write(f"    cdef int {codes}\n")
+    file.write("    cdef ERROR err\n")
+
+    for which, function in enumerate(functions):
+        condition = " and ".join(
+            f"t{i} == {type_to_code[parse_type(types[name][which])[0]]}"
+            for i, name in enumerate(keys)
+        )
+        file.write(f"    {'elif' if which else 'if'} {condition}:\n")
+        args = []
+        for name in names:
+            if name in arrays:
+                args.append(
+                    f"<{cython_type(types[name][which])}>cnp.PyArray_DATA(_{name})"
+                )
+            elif name in varying:
+                typename = types[name][which]
+                variable = f"_{name}_{type_to_code[typename].lower()}"
+                file.write(f"        {variable} = {convert(name, typename)}\n")
+                args.append(variable)
+            else:
+                args.append(f"_{name}")
+        file.write(f"        with nogil:\n            err = c_{function['name']}(\n")
+        file.write("".join(f"                {arg},\n" for arg in args))
+        file.write("            )\n")
+
+    file.write("    else:\n")
+    keynames = "".join(f"_{name}, " for name in keys)
+    file.write(f"        no_kernel({spec['name']!r}, ({keynames}))\n")
+    file.write("    return None if err.str == NULL else failure(err)\n")
+
+
 if __name__ == "__main__":
     with open(os.path.join(CURRENT_DIR, "..", "kernel-specification.yml")) as specfile:
         specification = yaml.safe_load(specfile)
     include_kernels_h(specification)
     kernel_signatures_py(specification)
+    kernels_pxi(specification)

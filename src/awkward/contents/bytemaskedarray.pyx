@@ -1,0 +1,1167 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+from __future__ import annotations
+
+cimport awkward._cpp.kernels as kernels
+from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
+from awkward.contents.content cimport Content, copy_context
+from awkward.contents.indexedoptionarray cimport IndexedOptionArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.index cimport Index, Index64, Index8, IndexU8
+
+import copy
+import json
+import math
+from collections.abc import MutableMapping, Sequence
+
+import awkward as ak
+from awkward._backends.backend import Backend
+from awkward._layout import maybe_posaxis
+from awkward._nplikes.array_like import ArrayLike
+from awkward._nplikes.numpy import Numpy
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._nplikes.placeholder import PlaceholderArray
+from awkward._nplikes.shape import unknown_length
+from awkward._nplikes.typetracer import MaybeNone, TypeTracer
+from awkward._nplikes.virtual import VirtualNDArray
+from awkward._parameters import (
+    parameters_intersect,
+)
+from awkward._regularize import is_integer_like
+from awkward._typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Self,
+    SupportsIndex,
+)
+from awkward._util import UNSET
+from awkward.errors import AxisError
+from awkward.forms.bytemaskedform import ByteMaskedForm
+from awkward.forms.form import Form, FormKeyPathT
+
+if TYPE_CHECKING:
+    from awkward._slicing import SliceItem
+
+np = NumpyMetadata.instance()
+numpy = Numpy.instance()
+
+
+cdef class ByteMaskedArray(Content):
+    """ByteMaskedArray(mask, content, valid_when, *, parameters=None)
+--
+
+    The ByteMaskedArray implements an #ak.types.OptionType with two aligned
+    buffers, a boolean `mask` and `content`. At any element `i` where
+    `mask[i] == valid_when`, the value can be found at `content[i]`. If
+    `mask[i] != valid_when`, the value is missing (None).
+
+    This is equivalent to NumPy's
+    [masked arrays](https://docs.scipy.org/doc/numpy/reference/maskedarray.html)
+    if `valid_when=False`.
+
+    There is no Apache Arrow equivalent because Arrow
+    [uses bitmaps](https://arrow.apache.org/docs/format/Columnar.html#validity-bitmaps)
+    to mask all node types.
+
+    To illustrate how the constructor arguments are interpreted, the following is a
+    simplified implementation of `__init__`, `__len__`, and `__getitem__`::
+
+        class ByteMaskedArray(Content):
+            def __init__(self, mask, content, valid_when):
+                assert isinstance(mask, Index8)
+                assert isinstance(content, Content)
+                assert isinstance(valid_when, bool)
+                assert len(mask) <= len(content)
+                self.mask = mask
+                self.content = content
+                self.valid_when = valid_when
+
+            def __len__(self):
+                return len(self.mask)
+
+            def __getitem__(self, where):
+                if isinstance(where, int):
+                    if where < 0:
+                        where += len(self)
+                    assert 0 <= where < len(self)
+                    if self.mask[where] == self.valid_when:
+                        return self.content[where]
+                    else:
+                        return None
+
+                elif isinstance(where, slice) and where.step is None:
+                    return ByteMaskedArray(
+                        self.mask[where.start : where.stop],
+                        self.content[where.start : where.stop],
+                        valid_when=self.valid_when,
+                    )
+
+                elif isinstance(where, str):
+                    return ByteMaskedArray(
+                        self.mask, self.content[where], valid_when=self.valid_when
+                    )
+
+                else:
+                    raise AssertionError(where)
+    """
+
+    is_option = True
+    form_cls = ByteMaskedForm
+    _state_names = ("_mask", "_content", "_valid_when", "_backend", "_parameters")
+
+    def __cinit__(self):
+        self.flags = IS_OPTION
+
+    cdef Meta content_(self):
+        return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._mask = state["_mask"]
+        self._content = state["_content"]
+        self._valid_when = state["_valid_when"]
+        return Content.set_state(self, state)
+
+    def __init__(self, mask, content, valid_when, *, parameters=None):
+        if not isinstance(mask, Index8):
+            raise TypeError(
+                f"{type(self).__name__} 'mask' must be an Index with dtype=int8, not {mask!r}"
+            )
+        if not isinstance(content, Content):
+            raise TypeError(
+                f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
+            )
+        if (<Content>content).flags & (IS_UNION | IS_INDEXED | IS_OPTION):
+            raise TypeError(
+                "{0} cannot contain a union-type, option-type, or indexed 'content' ({1}); try {0}.simplified instead".format(
+                    type(self).__name__, type(content).__name__
+                )
+            )
+        if not isinstance(valid_when, bool):
+            raise TypeError(
+                f"{type(self).__name__} 'valid_when' must be boolean, not {valid_when!r}"
+            )
+        if (
+            (<Content>content)._backend.known_data
+            and (<Index>mask).maybe_length() is not unknown_length
+            and (<Content>content).maybe_length() is not unknown_length
+            and mask.length > content.length
+        ):
+            raise ValueError(
+                f"{type(self).__name__} len(mask) ({mask.length}) must be <= len(content) ({content.length})"
+            )
+
+        assert (<Index>mask)._nplike is (<Content>content)._backend.nplike
+
+        self._mask = mask
+        self._content = content
+        self._valid_when = valid_when
+        self._init(parameters, (<Content>content)._backend)
+
+    @property
+    def mask(self):
+        return self._mask
+
+    @property
+    def valid_when(self):
+        return self._valid_when
+
+    @property
+    def content(self) -> Content:
+        return self._content
+
+    def copy(self, mask=UNSET, content=UNSET, valid_when=UNSET, *, parameters=UNSET):
+        return ByteMaskedArray(
+            self._mask if mask is UNSET else mask,
+            self._content if content is UNSET else content,
+            self._valid_when if valid_when is UNSET else valid_when,
+            parameters=self._parameters if parameters is UNSET else parameters,
+        )
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return self.copy(
+            mask=copy.deepcopy(self._mask, memo),
+            content=copy.deepcopy(self._content, memo),
+            parameters=copy.deepcopy(self._parameters, memo),
+        )
+
+    @classmethod
+    def simplified(
+        cls,
+        mask,
+        content,
+        valid_when,
+        *,
+        parameters=None,
+    ):
+        if content.is_union or content.is_indexed or content.is_option:
+            backend = content.backend
+            index = Index64.empty(mask.length, nplike=backend.nplike)
+            backend.maybe_kernel_error(
+                kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
+                    backend,
+                    index._data,
+                    mask.data,
+                    mask.length,
+                    valid_when,
+                ),
+            )
+            if content.is_union:
+                return content._union_of_optionarrays(index, parameters)
+            else:
+                return IndexedOptionArray.simplified(
+                    index, content, parameters=parameters
+                )
+        else:
+            return cls(mask, content, valid_when, parameters=parameters)
+
+    def _form_with_key(self, getkey: Callable[[Content], str | None]) -> ByteMaskedForm:
+        form_key = getkey(self)
+        return self.form_cls(
+            self._mask.form,
+            self._content._form_with_key(getkey),
+            self._valid_when,
+            parameters=self._parameters,
+            form_key=form_key,
+        )
+
+    def _form_with_key_path(self, path: FormKeyPathT) -> ByteMaskedForm:
+        return self.form_cls(
+            self._mask.form,
+            self._content._form_with_key_path((*path, None)),
+            self._valid_when,
+            parameters=self._parameters,
+            form_key=repr(path),
+        )
+
+    def _to_buffers(
+        self,
+        form: Form,
+        getkey: Callable[[Content, Form, str], str],
+        container: MutableMapping[str, ArrayLike],
+        backend: Backend,
+        byteorder: str,
+    ):
+        assert isinstance(form, self.form_cls)
+        key = getkey(self, form, "mask")
+        container[key] = ak._util.native_to_byteorder(
+            self._mask.raw(backend.nplike), byteorder
+        )
+        self._content._to_buffers(form.content, getkey, container, backend, byteorder)
+
+    def _to_typetracer(self, forget_length: bool) -> Self:
+        tt = TypeTracer.instance()
+        mask = self._mask.to_nplike(tt)
+        return ByteMaskedArray(
+            mask.forget_length() if forget_length else mask,
+            self._content._to_typetracer(forget_length),
+            self._valid_when,
+            parameters=self._parameters,
+        )
+
+    def _touch_data(self, recursive: bool):
+        self._mask._touch_data()
+        if recursive:
+            self._content._touch_data(recursive)
+
+    def _touch_shape(self, recursive: bool):
+        self._mask._touch_shape()
+        if recursive:
+            self._content._touch_shape(recursive)
+
+    cdef object length_(self):
+        return self._mask.length_()
+
+    cdef object maybe_length(self):
+        return self._mask.maybe_length()
+
+    def _forget_length(self):
+        return ByteMaskedArray(
+            self._mask.forget_length(),
+            self._content,
+            self._valid_when,
+            parameters=self._parameters,
+        )
+
+    def __repr__(self):
+        return self._repr("", "", "")
+
+    def _repr(self, indent, pre, post):
+        out = [indent, pre, "<ByteMaskedArray valid_when="]
+        out.append(repr(json.dumps(self._valid_when)))
+        out.append(" len=")
+        out.append(repr(str(ak._util.maybe_length_of(self))))
+        out.append(">")
+        out.extend(self._repr_extra(indent + "    "))
+        out.append("\n")
+        out.append(self._mask._repr(indent + "    ", "<mask>", "</mask>\n"))
+        out.append(self._content._repr(indent + "    ", "<content>", "</content>\n"))
+        out.append(indent + "</ByteMaskedArray>")
+        out.append(post)
+        return "".join(out)
+
+    def to_IndexedOptionArray64(self) -> IndexedOptionArray:
+        index = Index64.empty(self._mask.length_(), nplike=self._backend.nplike)
+        assert (
+            index._nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ByteMaskedArray_toIndexedOptionArray(
+                self._backend,
+                index._data,
+                self._mask._data,
+                self._mask.length_(),
+                self._valid_when,
+            ),
+        )
+        return IndexedOptionArray(
+            index, self._content, parameters=self._parameters
+        )
+
+    def to_ByteMaskedArray(self, valid_when):
+        if valid_when == self._valid_when:
+            return self
+        else:
+            return ByteMaskedArray(
+                Index8(
+                    self._backend.nplike.astype(
+                        self._backend.nplike.logical_not(
+                            self._backend.nplike.astype(self._mask._data, dtype=np.bool_)
+                        ),
+                        dtype=np.int8,
+                    )
+                ),
+                self._content,
+                valid_when,
+                parameters=self._parameters,
+            )
+
+    def to_BitMaskedArray(self, valid_when, lsb_order):
+        if not self._backend.known_data:
+            self._touch_data(recursive=False)
+            if self.length_() is not unknown_length:
+                excess_length = math.ceil(self.length_() / 8.0)
+            else:
+                excess_length = unknown_length
+            return BitMaskedArray(
+                IndexU8(
+                    self._backend.nplike.empty(excess_length, dtype=np.uint8)
+                ),
+                self._content,
+                valid_when,
+                self.length_(),
+                lsb_order,
+                parameters=self._parameters,
+            )
+
+        else:
+            bit_order = "little" if lsb_order else "big"
+            bytemask = self.mask_as_bool(valid_when).view(np.uint8)
+            bitmask = self.backend.nplike.packbits(bytemask, bitorder=bit_order)
+
+            return BitMaskedArray(
+                IndexU8(bitmask),
+                self._content,
+                valid_when,
+                self.length_(),
+                lsb_order,
+                parameters=self._parameters,
+            )
+
+    def mask_as_bool(self, valid_when: bool = True) -> ArrayLike:
+        if valid_when == self._valid_when:
+            return self._mask.raw(self._backend.nplike) != 0
+        else:
+            return self._mask.raw(self._backend.nplike) == 0
+
+    cpdef Content _getitem_nothing(self):
+        return self._content._getitem_range(0, 0)
+
+    def _is_getitem_at_placeholder(self) -> bool:
+        if isinstance(self._mask._data, PlaceholderArray):
+            return True
+        return self._content._is_getitem_at_placeholder()
+
+    def _is_getitem_at_virtual(self) -> bool:
+        is_virtual = (
+            isinstance(self._mask._data, VirtualNDArray)
+            and not self._mask._data.is_materialized
+        )
+        if is_virtual:
+            return True
+        return self._content._is_getitem_at_virtual()
+
+    cpdef object _getitem_at(self, object where):
+        if not self._backend.known_data:
+            self._touch_data(recursive=False)
+            return MaybeNone(self._content._getitem_at(where))
+
+        if where < 0:
+            where += self.length_()
+        if self._backend.known_data and not 0 <= where < self.length_():
+            raise ak._errors.index_error(self, where)
+        if (self._mask[where] != 0) == self._valid_when:
+            return self._content._getitem_at(where)
+        else:
+            return None
+
+    cpdef Content _getitem_range(self, object start, object stop):
+        if not self._backend.known_data:
+            self._touch_shape(recursive=False)
+            return self
+
+        # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
+        # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
+            return self
+
+        return ByteMaskedArray(
+            self._mask[start:stop],
+            self._content._getitem_range(start, stop),
+            self._valid_when,
+            parameters=self._parameters,
+        )
+
+    def _getitem_field(
+        self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()
+    ) -> Content:
+        return ByteMaskedArray.simplified(
+            self._mask,
+            self._content._getitem_field(where, only_fields),
+            self._valid_when,
+            parameters=None,
+        )
+
+    def _getitem_fields(
+        self, where: list[str | SupportsIndex], only_fields: tuple[str, ...] = ()
+    ) -> Content:
+        return ByteMaskedArray.simplified(
+            self._mask,
+            self._content._getitem_fields(where, only_fields),
+            self._valid_when,
+            parameters=None,
+        )
+
+    def _carry(self, Index carry, allow_lazy: bool) -> Content:
+        assert isinstance(carry, Index)
+
+        try:
+            nextmask = self._mask[carry._data]
+        except IndexError as err:
+            raise ak._errors.index_error(self, carry._data, str(err)) from err
+
+        return ByteMaskedArray.simplified(
+            nextmask,
+            self._content[: self._mask.length]._carry(carry, allow_lazy),
+            self._valid_when,
+            parameters=self._parameters,
+        )
+
+    def _nextcarry_outindex(self) -> tuple[int, Index64, Index64]:
+        _numnull = Index64.empty(1, nplike=self._backend.nplike)
+
+        assert (
+            _numnull._nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ByteMaskedArray_numnull(
+                self._backend,
+                _numnull._data,
+                self._mask._data,
+                self._mask.length_(),
+                self._valid_when,
+            )
+        )
+        numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
+        nextcarry = Index64.empty(
+            self.length_() - numnull,
+            nplike=self._backend.nplike,
+        )
+        outindex = Index64.empty(self.length_(), nplike=self._backend.nplike)
+        assert (
+            nextcarry._nplike is self._backend.nplike
+            and outindex._nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ByteMaskedArray_getitem_nextcarry_outindex(
+                self._backend,
+                nextcarry._data,
+                outindex._data,
+                self._mask.raw(self._backend.nplike),
+                self._mask.length_(),
+                self._valid_when,
+            )
+        )
+        return numnull, nextcarry, outindex
+
+    def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
+        if (
+            slicestarts.nplike.known_data
+            and self._backend.known_data
+            and slicestarts.length != self.length_()
+        ):
+            raise ak._errors.index_error(
+                self,
+                ListArray(
+                    slicestarts, slicestops, slicecontent, parameters=None
+                ),
+                f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
+            )
+
+        numnull, nextcarry, outindex = self._nextcarry_outindex()
+
+        reducedstarts = Index64.empty(
+            self.length_() - numnull,
+            nplike=self._backend.nplike,
+        )
+        reducedstops = Index64.empty(
+            self.length_() - numnull,
+            nplike=self._backend.nplike,
+        )
+
+        assert (
+            outindex.nplike is self._backend.nplike
+            and slicestarts.nplike is self._backend.nplike
+            and slicestops.nplike is self._backend.nplike
+            and reducedstarts._nplike is self._backend.nplike
+            and reducedstops._nplike is self._backend.nplike
+        )
+        error = kernels.awkward_MaskedArray_getitem_next_jagged_project(
+            self._backend,
+            outindex.data,
+            slicestarts.data,
+            slicestops.data,
+            reducedstarts._data,
+            reducedstops._data,
+            self.length_(),
+        )
+        if error is not None:
+            self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
+
+        next = self._content._carry(nextcarry, True)
+        out = next._getitem_next_jagged(reducedstarts, reducedstops, slicecontent, tail)
+
+        return IndexedOptionArray.simplified(
+            outindex, out, parameters=self._parameters
+        )
+
+    def _getitem_next_jagged(
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
+    ) -> Content:
+        return self._getitem_next_jagged_generic(
+            slicestarts, slicestops, slicecontent, tail
+        )
+
+    def _getitem_next(
+        self,
+        head: SliceItem | tuple,
+        tail: tuple[SliceItem, ...],
+        Index advanced,
+    ) -> Content:
+        if head is NO_HEAD:
+            return self
+
+        elif is_integer_like(head) or isinstance(
+            head, (slice, Index64, ListOffsetArray)
+        ):
+            _, nextcarry, outindex = self._nextcarry_outindex()
+            next = self._content._carry(nextcarry, True)
+            out = next._getitem_next(head, tail, advanced)
+            return IndexedOptionArray.simplified(
+                outindex, out, parameters=self._parameters
+            )
+
+        elif isinstance(head, str):
+            return self._getitem_next_field(head, tail, advanced)
+
+        elif isinstance(head, list):
+            return self._getitem_next_fields(head, tail, advanced)
+
+        elif head is np.newaxis:
+            return self._getitem_next_newaxis(tail, advanced)
+
+        elif head is Ellipsis:
+            return self._getitem_next_ellipsis(tail, advanced)
+
+        elif isinstance(head, IndexedOptionArray):
+            return self._getitem_next_missing(head, tail, advanced)
+
+        else:
+            raise AssertionError(repr(head))
+
+    def project(self, mask=None):
+        cdef Index nextmask
+        mask_length = self._mask.length_()
+        _numnull = Index64.zeros(1, nplike=self._backend.nplike)
+
+        if mask is not None:
+            if self._backend.known_data and mask_length != mask.length:
+                raise ValueError(
+                    f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({mask_length})"
+                )
+
+            nextmask = Index8.empty(mask_length, nplike=self._backend.nplike)
+            assert (
+                nextmask._nplike is self._backend.nplike
+                and mask.nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_ByteMaskedArray_overlay_mask(
+                    self._backend,
+                    nextmask._data,
+                    mask.data,
+                    self._mask._data,
+                    mask_length,
+                    self._valid_when,
+                )
+            )
+            valid_when = False
+            next = ByteMaskedArray(
+                nextmask, self._content, valid_when, parameters=self._parameters
+            )
+            return next.project()
+
+        else:
+            assert (
+                _numnull._nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_ByteMaskedArray_numnull(
+                    self._backend,
+                    _numnull._data,
+                    self._mask._data,
+                    mask_length,
+                    self._valid_when,
+                )
+            )
+            numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
+            nextcarry = Index64.empty(
+                mask_length - numnull, nplike=self._backend.nplike
+            )
+            assert (
+                nextcarry._nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_ByteMaskedArray_getitem_nextcarry(
+                    self._backend,
+                    nextcarry._data,
+                    self._mask._data,
+                    mask_length,
+                    self._valid_when,
+                )
+            )
+
+            return self._content._carry(nextcarry, True)
+
+    def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            raise AxisError("axis=0 not allowed for flatten")
+        else:
+            numnull, nextcarry, outindex = self._nextcarry_outindex()
+
+            next = self._content._carry(nextcarry, False)
+
+            offsets, flattened = next._offsets_and_flattened(axis, depth)
+
+            if offsets.length is not unknown_length and offsets.length == 0:
+                return (
+                    offsets,
+                    IndexedOptionArray(
+                        outindex, flattened, parameters=self._parameters
+                    ),
+                )
+
+            else:
+                outoffsets = Index64.empty(
+                    offsets.length + numnull,
+                    nplike=self._backend.nplike,
+                    dtype=np.int64,
+                )
+
+                assert (
+                    outoffsets._nplike is self._backend.nplike
+                    and outindex.nplike is self._backend.nplike
+                    and offsets.nplike is self._backend.nplike
+                )
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_IndexedArray_flatten_none2empty(
+                        self._backend,
+                        outoffsets._data,
+                        outindex.data,
+                        outindex.length,
+                        offsets.data,
+                        offsets.length,
+                    )
+                )
+                return (outoffsets, flattened)
+
+    def _reverse_merge(self, other):
+        return self.to_IndexedOptionArray64()._reverse_merge(other)
+
+    def _mergemany(self, others: Sequence[Content]) -> Content:
+        if len(others) == 0:
+            return self
+
+        if all(
+            isinstance(x, ByteMaskedArray) and x._valid_when == self._valid_when
+            for x in others
+        ):
+            parameters = self._parameters
+            self_length_scalar = self._backend.nplike.shape_item_as_index(self.length_())
+            masks = [self._mask._data[:self_length_scalar]]
+            tail_contents = []
+            length = 0
+            for x in others:
+                length_scalar = self._backend.nplike.shape_item_as_index(x.length)
+                parameters = parameters_intersect(parameters, x._parameters)
+                masks.append(x._mask.data[:length_scalar])
+                tail_contents.append(x._content[:length_scalar])
+                length += x.length
+
+            return ByteMaskedArray(
+                Index8(self._backend.nplike.concat(masks)),
+                self._content[:self_length_scalar]._mergemany(tail_contents),
+                self._valid_when,
+                parameters=parameters,
+            )
+
+        else:
+            return self.to_IndexedOptionArray64()._mergemany(others)
+
+    def _fill_none(self, value: Content) -> Content:
+        return self.to_IndexedOptionArray64()._fill_none(value)
+
+    def _local_index(self, axis, depth):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._local_index_axis0()
+        else:
+            _, nextcarry, outindex = self._nextcarry_outindex()
+
+            next = self._content._carry(nextcarry, False)
+            out = next._local_index(axis, depth)
+            return IndexedOptionArray.simplified(
+                outindex, out, parameters=self._parameters
+            )
+
+    def _numbers_to_type(self, name, including_unknown):
+        return ByteMaskedArray(
+            self._mask,
+            self._content._numbers_to_type(name, including_unknown),
+            self._valid_when,
+            parameters=self._parameters,
+        )
+
+    def _is_unique(self, negaxis, starts, offsets, outlength):
+        if self._mask.length_() is not unknown_length and self._mask.length_() == 0:
+            return True
+        return self.to_IndexedOptionArray64()._is_unique(
+            negaxis, starts, offsets, outlength
+        )
+
+    def _unique(self, negaxis, starts, offsets, outlength):
+        if self._mask.length_() is not unknown_length and self._mask.length_() == 0:
+            return self
+        return self.to_IndexedOptionArray64()._unique(
+            negaxis, starts, offsets, outlength
+        )
+
+    def _argsort_next(
+        self, negaxis, starts, shifts, offsets, outlength, ascending, stable
+    ):
+        return self.to_IndexedOptionArray64()._argsort_next(
+            negaxis, starts, shifts, offsets, outlength, ascending, stable
+        )
+
+    def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
+        return self.to_IndexedOptionArray64()._sort_next(
+            negaxis, starts, offsets, outlength, ascending, stable
+        )
+
+    def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
+        if n < 1:
+            raise ValueError("in combinations, 'n' must be at least 1")
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._combinations_axis0(n, replacement, recordlookup, parameters)
+        else:
+            _, nextcarry, outindex = self._nextcarry_outindex()
+
+            next = self._content._carry(nextcarry, True)
+            out = next._combinations(
+                n, replacement, recordlookup, parameters, axis, depth
+            )
+            return IndexedOptionArray.simplified(
+                outindex, out, parameters=parameters
+            )
+
+    def _reduce_next(
+        self,
+        reducer,
+        negaxis,
+        starts,
+        shifts,
+        offsets,
+        outlength,
+        mask,
+        keepdims,
+        behavior,
+    ):
+        mask_length = self._mask.length_()
+
+        _numnull = Index64.empty(1, nplike=self._backend.nplike)
+        assert (
+            _numnull._nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ByteMaskedArray_numnull(
+                self._backend,
+                _numnull._data,
+                self._mask._data,
+                mask_length,
+                self._valid_when,
+            )
+        )
+        numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
+
+        next_length = mask_length - numnull
+        nextcarry = Index64.empty(next_length, nplike=self._backend.nplike)
+        # nextoffsets describes the same `outlength` bins, but counting only the
+        # valid (unmasked) elements that survived this layer.
+        nextoffsets = Index64.empty(outlength + 1, nplike=self._backend.nplike)
+        outindex = Index64.empty(mask_length, nplike=self._backend.nplike)
+
+        assert (
+            nextcarry._nplike is self._backend.nplike
+            and nextoffsets._nplike is self._backend.nplike
+            and outindex._nplike is self._backend.nplike
+            and self._mask._nplike is self._backend.nplike
+            and offsets.nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_ByteMaskedArray_reduce_next_64(
+                self._backend,
+                nextcarry._data,
+                nextoffsets._data,
+                outindex._data,
+                self._mask._data,
+                offsets.data,
+                outlength,
+                self._valid_when,
+            )
+        )
+
+        branch, depth = self.branch_depth
+
+        if reducer.needs_position and (not branch and negaxis == depth):
+            nextshifts = Index64.empty(
+                next_length, nplike=self._backend.nplike
+            )
+            if shifts is None:
+                assert (
+                    nextshifts.nplike is self._backend.nplike
+                    and self._mask._nplike is self._backend.nplike
+                )
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_64(
+                        self._backend,
+                        nextshifts.data,
+                        self._mask._data,
+                        mask_length,
+                        self._valid_when,
+                    )
+                )
+            else:
+                assert (
+                    nextshifts.nplike is self._backend.nplike
+                    and self._mask._nplike is self._backend.nplike
+                )
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_ByteMaskedArray_reduce_next_nonlocal_nextshifts_fromshifts_64(
+                        self._backend,
+                        nextshifts.data,
+                        self._mask._data,
+                        mask_length,
+                        self._valid_when,
+                        shifts.data,
+                    )
+                )
+        else:
+            nextshifts = None
+
+        next = self._content._carry(nextcarry, False)
+
+        out = next._reduce_next(
+            reducer,
+            negaxis,
+            starts,
+            nextshifts,
+            nextoffsets,
+            outlength,
+            mask,
+            keepdims,
+            behavior,
+        )
+
+        if not branch and negaxis == depth:
+            return out
+        else:
+            if isinstance(out, RegularArray):
+                out_content = out.content
+            elif isinstance(out, ListOffsetArray):
+                # The `outindex` that will index into `out_content` is 0-based,
+                # so we should ensure that we normalise the list content to start
+                # at the first offset.
+                out_content = out.content[out.offsets[0] :]
+            else:
+                raise ValueError(
+                    "reduce_next with unbranching depth > negaxis is only "
+                    "expected to return RegularArray or ListOffsetArray64; "
+                    f"instead, it returned {type(out).__name__}"
+                )
+
+            outoffsets = Index64.empty(
+                starts.length + 1, nplike=self._backend.nplike
+            )
+            assert outoffsets._nplike is self._backend.nplike
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_reduce_next_fix_offsets_64(
+                    self._backend,
+                    outoffsets._data,
+                    starts.data,
+                    starts.length,
+                    outindex.length_(),
+                )
+            )
+
+            tmp = IndexedOptionArray.simplified(
+                outindex, out_content, parameters=None
+            )
+            return ListOffsetArray(outoffsets, tmp, parameters=None)
+
+    def _validity_error(self, path):
+        if self._backend.known_data and self._content.length_() < self.mask.length:
+            return f"at {path} ({type(self)!r}): len(content) < len(mask)"
+        else:
+            return self._content._validity_error(path + ".content")
+
+    def _nbytes_part(self):
+        return self.mask._nbytes_part() + self.content._nbytes_part()
+
+    def _pad_none(self, target, axis, depth, clip):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._pad_none_axis0(target, clip)
+        elif posaxis is not None and posaxis + 1 == depth + 1:
+            mask = Index8(self.mask_as_bool(valid_when=False))
+            index = Index64.empty(mask.length_(), nplike=self._backend.nplike)
+            assert (
+                index._nplike is self._backend.nplike
+                and self._mask._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(
+                    self._backend,
+                    index._data,
+                    mask._data,
+                    mask.length_(),
+                )
+            )
+            next = self.project()._pad_none(target, axis, depth, clip)
+            return IndexedOptionArray.simplified(
+                index, next, parameters=self._parameters
+            )
+        else:
+            return ByteMaskedArray(
+                self._mask,
+                self._content._pad_none(target, axis, depth, clip),
+                self._valid_when,
+                parameters=self._parameters,
+            )
+
+    def _to_arrow(
+        self,
+        pyarrow: Any,
+        mask_node: Content | None,
+        validbytes: Content | None,
+        length: int,
+        options: ToArrowOptions,
+    ):
+        this_validbytes = self.mask_as_bool(valid_when=True)
+
+        return self._content._to_arrow(
+            pyarrow,
+            self,
+            ak._connect.pyarrow.and_validbytes(validbytes, this_validbytes),
+            length,
+            options,
+        )
+
+    def _to_backend_array(self, allow_missing, backend):
+        return self.to_IndexedOptionArray64()._to_backend_array(allow_missing, backend)
+
+    def _remove_structure(
+        self, backend: Backend, options: RemoveStructureOptions
+    ) -> list[Content]:
+        branch, depth = self.branch_depth
+        if branch or options["drop_nones"] or depth > 1:
+            return self.project()._remove_structure(backend, options)
+        else:
+            return [self]
+
+    def _drop_none(self) -> Content:
+        return self.project()
+
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        depth: int,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
+        if self._backend.known_data:
+            content = self._content[0 : self._mask.length_()]
+        else:
+            content = self._content
+
+        if options["return_array"]:
+            if options["return_simplified"]:
+                make = ByteMaskedArray.simplified
+            else:
+                make = ByteMaskedArray
+
+            def continuation():
+                return make(
+                    self._mask,
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    ),
+                    self._valid_when,
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                content._recursively_apply(
+                    action,
+                    depth,
+                    copy_context(depth_context),
+                    lateral_context,
+                    options,
+                )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
+        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
+
+    def _to_packed(self, recursive: bool = True) -> Self:
+        if self._content.is_record:
+            next = self.to_IndexedOptionArray64()
+
+            content = (
+                next._content[: self._mask.length_()].to_packed(True)
+                if recursive
+                else next._content[: self._mask.length_()]
+            )
+
+            return IndexedOptionArray(
+                next._index, content, parameters=next._parameters
+            )
+
+        else:
+            content = (
+                self._content[: self._mask.length_()].to_packed(True)
+                if recursive
+                else self._content[: self._mask.length_()]
+            )
+
+            return ByteMaskedArray(
+                self._mask, content, self._valid_when, parameters=self._parameters
+            )
+
+    def _to_list(self, behavior, json_conversions):
+        if not self._backend.known_data:
+            raise TypeError("cannot convert typetracer arrays to Python lists")
+
+        out = self._to_list_custom(behavior, json_conversions)
+        if out is not None:
+            return out
+
+        mask = self.mask_as_bool(valid_when=True)
+        out = self._content._getitem_range(0, mask.size)._to_list(
+            behavior, json_conversions
+        )
+
+        for i, isvalid in enumerate(mask):
+            if not isvalid:
+                out[i] = None
+
+        return out
+
+    def _to_backend(self, backend: Backend) -> Self:
+        content = self._content.to_backend(backend)
+        mask = self._mask.to_nplike(backend.nplike)
+        return ByteMaskedArray(
+            mask, content, valid_when=self._valid_when, parameters=self._parameters
+        )
+
+    def _materialize(self, type_) -> Self:
+        content = self._content.materialize(type_)
+        mask = self._mask.materialize(type_)
+        return ByteMaskedArray(
+            mask, content, valid_when=self._valid_when, parameters=self._parameters
+        )
+
+    @property
+    def _is_all_materialized(self) -> bool:
+        return self._content.is_all_materialized and self._mask.is_all_materialized
+
+    @property
+    def _is_any_materialized(self) -> bool:
+        return self._content.is_any_materialized or self._mask.is_any_materialized
+
+    def _is_equal_to(
+        self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool
+    ) -> bool:
+        return (
+            self._is_equal_to_generic(other, all_parameters)
+            and self._valid_when == other.valid_when
+            and self._mask.is_equal_to(other.mask, index_dtype, numpyarray)
+            and self._content._is_equal_to(
+                other.content, index_dtype, numpyarray, all_parameters
+            )
+        )

@@ -9,6 +9,8 @@ src/awkward/_connect/header-only
 src/awkward/_version.py
 include/awkward/kernels.h
 src/awkward/_cpp/_kernel_signatures.py
+src/awkward/_cpp/_kernel_calls.pxi
+src/awkward/_cpp/_kernel_declarations.pxi
 
 # Kernel tests
 /tests-cpu-kernels
@@ -19,6 +21,7 @@ src/awkward/_cpp/_kernel_signatures.py
 array*.parquet
 
 ############################################################# Sphinx & Doxygen
+docs/_autoapi_sources
 docs/_build
 docs/reference/generated
 

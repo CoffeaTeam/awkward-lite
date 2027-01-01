@@ -1,6 +1,6 @@
 # BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
 
-cmake_minimum_required(VERSION 3.15...3.30)
+cmake_minimum_required(VERSION 3.21...3.30)
 
 if(NOT DEFINED SKBUILD)
   set(SKBUILD_PROJECT_NAME awkward)
@@ -38,27 +38,20 @@ if(AWKWARD_O2)
   message(STATUS "AWKWARD_O2 enabled: compiling with -O2 (overrides the default -O3)")
 endif()
 
-find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module NumPy)
 
 # Generated artefacts (header-only copies, kernels.h, kernel signature tables, and kernel tests)
 # are produced from kernel-specification.yml and header-only/ by the scripts in dev/.
 option(AWKWARD_PREPARE "Generate the kernel artefacts from the sources" ON)
+option(AWKWARD_KERNEL_TESTS "Generate the kernel tests, too" ON)
 if(AWKWARD_PREPARE)
   set(prepare_scripts "dev/copy-cpp-headers.py" "dev/generate-kernel-signatures.py")
   set(prepare_inputs "${CMAKE_CURRENT_SOURCE_DIR}/kernel-specification.yml")
 
-  # The kernel tests are not needed to build a wheel; generating them additionally needs numpy,
-  # which builds from an sdist do not install and pyodide's cross-compiling build environment
-  # cannot import host-side, so skip them there.
-  execute_process(
-    COMMAND "${Python_EXECUTABLE}" -c "import numpy"
-    RESULT_VARIABLE numpy_missing
-    OUTPUT_QUIET ERROR_QUIET)
-  if(numpy_missing EQUAL 0)
+  # The kernel tests are not needed to build a wheel
+  if(AWKWARD_KERNEL_TESTS)
     list(APPEND prepare_scripts "dev/generate-tests.py")
     list(APPEND prepare_inputs "${CMAKE_CURRENT_SOURCE_DIR}/kernel-test-data.json")
-  else()
-    message(STATUS "numpy is not importable; skipping kernel test generation")
   endif()
 
   # Rerun configure (and hence generation) when any generation input changes
@@ -91,12 +84,12 @@ automatically for isolated builds. Pass \
 endif()
 
 # Check for generated artefacts (created above, or by `nox -s prepare` when AWKWARD_PREPARE is OFF)
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/awkward/kernels.h")
-  message(
-    FATAL_ERROR
-      "include/awkward/kernels.h is missing. It is generated from kernel-specification.yml; \
+foreach(artefact IN ITEMS "include/awkward/kernels.h" "src/awkward/_cpp/_kernel_calls.pxi")
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${artefact}")
+    message(FATAL_ERROR "${artefact} is missing. It is generated from kernel-specification.yml; \
 build with -DAWKWARD_PREPARE=ON or run `nox -s prepare -- --headers --signatures` first.")
-endif()
+  endif()
+endforeach()
 
 # Setup the RPATH for built libraries
 if(APPLE)
@@ -184,6 +177,88 @@ set_target_properties(
 # This has to be passed explicitly to make Pyodide 0.28 happy
 if(CMAKE_SYSTEM_NAME MATCHES Emscripten)
   target_link_options(_ext PRIVATE "-Wl,-rpath=\$ORIGIN")
+endif()
+
+# Cython modules: one extension module per .pyx file, installed next to where the file is
+
+# These flags are not a cache variable: a build directory that is used again would keep the old
+# ones
+set(cython_flags
+    -3
+    --cplus
+    -X
+    annotation_typing=False
+    # the generated `__setstate__` crashes if it does not get a tuple
+    -X
+    auto_pickle=False
+    # methods check the type of `self`, as those of all extension types in C do
+    -X
+    binding=False
+    -X
+    embedsignature=True
+    -X
+    embedsignature.format=clinic
+    -X
+    freethreading_compatible=True
+    # an object without values, from `cls.__new__(cls)`, raises an error instead of crashing
+    -X
+    nonecheck=True)
+set(CYTHON_FLAGS
+    ""
+    CACHE STRING "More flags for Cython")
+file(
+  GLOB_RECURSE CYTHON_SOURCES CONFIGURE_DEPENDS
+  RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "src/awkward/*.pyx")
+foreach(source IN LISTS CYTHON_SOURCES)
+  cmake_path(GET source PARENT_PATH package)
+  cmake_path(GET source STEM name)
+  string(REPLACE "/" "." module "${package}/${name}")
+  set(generated "${CMAKE_CURRENT_BINARY_DIR}/cython/${package}/${name}.cpp")
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cython/${package}")
+  add_custom_command(
+    OUTPUT "${generated}"
+    DEPENDS "src/${source}"
+    DEPFILE "${generated}.dep"
+    COMMAND
+      Python::Interpreter -m cython ${cython_flags} ${CYTHON_FLAGS} --depfile --module-name
+      ${module} -I "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}"
+      --output-file "${generated}"
+    COMMENT "Cythonizing ${source}"
+    VERBATIM)
+  python_add_library(${module} MODULE WITH_SOABI "${generated}")
+  target_include_directories(${module} PRIVATE include)
+  target_link_libraries(${module} PRIVATE Python::NumPy)
+  target_compile_features(${module} PRIVATE cxx_std_17)
+  # Heap types, so that Python code can set attributes of the classes: vector's tests replace
+  # methods, and dask-awkward sets `TypeTracerArray.runtime_typechecks`
+  target_compile_definitions(${module} PRIVATE NPY_NO_DEPRECATED_API=NPY_2_0_API_VERSION
+                                               CYTHON_USE_TYPE_SPECS=1)
+  if(NOT MSVC)
+    # Generated code has many warnings, but this one is a bug (of Cython 3.3)
+    target_compile_options(
+      ${module}
+      PRIVATE
+        $<IF:$<CXX_COMPILER_ID:Clang,AppleClang>,-Wno-everything;-Werror=int-to-pointer-cast,-w>)
+  endif()
+  set_target_properties(
+    ${module}
+    PROPERTIES LIBRARY_OUTPUT_NAME ${name}
+               LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cython/${package}"
+               CXX_VISIBILITY_PRESET hidden)
+  install(TARGETS ${module} LIBRARY DESTINATION "${package}")
+endforeach()
+# The kernels are called directly
+if(APPLE)
+  set(kernels_rpath "@loader_path/lib")
+else()
+  set(kernels_rpath "\$ORIGIN/lib")
+endif()
+target_link_libraries(awkward._cpp.kernels PRIVATE awkward-cpu-kernels)
+set_target_properties(awkward._cpp.kernels PROPERTIES INSTALL_RPATH "${kernels_rpath}")
+if(CMAKE_SYSTEM_NAME MATCHES Emscripten)
+  # Pyodide needs it explicitly, as for _ext
+  target_link_options(awkward._cpp.kernels PRIVATE "-Wl,-rpath=${kernels_rpath}")
 endif()
 
 # The compiled libraries are installed into the awkward._cpp package, which loads them; the Python

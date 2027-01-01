@@ -74,6 +74,8 @@ jobs:
             header-only/**
             include/**
             src/awkward/_cpp/**
+            src/awkward/**/*.pxd
+            src/awkward/**/*.pyx
             src/cpu-kernels/**
             src/libawkward/**
             src/python/**

@@ -19,9 +19,7 @@ MISSING_KEY = ("awkward_not_a_kernel", np.int64)
 
 def fresh_backend(cls):
     # the backends are singletons, so reach past `instance()` for a cold cache
-    backend = object.__new__(cls)
-    backend.__init__()
-    return backend
+    return cls.__new__(cls)
 
 
 @pytest.mark.parametrize("cls", [NumpyBackend, TypeTracerBackend])

@@ -1,0 +1,1819 @@
+# BSD 3-Clause License; see https://github.com/CoffeaTeam/awkward-lite/blob/main/LICENSE
+
+from __future__ import annotations
+
+cimport awkward._cpp.kernels as kernels
+from awkward._meta.meta cimport IS_INDEXED, IS_OPTION, IS_UNION, Meta
+from awkward._slicing cimport NO_HEAD, head_tail
+from awkward.contents.bitmaskedarray cimport BitMaskedArray
+from awkward.contents.bytemaskedarray cimport ByteMaskedArray
+from awkward.contents.content cimport Content, copy_context
+from awkward.contents.emptyarray cimport EmptyArray
+from awkward.contents.indexedarray cimport IndexedArray
+from awkward.contents.listarray cimport ListArray
+from awkward.contents.listoffsetarray cimport ListOffsetArray
+from awkward.contents.numpyarray cimport NumpyArray
+from awkward.contents.regulararray cimport RegularArray
+from awkward.contents.unionarray cimport UnionArray
+from awkward.contents.unmaskedarray cimport UnmaskedArray
+from awkward.index cimport Index, Index32, Index64, Index8
+
+import copy
+from collections.abc import MutableMapping, Sequence
+
+import awkward as ak
+from awkward._backends.backend import Backend
+from awkward._layout import maybe_posaxis
+from awkward._nplikes.array_like import ArrayLike, maybe_materialize
+from awkward._nplikes.numpy import Numpy
+from awkward._nplikes.numpy_like import NumpyMetadata
+from awkward._nplikes.placeholder import PlaceholderArray
+from awkward._nplikes.shape import unknown_length
+from awkward._nplikes.typetracer import MaybeNone, TypeTracer
+from awkward._nplikes.virtual import VirtualNDArray
+from awkward._parameters import (
+    parameters_intersect,
+    parameters_union,
+)
+from awkward._regularize import is_integer_like
+from awkward._typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Self,
+    SupportsIndex,
+)
+from awkward._util import UNSET
+from awkward.errors import AxisError
+from awkward.forms.form import Form, FormKeyPathT
+from awkward.forms.indexedoptionform import IndexedOptionForm
+
+if TYPE_CHECKING:
+    from awkward._slicing import SliceItem
+
+np = NumpyMetadata.instance()
+numpy = Numpy.instance()
+
+
+cdef class IndexedOptionArray(Content):
+    """IndexedOptionArray(index, content, *, parameters=None)
+--
+
+    IndexedOptionArray is an #ak.contents.IndexedArray for which
+    negative values in the index are interpreted as missing. It represents
+    #ak.types.OptionType data like #ak.contents.ByteMaskedArray,
+    #ak.contents.BitMaskedArray, and #ak.contents.UnmaskedArray, but
+    the flexibility of the arbitrary `index` makes it a common output of
+    many operations.
+
+    IndexedOptionArray doesn't have a direct equivalent in Apache Arrow.
+
+    To illustrate how the constructor arguments are interpreted, the following is a
+    simplified implementation of `__init__`, `__len__`, and `__getitem__`::
+
+        class IndexedOptionArray(Content):
+            def __init__(self, index, content):
+                assert isinstance(index, (Index32, Index64))
+                assert isinstance(content, Content)
+                for x in index:
+                    assert x < len(content)  # index[i] may be negative
+                self.index = index
+                self.content = content
+
+            def __len__(self):
+                return len(self.index)
+
+            def __getitem__(self, where):
+                if isinstance(where, int):
+                    if where < 0:
+                        where += len(self)
+                    assert 0 <= where < len(self)
+                    if self.index[where] < 0:
+                        return None
+                    else:
+                        return self.content[self.index[where]]
+
+                elif isinstance(where, slice) and where.step is None:
+                    return IndexedOptionArray(
+                        self.index[where.start : where.stop], self.content
+                    )
+
+                elif isinstance(where, str):
+                    return IndexedOptionArray(self.index, self.content[where])
+
+                else:
+                    raise AssertionError(where)
+    """
+
+    is_indexed = True
+    is_option = True
+    form_cls = IndexedOptionForm
+    _state_names = ("_index", "_content", "_backend", "_parameters")
+
+    def __cinit__(self):
+        self.flags = IS_INDEXED | IS_OPTION
+
+    cdef Meta content_(self):
+        return self._content
+
+    cdef int set_state(self, dict state) except -1:
+        self._index = state["_index"]
+        self._content = state["_content"]
+        return Content.set_state(self, state)
+
+    def __init__(self, index, content, *, parameters=None):
+        if not isinstance(index, (Index64, Index32)):
+            raise TypeError(
+                f"{type(self).__name__} 'index' must be an Index with dtype in (int32, int64), "
+                f"not {index!r}"
+            )
+        if not isinstance(content, Content):
+            raise TypeError(
+                f"{type(self).__name__} 'content' must be a Content subtype, not {content!r}"
+            )
+        is_cat = parameters is not None and parameters.get("__array__") == "categorical"
+        if (<Content>content).flags & (
+            IS_INDEXED | IS_OPTION if is_cat else IS_UNION | IS_INDEXED | IS_OPTION
+        ):
+            raise TypeError(
+                "{0} cannot contain a union-type (unless categorical), option-type, or indexed 'content' ({1}); try {0}.simplified instead".format(
+                    type(self).__name__, type(content).__name__
+                )
+            )
+
+        assert (<Index>index)._nplike is (<Content>content)._backend.nplike
+
+        self._index = index
+        self._content = content
+        self._init(parameters, (<Content>content)._backend)
+
+    @property
+    def index(self):
+        return self._index
+
+    @property
+    def content(self) -> Content:
+        return self._content
+
+    def copy(self, index=UNSET, content=UNSET, *, parameters=UNSET):
+        return IndexedOptionArray(
+            self._index if index is UNSET else index,
+            self._content if content is UNSET else content,
+            parameters=self._parameters if parameters is UNSET else parameters,
+        )
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return self.copy(
+            index=copy.deepcopy(self._index, memo),
+            content=copy.deepcopy(self._content, memo),
+            parameters=copy.deepcopy(self._parameters, memo),
+        )
+
+    @classmethod
+    def simplified(cls, index, content, *, parameters=None):
+        is_cat = parameters is not None and parameters.get("__array__") == "categorical"
+
+        if content.is_union and not is_cat:
+            return content._union_of_optionarrays(index, parameters)
+
+        elif content.is_indexed or content.is_option:
+            backend = content.backend
+            if content.is_indexed:
+                inner = content.index
+            else:
+                inner = content.to_IndexedOptionArray64().index
+            result = Index64.empty(index.length, nplike=backend.nplike)
+
+            backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_simplify(
+                    backend,
+                    result._data,
+                    index.data,
+                    index.length,
+                    inner.data,
+                    inner.length,
+                )
+            )
+            return IndexedOptionArray(
+                result,
+                content.content,
+                parameters=parameters_union(content._parameters, parameters),
+            )
+
+        else:
+            return cls(index, content, parameters=parameters)
+
+    def _form_with_key(
+        self, getkey: Callable[[Content], str | None]
+    ) -> IndexedOptionForm:
+        form_key = getkey(self)
+        return self.form_cls(
+            self._index.form,
+            self._content._form_with_key(getkey),
+            parameters=self._parameters,
+            form_key=form_key,
+        )
+
+    def _form_with_key_path(self, path: FormKeyPathT) -> IndexedOptionForm:
+        return self.form_cls(
+            self._index.form,
+            self._content._form_with_key_path((*path, None)),
+            parameters=self._parameters,
+            form_key=repr(path),
+        )
+
+    def _to_buffers(
+        self,
+        form: Form,
+        getkey: Callable[[Content, Form, str], str],
+        container: MutableMapping[str, ArrayLike],
+        backend: Backend,
+        byteorder: str,
+    ):
+        assert isinstance(form, self.form_cls)
+        key = getkey(self, form, "index")
+        container[key] = ak._util.native_to_byteorder(
+            self._index.raw(backend.nplike), byteorder
+        )
+        self._content._to_buffers(form.content, getkey, container, backend, byteorder)
+
+    def _to_typetracer(self, forget_length: bool) -> Self:
+        index = self._index.to_nplike(TypeTracer.instance())
+        return IndexedOptionArray(
+            index.forget_length() if forget_length else index,
+            self._content._to_typetracer(forget_length),
+            parameters=self._parameters,
+        )
+
+    def _touch_data(self, recursive: bool):
+        self._index._touch_data()
+        if recursive:
+            self._content._touch_data(recursive)
+
+    def _touch_shape(self, recursive: bool):
+        self._index._touch_shape()
+        if recursive:
+            self._content._touch_shape(recursive)
+
+    cdef object length_(self):
+        return self._index.length_()
+
+    cdef object maybe_length(self):
+        return self._index.maybe_length()
+
+    def __repr__(self):
+        return self._repr("", "", "")
+
+    def _repr(self, indent, pre, post):
+        out = [indent, pre, "<IndexedOptionArray len="]
+        out.append(repr(str(ak._util.maybe_length_of(self))))
+        out.append(">")
+        out.extend(self._repr_extra(indent + "    "))
+        out.append("\n")
+        out.append(self._index._repr(indent + "    ", "<index>", "</index>\n"))
+        out.append(self._content._repr(indent + "    ", "<content>", "</content>\n"))
+        out.append(indent + "</IndexedOptionArray>")
+        out.append(post)
+        return "".join(out)
+
+    def to_IndexedOptionArray64(self) -> IndexedOptionArray:
+        if self._index.dtype == np.dtype(np.int64):
+            return self
+        else:
+            return IndexedOptionArray(
+                self._index.to64(),
+                self._content,
+                parameters=self._parameters,
+            )
+
+    def to_ByteMaskedArray(self, valid_when):
+        mask = Index8(self.mask_as_bool(valid_when))
+
+        carry = self._index._data
+        too_negative = carry < -1
+        if self._backend.known_data and self._backend.nplike.any(too_negative):
+            carry = carry.copy()
+            carry[too_negative] = -1
+        carry = Index(carry)
+
+        if (
+            self._content.length_() is not unknown_length
+            and self._content.length_() == 0
+            and carry.length is not unknown_length
+            and carry.length != 0
+        ):
+            # The content is empty but the mask is not, so the (clamped) carry
+            # only references the missing values that we are about to mask out.
+            # We need a length-one dummy content for those carry entries to point
+            # at; an EmptyArray has no such representation, so the conversion is
+            # genuinely impossible.
+            if self._content.is_unknown:
+                raise ValueError(
+                    "cannot convert an IndexedOptionArray with an EmptyArray "
+                    "content and length > 0 to a ByteMaskedArray"
+                )
+            content = self._content.form.length_one_array(backend=self._backend)._carry(
+                carry, False
+            )
+        else:
+            content = self._content._carry(carry, False)
+
+        # the carried content does not have categories
+        parameters = parameters_union(
+            self._parameters, None, exclude=(("__array__", "categorical"),)
+        )
+        return ByteMaskedArray(
+            mask, content, valid_when, parameters=parameters
+        )
+
+    def to_BitMaskedArray(self, valid_when, lsb_order):
+        return self.to_ByteMaskedArray(valid_when).to_BitMaskedArray(
+            valid_when, lsb_order
+        )
+
+    def mask_as_bool(self, valid_when: bool = True) -> ArrayLike:
+        if valid_when:
+            return self._index.raw(self._backend.nplike) >= 0
+        else:
+            return self._index.raw(self._backend.nplike) < 0
+
+    cpdef Content _getitem_nothing(self):
+        return self._content._getitem_range(0, 0)
+
+    def _is_getitem_at_placeholder(self) -> bool:
+        if isinstance(self._index._data, PlaceholderArray):
+            return True
+        return self._content._is_getitem_at_placeholder()
+
+    def _is_getitem_at_virtual(self) -> bool:
+        is_virtual = (
+            isinstance(self._index._data, VirtualNDArray)
+            and not self._index._data.is_materialized
+        )
+        if is_virtual:
+            return True
+        return self._content._is_getitem_at_virtual()
+
+    cpdef object _getitem_at(self, object where):
+        if not self._backend.known_data:
+            self._touch_data(recursive=False)
+            return MaybeNone(self._content._getitem_at(where))
+
+        if where < 0:
+            where += self.length_()
+        if self._backend.known_data and not 0 <= where < self.length_():
+            raise ak._errors.index_error(self, where)
+        if self._index[where] < 0:
+            return None
+        else:
+            return self._content._getitem_at(self._index[where])
+
+    cpdef Content _getitem_range(self, object start, object stop):
+        if not self._backend.known_data:
+            self._touch_shape(recursive=False)
+            return self
+
+        # in non-typetracer mode (and if all lengths are known) we can check if the slice is a no-op
+        # (i.e. slicing the full array) and shortcut to avoid noticeable python overhead
+        if self._backend.known_data and (start == 0 and stop == self.length_()):
+            return self
+
+        return IndexedOptionArray(
+            self._index[start:stop], self._content, parameters=self._parameters
+        )
+
+    def _getitem_field(
+        self, where: str | SupportsIndex, only_fields: tuple[str, ...] = ()
+    ) -> Content:
+        return IndexedOptionArray.simplified(
+            self._index,
+            self._content._getitem_field(where, only_fields),
+            parameters=None,
+        )
+
+    def _getitem_fields(
+        self, where: list[str | SupportsIndex], only_fields: tuple[str, ...] = ()
+    ) -> Content:
+        return IndexedOptionArray.simplified(
+            self._index,
+            self._content._getitem_fields(where, only_fields),
+            parameters=None,
+        )
+
+    def _carry(self, Index carry, allow_lazy: bool) -> IndexedOptionArray:
+        assert isinstance(carry, Index)
+
+        try:
+            nextindex = self._index[carry._data]
+        except IndexError as err:
+            raise ak._errors.index_error(self, carry._data, str(err)) from err
+
+        return IndexedOptionArray(nextindex, self._content, parameters=self._parameters)
+
+    def _nextcarry_outindex(self):
+        cdef Index outindex
+        backend = self._backend
+        nplike = backend.nplike
+
+        _numnull = Index64.empty(1, nplike=backend.nplike)
+        assert _numnull._nplike is nplike and self._index._nplike is nplike
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_numnull(
+                backend,
+                _numnull._data,
+                self._index._data,
+                self._index.length_(),
+            )
+        )
+        numnull = nplike.index_as_shape_item(_numnull[0])
+        nextcarry = Index64.empty(
+            self._index.length_() - numnull,
+            nplike,
+        )
+        outindex = Index.empty(
+            self._index.length_(),
+            nplike,
+            dtype=self._index.dtype,
+        )
+
+        assert (
+            nextcarry._nplike is nplike
+            and outindex._nplike is nplike
+            and self._index._nplike is nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_getitem_nextcarry_outindex(
+                backend,
+                nextcarry._data,
+                outindex._data,
+                self._index._data,
+                self._index.length_(),
+                self._content.length_(),
+            )
+        )
+
+        return numnull, nextcarry, outindex
+
+    def _getitem_next_jagged_generic(self, slicestarts, slicestops, slicecontent, tail):
+        slicestarts = slicestarts.to_nplike(self._backend.nplike)
+        slicestops = slicestops.to_nplike(self._backend.nplike)
+
+        if self._backend.known_data and slicestarts.length != self.length_():
+            raise ak._errors.index_error(
+                self,
+                ListArray(
+                    slicestarts, slicestops, slicecontent, parameters=None
+                ),
+                f"cannot fit jagged slice with length {slicestarts.length} into {type(self).__name__} of size {self.length_()}",
+            )
+
+        numnull, nextcarry, outindex = self._nextcarry_outindex()
+
+        reducedstarts = Index64.empty(
+            self.length_() - numnull,
+            nplike=self._backend.nplike,
+        )
+        reducedstops = Index64.empty(
+            self.length_() - numnull,
+            nplike=self._backend.nplike,
+        )
+        assert (
+            outindex.nplike is self._backend.nplike
+            and slicestarts.nplike is self._backend.nplike
+            and slicestops.nplike is self._backend.nplike
+            and reducedstarts._nplike is self._backend.nplike
+            and reducedstops._nplike is self._backend.nplike
+        )
+        error = kernels.awkward_MaskedArray_getitem_next_jagged_project(
+            self._backend,
+            outindex.data,
+            slicestarts.data,
+            slicestops.data,
+            reducedstarts._data,
+            reducedstops._data,
+            self.length_(),
+        )
+        if error is not None:
+            self.raise_index_error(error, ListArray(slicestarts, slicestops, slicecontent))
+        next = self._content._carry(nextcarry, True)
+        out = next._getitem_next_jagged(reducedstarts, reducedstops, slicecontent, tail)
+
+        return IndexedOptionArray.simplified(
+            outindex, out, parameters=self._parameters
+        )
+
+    def _getitem_next_jagged(
+        self, Index slicestarts, Index slicestops, slicecontent: Content, tail
+    ) -> Content:
+        return self._getitem_next_jagged_generic(
+            slicestarts, slicestops, slicecontent, tail
+        )
+
+    def _getitem_next(
+        self,
+        head: SliceItem | tuple,
+        tail: tuple[SliceItem, ...],
+        Index advanced,
+    ) -> Content:
+        if head is NO_HEAD:
+            return self
+
+        elif is_integer_like(head) or isinstance(
+            head, (slice, Index64, ListOffsetArray)
+        ):
+            _nexthead, _nexttail = head_tail(tail)
+
+            _numnull, nextcarry, outindex = self._nextcarry_outindex()
+
+            next = self._content._carry(nextcarry, True)
+            out = next._getitem_next(head, tail, advanced)
+            return IndexedOptionArray.simplified(
+                outindex, out, parameters=self._parameters
+            )
+
+        elif isinstance(head, str):
+            return self._getitem_next_field(head, tail, advanced)
+
+        elif isinstance(head, list) and isinstance(head[0], str):
+            return self._getitem_next_fields(head, tail, advanced)
+
+        elif head is np.newaxis:
+            return self._getitem_next_newaxis(tail, advanced)
+
+        elif head is Ellipsis:
+            return self._getitem_next_ellipsis(tail, advanced)
+
+        elif isinstance(head, IndexedOptionArray):
+            return self._getitem_next_missing(head, tail, advanced)
+
+        else:
+            raise AssertionError(repr(head))
+
+    def project(self, mask=None):
+        if mask is not None:
+            if self._backend.known_data and self._index.length_() != mask.length:
+                raise ValueError(
+                    f"mask length ({mask.length}) is not equal to {type(self).__name__} length ({self._index.length_()})"
+                )
+            nextindex = Index64.empty(self._index.length_(), self._backend.nplike)
+            assert (
+                nextindex._nplike is self._backend.nplike
+                and mask.nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_overlay_mask(
+                    self._backend,
+                    nextindex._data,
+                    mask.data,
+                    self._index._data,
+                    self._index.length_(),
+                )
+            )
+            next = IndexedOptionArray(
+                nextindex, self._content, parameters=self._parameters
+            )
+            return next.project()
+        else:
+            _numnull = Index64.empty(1, self._backend.nplike)
+            assert (
+                _numnull._nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_numnull(
+                    self._backend,
+                    _numnull._data,
+                    self._index._data,
+                    self._index.length_(),
+                )
+            )
+            numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
+            nextcarry = Index64.empty(
+                self.length_() - numnull,
+                self._backend.nplike,
+            )
+
+            assert (
+                nextcarry._nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_flatten_nextcarry(
+                    self._backend,
+                    nextcarry._data,
+                    self._index._data,
+                    self._index.length_(),
+                    self._content.length_(),
+                )
+            )
+
+            return self._content._carry(nextcarry, True)
+
+    def _offsets_and_flattened(self, axis: int, depth: int) -> tuple[Index, Content]:
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            raise AxisError("axis=0 not allowed for flatten")
+        else:
+            numnull, nextcarry, outindex = self._nextcarry_outindex()
+            next = self._content._carry(nextcarry, False)
+
+            offsets, flattened = next._offsets_and_flattened(axis, depth)
+
+            if offsets.length is not unknown_length and offsets.length == 0:
+                return (
+                    offsets,
+                    IndexedOptionArray(
+                        outindex, flattened, parameters=self._parameters
+                    ),
+                )
+
+            else:
+                outoffsets = Index64.empty(
+                    offsets.length + numnull,
+                    self._backend.nplike,
+                    dtype=np.int64,
+                )
+
+                assert (
+                    outoffsets._nplike is self._backend.nplike
+                    and outindex.nplike is self._backend.nplike
+                    and offsets.nplike is self._backend.nplike
+                )
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_IndexedArray_flatten_none2empty(
+                        self._backend,
+                        outoffsets._data,
+                        outindex.data,
+                        outindex.length,
+                        offsets.data,
+                        offsets.length,
+                    )
+                )
+                return (outoffsets, flattened)
+
+    def _merging_strategy(self, others):
+        if len(others) == 0:
+            raise ValueError(
+                "to merge this array with 'others', at least one other must be provided"
+            )
+
+        head = [self]
+        tail = []
+
+        it_others = iter(others)
+        for other in it_others:
+            if isinstance(other, UnionArray):
+                tail.append(other)
+                tail.extend(it_others)
+                break
+            else:
+                head.append(other)
+
+        if any(x.backend.nplike.known_data for x in head + tail) and not all(
+            x.backend.nplike.known_data for x in head + tail
+        ):
+            raise RuntimeError
+
+        return head, tail
+
+    def _reverse_merge(self, other):
+        if isinstance(other, EmptyArray):
+            return self
+
+        # FIXME: support categorical-categorical merging
+        if (
+            other.is_indexed
+            and other.parameter("__array__")
+            == self.parameter("__array__")
+            == "categorical"
+        ):
+            raise NotImplementedError(
+                "merging categorical arrays is currently not implemented. "
+                "Use `ak.enforce_type` to drop the categorical type and use general merging."
+            )
+
+        theirlength = other.length
+        mylength = self.length_()
+        index = Index64.empty(
+            theirlength + mylength,
+            self._backend.nplike,
+        )
+
+        content = other._mergemany([self._content])
+
+        # Fill index::0→theirlength with arange(theirlength)
+        assert index._nplike is self._backend.nplike
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_fill_count(
+                self._backend,
+                index._data,
+                0,
+                theirlength,
+                0,
+            )
+        )
+
+        # Fill index::theirlength->end with self.index[:mylength]+theirlength
+        assert (
+            index._nplike is self._backend.nplike
+            and self.index.nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_fill(
+                self._backend,
+                index._data,
+                theirlength,
+                self.index.data,
+                mylength,
+                theirlength,
+            )
+        )
+        # We can directly merge with other options and indexed types, but we must merge parameters
+        if other.is_option or other.is_indexed:
+            parameters = parameters_union(self._parameters, other._parameters)
+        # Otherwise, this option parameters win out
+        else:
+            parameters = self._parameters
+
+        # Categoricals may only survive if all contents are categorical
+        if parameters is not None and parameters.get("__array__") == "categorical":
+            parameters = {**parameters}
+            del parameters["__array__"]
+
+        return IndexedOptionArray.simplified(
+            index, content, parameters=parameters
+        )
+
+    def _mergemany(self, others: Sequence[Content]) -> Content:
+        if len(others) == 0:
+            return self
+
+        head, tail = self._merging_strategy(others)
+
+        total_length = 0
+        for array in head:
+            total_length += array.length
+
+        contents = []
+        contentlength_so_far = 0
+        length_so_far = 0
+        nextindex = Index64.empty(total_length, self._backend.nplike)
+        parameters = self._parameters
+
+        for array in head:
+            if isinstance(array, EmptyArray):
+                continue
+
+            if isinstance(
+                array,
+                (
+                    ByteMaskedArray,
+                    BitMaskedArray,
+                    UnmaskedArray,
+                ),
+            ):
+                array = array.to_IndexedOptionArray64()
+
+            if isinstance(
+                array, (IndexedOptionArray, IndexedArray)
+            ):
+                array = array._trim()  # see: #3185 and #3119
+                # If we're merging an option, then merge parameters before pulling out `content`
+                parameters = parameters_intersect(parameters, array._parameters)
+                contents.append(array.content)
+                array_index = array.index
+                assert (
+                    nextindex._nplike is self._backend.nplike
+                    and array_index.nplike is self._backend.nplike
+                )
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_IndexedArray_fill(
+                        self._backend,
+                        nextindex._data,
+                        length_so_far,
+                        array_index.data,
+                        array.length,
+                        contentlength_so_far,
+                    )
+                )
+                contentlength_so_far += array.content.length
+
+                length_so_far += array.length
+
+            else:
+                contents.append(array)
+                assert nextindex._nplike is self._backend.nplike
+                self._backend.maybe_kernel_error(
+                    kernels.awkward_IndexedArray_fill_count(
+                        self._backend,
+                        nextindex._data,
+                        length_so_far,
+                        array.length,
+                        contentlength_so_far,
+                    )
+                )
+                contentlength_so_far += array.length
+
+                length_so_far += array.length
+
+                # Categoricals may only survive if all contents are categorical
+                if (
+                    parameters is not None
+                    and parameters.get("__array__") == "categorical"
+                ):
+                    parameters = {**parameters}
+                    del parameters["__array__"]
+
+        tail_contents = contents[1:]
+        nextcontent = contents[0]._mergemany(tail_contents)
+        next = IndexedOptionArray(
+            nextindex, nextcontent, parameters=parameters
+        )
+
+        # FIXME: support categorical merging?
+        if parameters is not None and parameters.get("__array__") == "categorical":
+            raise NotImplementedError(
+                "merging categorical arrays is currently not implemented. "
+                "Use `ak.enforce_type` to drop the categorical type and use general merging."
+            )
+
+        if len(tail) == 0:
+            return next
+
+        reversed = tail[0]._reverse_merge(next)
+        if len(tail) == 1:
+            return reversed
+        else:
+            return reversed._mergemany(tail[1:])
+
+    def _fill_none_numeric(self, value: Content) -> Content | None:
+        # Mergeable leaves would be concatenated into a single buffer that the union
+        # index then gathers from; gather and fill directly instead. The content must
+        # be non-empty because missing entries gather at position 0.
+        nplike = self._backend.nplike
+        content = self._content
+        if not (
+            nplike.known_data
+            and content.is_numpy
+            and value.is_numpy
+            and value.backend is self._backend
+            and content.length > 0
+            and content.data.ndim == 1
+            and value.data.ndim == 1
+            and nplike.is_own_array(content.data)
+            and nplike.is_own_array(value.data)
+            and ak._do.mergeable(content, value)
+        ):
+            return None
+
+        index = self._index._data
+        is_none = index < 0
+        gathered = content.data[nplike.where(is_none, 0, index)]
+        return NumpyArray(
+            nplike.where(is_none, value.data, gathered),
+            parameters=parameters_union(
+                parameters_intersect(content._parameters, value._parameters),
+                self._parameters,
+            ),
+            backend=self._backend,
+        )
+
+    def _fill_none(self, value: Content) -> Content:
+        if value.backend.nplike.known_data and value.length != 1:
+            raise ValueError(
+                f"fill_none value length ({value.length}) is not equal to 1"
+            )
+
+        filled = self._fill_none_numeric(value)
+        if filled is not None:
+            return filled
+
+        contents = [self._content, value]
+        tags = Index8(self.mask_as_bool(valid_when=False))
+        index = Index64.empty(tags.length_(), self._backend.nplike)
+
+        assert (
+            index._nplike is self._backend.nplike
+            and self._index._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_UnionArray_fillna(
+                self._backend, index._data, self._index._data, tags.length_()
+            )
+        )
+        return UnionArray.simplified(
+            tags,
+            index,
+            contents,
+            parameters=self._parameters,
+            mergebool=True,
+        )
+
+    def _local_index(self, axis, depth):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._local_index_axis0()
+        else:
+            _, nextcarry, outindex = self._nextcarry_outindex()
+
+            next = self._content._carry(nextcarry, False)
+            out = next._local_index(axis, depth)
+            out2 = IndexedOptionArray(
+                outindex, out, parameters=self._parameters
+            )
+            return out2
+
+    def _is_subrange_equal(self, starts, stops, length, sorted=True):
+        nextstarts = Index64.empty(length, self._backend.nplike)
+        nextstops = Index64.empty(length, self._backend.nplike)
+
+        subranges_length = Index64.empty(1, self._backend.nplike)
+        assert (
+            self._index._nplike is self._backend.nplike
+            and starts.nplike is self._backend.nplike
+            and stops.nplike is self._backend.nplike
+            and nextstarts._nplike is self._backend.nplike
+            and nextstops._nplike is self._backend.nplike
+            and subranges_length._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_ranges_next_64(
+                self._backend,
+                self._index._data,
+                starts.data,
+                stops.data,
+                length,
+                nextstarts._data,
+                nextstops._data,
+                subranges_length._data,
+            )
+        )
+
+        nextcarry = Index64.empty(subranges_length[0], self._backend.nplike)
+        assert (
+            self._index._nplike is self._backend.nplike
+            and starts.nplike is self._backend.nplike
+            and stops.nplike is self._backend.nplike
+            and nextcarry._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_ranges_carry_next_64(
+                self._backend,
+                self._index._data,
+                starts.data,
+                stops.data,
+                length,
+                nextcarry._data,
+            )
+        )
+
+        next = self._content._carry(nextcarry, False)
+        if nextstarts.length_() is not unknown_length and nextstarts.length_() > 1:
+            return next._is_subrange_equal(nextstarts, nextstops, nextstarts.length_())
+        else:
+            return next._subranges_equal(
+                nextstarts, nextstops, nextstarts.length_(), False
+            )
+
+    def _numbers_to_type(self, name, including_unknown):
+        return IndexedOptionArray(
+            self._index,
+            self._content._numbers_to_type(name, including_unknown),
+            parameters=self._parameters,
+        )
+
+    def _is_unique(self, negaxis, starts, offsets, outlength):
+        if self._index.length_() is not unknown_length and self._index.length_() == 0:
+            return True
+
+        projected = self.project()
+        if negaxis is None:
+            return projected._is_unique(negaxis, starts, offsets, outlength)
+
+        # Projection removes missing entries. Remap both kinds of boundaries
+        # into the projected coordinates before descending to the content.
+        nplike = self._index._nplike
+        prefix = nplike.empty(self._index.length_() + 1, dtype=np.int64)
+        prefix[0] = 0
+        nplike.cumsum(
+            nplike.astype(self._index._data >= 0, np.int64),
+            maybe_out=prefix[1:],
+        )
+        nextstarts = Index64(prefix[starts.data], nplike=nplike)
+        nextoffsets = Index64(prefix[offsets.data], nplike=nplike)
+        return projected._is_unique(negaxis, nextstarts, nextoffsets, outlength)
+
+    def _unique(self, negaxis, starts, offsets, outlength):
+        cdef Index nextoutindex
+        branch, depth = self.branch_depth
+
+        inject_nones = (
+            True if not branch and (negaxis is not None and negaxis != depth) else False
+        )
+
+        index_length = self._index.length_()
+
+        next, nextoffsets, numnull, _outindex = self._rearrange_prepare_next(
+            offsets, outlength
+        )
+
+        # The rows start at different positions once missing values are dropped.
+        out = next._unique(
+            negaxis,
+            nextoffsets[:-1],
+            nextoffsets,
+            outlength,
+        )
+
+        if branch or (negaxis is not None and negaxis != depth):
+            nextoutindex = Index64.empty(index_length, self._backend.nplike)
+            assert (
+                nextoutindex._nplike is self._backend.nplike
+                and starts.nplike is self._backend.nplike
+                and offsets.nplike is self._backend.nplike
+                and nextoffsets.nplike is self._backend.nplike
+            )
+
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_local_preparenext_64(
+                    self._backend,
+                    nextoutindex._data,
+                    starts.data,
+                    offsets.data,
+                    nextoffsets.data,
+                    outlength,
+                )
+            )
+
+            return IndexedOptionArray.simplified(
+                nextoutindex, out, parameters=self._parameters
+            )
+
+        if (
+            negaxis is not None
+            and isinstance(out, (NumpyArray, EmptyArray))
+            and out.length is not unknown_length
+            and out.length == 0
+        ):
+            # Without any values, the content returns itself instead of a list
+            # per row. Restore the rows, so that each can get its missing value.
+            out = ListOffsetArray(
+                Index64.zeros(outlength + 1, self._backend.nplike), out
+            )
+
+        out_is_string = out.is_list and out.parameter("__array__") in (
+            "string",
+            "bytestring",
+        )
+
+        if isinstance(out, ListOffsetArray) and not out_is_string:
+            nplike = self._backend.nplike
+            # A row has a missing value if it lost entries when they were dropped.
+            newnulls = Index64(
+                nplike.astype(
+                    offsets.data[1:] - offsets.data[:-1]
+                    != nextoffsets.data[1:] - nextoffsets.data[:-1],
+                    np.int64,
+                ),
+                nplike=nplike,
+            )
+
+            # Each row gets at most one missing value.
+            newindex = Index64.empty(
+                nplike.index_as_shape_item(out._offsets[-1]) + outlength, nplike
+            )
+            newoffsets = Index64.empty(
+                out._offsets.length, self._backend.nplike
+            )
+            assert (
+                newindex._nplike is self._backend.nplike
+                and newoffsets._nplike is self._backend.nplike
+                and out._offsets.nplike is self._backend.nplike
+                and newnulls._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_unique_next_index_and_offsets_64(
+                    self._backend,
+                    newindex._data,
+                    newoffsets._data,
+                    out._offsets.data,
+                    newnulls._data,
+                    outlength,
+                )
+            )
+
+            out = IndexedOptionArray.simplified(
+                newindex[: newoffsets[-1]], out._content, parameters=self._parameters
+            )
+            return ListOffsetArray(
+                newoffsets, out, parameters=self._parameters
+            )
+
+        if isinstance(out, NumpyArray) or out_is_string:
+            nextoutindex = Index64.empty(
+                out.length + 1,
+                self._backend.nplike,
+            )
+            assert nextoutindex._nplike is self._backend.nplike
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_numnull_unique_64(
+                    self._backend,
+                    nextoutindex._data,
+                    out.length,
+                )
+            )
+            if numnull is not unknown_length and numnull == 0:
+                nextoutindex = nextoutindex[:-1]
+
+            return IndexedOptionArray.simplified(
+                nextoutindex, out, parameters=self._parameters
+            )
+
+        if inject_nones:
+            out = RegularArray(
+                out, out.length, 0, parameters=self._parameters
+            )
+
+        return out
+
+    def _rearrange_nextshifts(self, next_length, shifts):
+        nextshifts = Index64.empty(next_length, self._backend.nplike)
+        assert nextshifts._nplike is self._backend.nplike
+
+        if shifts is None:
+            assert (
+                nextshifts._nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_reduce_next_nonlocal_nextshifts_64(
+                    self._backend,
+                    nextshifts._data,
+                    self._index._data,
+                    self._index.length_(),
+                )
+            )
+        else:
+            assert (
+                nextshifts._nplike is self._backend.nplike
+                and self._index._nplike is self._backend.nplike
+                and shifts.nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_reduce_next_nonlocal_nextshifts_fromshifts_64(
+                    self._backend,
+                    nextshifts._data,
+                    self._index._data,
+                    self._index.length_(),
+                    shifts.data,
+                )
+            )
+        return nextshifts
+
+    def _rearrange_prepare_next(self, offsets, outlength):
+        assert (
+            self._index._nplike is self._backend.nplike
+            and offsets.nplike is self._backend.nplike
+        )
+        index_length = self._index.length_()
+        _numnull = Index64.empty(1, self._backend.nplike)
+        assert _numnull._nplike is self._backend.nplike
+
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_numnull(
+                self._backend,
+                _numnull._data,
+                self._index._data,
+                index_length,
+            )
+        )
+        numnull = self._backend.nplike.index_as_shape_item(_numnull[0])
+
+        next_length = index_length - numnull
+        nextcarry = Index64.empty(next_length, self._backend.nplike)
+        nextoffsets = Index64.empty(outlength + 1, self._backend.nplike)
+        outindex = Index64.empty(index_length, self._backend.nplike)
+        assert (
+            nextcarry._nplike is self._backend.nplike
+            and nextoffsets._nplike is self._backend.nplike
+            and outindex._nplike is self._backend.nplike
+        )
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_reduce_next_64(
+                self._backend,
+                nextcarry._data,
+                nextoffsets._data,
+                outindex._data,
+                self._index._data,
+                offsets.data,
+                outlength,
+            )
+        )
+        next = self._content._carry(nextcarry, False)
+        return next, nextoffsets, numnull, outindex
+
+    def _argsort_next(
+        self, negaxis, starts, shifts, offsets, outlength, ascending, stable
+    ):
+        assert (
+            starts.nplike is self._backend.nplike
+            and offsets.nplike is self._backend.nplike
+            and self._index._nplike is self._backend.nplike
+        )
+
+        branch, depth = self.branch_depth
+        index_length = self._index.length_()
+
+        # The result holds positions, not values: it does not take the
+        # "__array__" parameter (e.g. "categorical") that describes the values.
+        parameters = {
+            k: v for k, v in (self._parameters or {}).items() if k != "__array__"
+        } or None
+
+        next, nextoffsets, numnull, outindex = self._rearrange_prepare_next(
+            offsets, outlength
+        )
+        next_length = index_length - numnull
+
+        if (not branch) and negaxis == depth:
+            nextshifts = self._rearrange_nextshifts(next_length, shifts)
+        else:
+            nextshifts = None
+
+        out = next._argsort_next(
+            negaxis,
+            starts,
+            nextshifts,
+            nextoffsets,
+            outlength,
+            ascending,
+            stable,
+        )
+
+        inject_nones = (
+            True
+            if (
+                (numnull is not unknown_length and numnull > 0)
+                and not branch
+                and negaxis != depth
+            )
+            else False
+        )
+
+        if inject_nones:
+            # The argsort happens below this option type, so `out` keeps the
+            # order of the non-missing entries; put the missing ones back at
+            # their original positions.
+            return IndexedOptionArray.simplified(
+                outindex, out, parameters=parameters
+            )
+
+        # Locate the nulls within their sublists. The migrated kernel takes
+        # offsets/outlength to derive the bin for each null position internally.
+        nulls_merged = False
+        nulls_index = Index64.empty(numnull, self._backend.nplike)
+        assert nulls_index._nplike is self._backend.nplike
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_index_of_nulls(
+                self._backend,
+                nulls_index._data,
+                self._index._data,
+                offsets.data,
+                outlength,
+                starts.data,
+            )
+        )
+        nulls_index_content = NumpyArray(
+            nulls_index._data, parameters=None, backend=self._backend
+        )
+        if out._mergeable_next(nulls_index_content, True, "same_kind"):
+            out = out._mergemany([nulls_index_content])
+            nulls_merged = True
+
+        nextoutindex = Index64.empty(index_length, self._backend.nplike)
+        assert (
+            nextoutindex._nplike is self._backend.nplike
+            and starts.nplike is self._backend.nplike
+            and offsets.nplike is self._backend.nplike
+            and nextoffsets.nplike is self._backend.nplike
+        )
+
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_local_preparenext_64(
+                self._backend,
+                nextoutindex._data,
+                starts.data,
+                offsets.data,
+                nextoffsets.data,
+                outlength,
+            )
+        )
+
+        if nulls_merged:
+            assert nextoutindex._nplike is self._backend.nplike
+            self._backend.maybe_kernel_error(
+                kernels.awkward_Index_nones_as_index(
+                    self._backend,
+                    nextoutindex._data,
+                    nextoutindex.length_(),
+                )
+            )
+            out = out._carry(nextoutindex, False).copy(
+                parameters=parameters_union(out._parameters, parameters)
+            )
+        else:
+            out = IndexedOptionArray.simplified(
+                nextoutindex, out, parameters=parameters
+            )
+
+        return out
+
+    def _sort_next(self, negaxis, starts, offsets, outlength, ascending, stable):
+        assert (
+            starts.nplike is self._backend.nplike
+            and offsets.nplike is self._backend.nplike
+        )
+        branch, depth = self.branch_depth
+        index_length = self._index.length_()
+
+        next, nextoffsets, _numnull, outindex = self._rearrange_prepare_next(
+            offsets, outlength
+        )
+
+        out = next._sort_next(
+            negaxis, starts, nextoffsets, outlength, ascending, stable
+        )
+
+        inject_nones = True if not branch and negaxis != depth else False
+
+        if inject_nones:
+            # The sort happens below this option type, so `out` keeps the
+            # order of the non-missing entries; put the missing ones back at
+            # their original positions.
+            return IndexedOptionArray.simplified(
+                outindex, out, parameters=self._parameters
+            )
+
+        nextoutindex = Index64.empty(index_length, self._backend.nplike)
+        assert nextoutindex._nplike is self._backend.nplike
+
+        self._backend.maybe_kernel_error(
+            kernels.awkward_IndexedArray_local_preparenext_64(
+                self._backend,
+                nextoutindex._data,
+                starts.data,
+                offsets.data,
+                nextoffsets.data,
+                outlength,
+            )
+        )
+        return IndexedOptionArray.simplified(
+            nextoutindex, out, parameters=self._parameters
+        )
+
+    def _reduce_next(
+        self,
+        reducer,
+        negaxis,
+        starts,
+        shifts,
+        offsets,
+        outlength,
+        mask,
+        keepdims,
+        behavior,
+    ):
+        branch, depth = self.branch_depth
+
+        index_length = self._index.length_()
+
+        next, nextoffsets, numnull, outindex = self._rearrange_prepare_next(
+            offsets, outlength
+        )
+        next_length = index_length - numnull
+
+        if reducer.needs_position and (not branch and negaxis == depth):
+            nextshifts = self._rearrange_nextshifts(next_length, shifts)
+        else:
+            nextshifts = None
+
+        out = next._reduce_next(
+            reducer,
+            negaxis,
+            starts,
+            nextshifts,
+            nextoffsets,
+            outlength,
+            mask,
+            keepdims,
+            behavior,
+        )
+
+        if not branch and negaxis == depth:
+            return out
+        else:
+            if isinstance(out, RegularArray):
+                out_content = out.content
+            elif isinstance(out, ListOffsetArray):
+                # The `outindex` that will index into `out_content` is 0-based, so we should
+                # ensure that we normalise the list content to start at the first offset.
+                out_content = out.content[out.offsets[0] :]
+            else:
+                raise AssertionError(
+                    "reduce_next with unbranching depth > negaxis is only "
+                    "expected to return RegularArray or ListOffsetArray or "
+                    "IndexedOptionArray; "
+                    f"instead, it returned {type(out).__name__}"
+                )
+
+            if starts.nplike.known_data and starts.length > 0 and starts[0] != 0:
+                raise AssertionError(
+                    "reduce_next with unbranching depth > negaxis expects a "
+                    f"ListOffsetArray whose offsets start at zero ({starts[0]})"
+                )
+            if starts.length is unknown_length:
+                outoffsets = Index64.empty(
+                    unknown_length, self._backend.nplike
+                )
+            else:
+                outoffsets = Index64.empty(
+                    starts.length + 1,
+                    self._backend.nplike,
+                )
+            assert (
+                outoffsets._nplike is self._backend.nplike
+                and starts.nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedArray_reduce_next_fix_offsets_64(
+                    self._backend,
+                    outoffsets._data,
+                    starts.data,
+                    starts.length,
+                    outindex.length,
+                )
+            )
+
+            inner = IndexedOptionArray.simplified(
+                outindex, out_content, parameters=self._parameters
+            )
+
+            return ListOffsetArray(
+                outoffsets, inner, parameters=self._parameters
+            )
+
+    def _combinations(self, n, replacement, recordlookup, parameters, axis, depth):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._combinations_axis0(n, replacement, recordlookup, parameters)
+        else:
+            _, nextcarry, outindex = self._nextcarry_outindex()
+            next = self._content._carry(nextcarry, True)
+            out = next._combinations(
+                n, replacement, recordlookup, parameters, axis, depth
+            )
+            return IndexedOptionArray.simplified(outindex, out, parameters=parameters)
+
+    def _validity_error(self, path):
+        if self.parameter("__array__") == "categorical":
+            if not ak._do.is_unique(self._content):
+                return f'at {path} ("{type(self)}"): __array__ = "categorical" requires contents to be unique'
+
+        assert self.index.nplike is self._backend.nplike
+        error = kernels.awkward_IndexedArray_validity(
+            self._backend,
+            self._index._data,
+            self._index.length_(),
+            self._content.length_(),
+            True,
+        )
+        if error is not None and error.str is not None:
+            if error.filename is None:
+                filename = ""
+            else:
+                filename = " (in compiled code: " + error.filename.decode(
+                    errors="surrogateescape"
+                ).lstrip("\n").lstrip("(")
+            message = error.str.decode(errors="surrogateescape")
+            return f'at {path} ("{type(self)}"): {message} at i={error.id}{filename}'
+
+        else:
+            return self._content._validity_error(path + ".content")
+
+    def _nbytes_part(self):
+        return self.index._nbytes_part() + self.content._nbytes_part()
+
+    def _pad_none(self, target, axis, depth, clip):
+        posaxis = maybe_posaxis(self, axis, depth)
+        if posaxis is not None and posaxis + 1 == depth:
+            return self._pad_none_axis0(target, clip)
+        elif posaxis is not None and posaxis + 1 == depth + 1:
+            mask = Index8(self.mask_as_bool(valid_when=False))
+            index = Index64.empty(mask.length_(), self._backend.nplike)
+            assert (
+                index._nplike is self._backend.nplike
+                and mask._nplike is self._backend.nplike
+            )
+            self._backend.maybe_kernel_error(
+                kernels.awkward_IndexedOptionArray_rpad_and_clip_mask_axis1(
+                    self._backend,
+                    index._data,
+                    mask._data,
+                    mask.length_(),
+                )
+            )
+            next = self.project()._pad_none(target, axis, depth, clip)
+            return IndexedOptionArray.simplified(
+                index, next, parameters=self._parameters
+            )
+        else:
+            return IndexedOptionArray(
+                self._index,
+                self._content._pad_none(target, axis, depth, clip),
+                parameters=self._parameters,
+            )
+
+    def _to_arrow(
+        self,
+        pyarrow: Any,
+        mask_node: Content | None,
+        validbytes: Content | None,
+        length: int,
+        options: ToArrowOptions,
+    ):
+        (index,) = maybe_materialize(numpy.asarray(self._index._data, copy=True))
+        this_validbytes = self.mask_as_bool(valid_when=True)
+        index[~this_validbytes] = 0
+
+        if self.parameter("__array__") == "categorical":
+            # The new IndexedArray will have this parameter, but the rest
+            # will be in the AwkwardArrowType.mask_parameters.
+            next_parameters = {"__array__": "categorical"}
+            mask_parameters = dict(self._parameters)
+            del mask_parameters["__array__"]
+            mask_node = self.copy(parameters=mask_parameters)
+        else:
+            next_parameters = None
+            mask_node = self
+
+        next = IndexedArray(
+            Index(index), self._content, parameters=next_parameters
+        )
+        return next._to_arrow(
+            pyarrow,
+            mask_node,
+            ak._connect.pyarrow.and_validbytes(validbytes, this_validbytes),
+            length,
+            options,
+        )
+
+    def _to_backend_array(self, allow_missing, backend):
+        nplike = backend.nplike
+
+        content = self.project()._to_backend_array(allow_missing, backend)
+        shape = (self.length_(), *content.shape[1:])
+        data = nplike.empty(shape, dtype=content.dtype)
+        mask0 = nplike.asarray(self.mask_as_bool(valid_when=False)).view(np.bool_)
+        if nplike.any(mask0):
+            if allow_missing:
+                mask = nplike.broadcast_to(
+                    nplike.reshape(mask0, (shape[0],) + (1,) * (len(shape) - 1)),
+                    shape,
+                )
+                if isinstance(content, nplike.ma.MaskedArray):
+                    mask1 = nplike.ma.getmaskarray(content)
+                    mask = nplike.asarray(mask, copy=True)
+                    mask[nplike.logical_not(mask0)] |= mask1
+
+                data[nplike.logical_not(mask0)] = content
+
+                if content.dtype.names is not None:
+                    missing_data = tuple(
+                        create_missing_data(each_dtype, backend)
+                        for each_dtype, _ in content.dtype.fields.values()
+                    )
+                else:
+                    missing_data = create_missing_data(content.dtype, backend)
+
+                data[mask0] = missing_data
+
+                return nplike.ma.MaskedArray(data, mask)
+            else:
+                raise ValueError(
+                    "Content.to_nplike cannot convert 'None' values to "
+                    "np.ma.MaskedArray unless the "
+                    "'allow_missing' parameter is set to True"
+                )
+        else:
+            if allow_missing:
+                return nplike.ma.MaskedArray(content)
+            else:
+                return content
+
+    def _remove_structure(
+        self, backend: Backend, options: RemoveStructureOptions
+    ) -> list[Content]:
+        branch, depth = self.branch_depth
+        if branch or options["drop_nones"] or depth > 1:
+            return self.project()._remove_structure(backend, options)
+        else:
+            return [self]
+
+    def _drop_none(self) -> Content:
+        return self.project()
+
+    def _recursively_apply(
+        self,
+        action: ImplementsApplyAction,
+        depth: int,
+        depth_context: Mapping[str, Any] | None,
+        lateral_context: Mapping[str, Any] | None,
+        options: ApplyActionOptions,
+    ) -> Content | None:
+        if self._backend.known_data and self._index.length_() != 0:
+            npindex = self._index._data
+            npselect = npindex >= 0
+            if self._backend.nplike.any(npselect):
+                indexmin = self._backend.nplike.min(npindex[npselect])
+                indexmax = self._backend.nplike.max(npindex)
+                index = Index(npindex - indexmin, nplike=self._backend.nplike)
+                content = self._content[indexmin : indexmax + 1]
+            else:
+                index, content = self._index, self._content
+        else:
+            if not self._backend.known_data:
+                self._touch_data(recursive=False)
+            index, content = self._index, self._content
+
+        if options["return_array"]:
+            if options["return_simplified"]:
+                make = IndexedOptionArray.simplified
+            else:
+                make = IndexedOptionArray
+
+            def continuation():
+                return make(
+                    index,
+                    content._recursively_apply(
+                        action,
+                        depth,
+                        copy_context(depth_context),
+                        lateral_context,
+                        options,
+                    ),
+                    parameters=self._parameters if options["keep_parameters"] else None,
+                )
+
+        else:
+
+            def continuation():
+                content._recursively_apply(
+                    action,
+                    depth,
+                    copy_context(depth_context),
+                    lateral_context,
+                    options,
+                )
+
+        result = action(
+            self,
+            depth=depth,
+            depth_context=depth_context,
+            lateral_context=lateral_context,
+            continuation=continuation,
+            backend=self._backend,
+            options=options,
+        )
+
+        if isinstance(result, Content):
+            return result
+        elif result is None:
+            return continuation()
+        else:
+            raise AssertionError(result)
+
+    def _to_packed(self, recursive: bool = True) -> Self:
+        if self.parameter("__array__") == "categorical":
+            content = self._content.to_packed(True) if recursive else self._content
+            return IndexedOptionArray(
+                self._index, content, parameters=self._parameters
+            )
+
+        else:
+            nplike = self._backend.nplike
+            original_index = self._index._data
+            is_none = original_index < 0
+            num_none = nplike.index_as_shape_item(nplike.count_nonzero(is_none))
+            new_index = nplike.empty(self._index.length_(), dtype=self._index.dtype)
+            new_index[is_none] = -1
+            new_index[~is_none] = nplike.arange(
+                nplike.shape_item_as_index(new_index.size - num_none),
+                dtype=self._index.dtype,
+            )
+            projected = self.project()
+            if projected.is_indexed:
+                # a lazy carry of records
+                projected = projected.project()
+            return IndexedOptionArray(
+                Index(new_index, nplike=self._backend.nplike),
+                projected.to_packed(True) if recursive else projected,
+                parameters=self._parameters,
+            )
+
+    def _to_list(self, behavior, json_conversions):
+        if not self._backend.known_data:
+            raise TypeError("cannot convert typetracer arrays to Python lists")
+
+        out = self._to_list_custom(behavior, json_conversions)
+        if out is not None:
+            return out
+
+        (index,) = maybe_materialize(self._index.raw(numpy))
+        not_missing = index >= 0
+        content = ak.to_backend(self._content, "cpu", highlevel=False)
+        nextcontent = content._carry(Index(index[not_missing]), False)
+        values = iter(nextcontent._to_list(behavior, json_conversions))
+
+        return [next(values) if isvalid else None for isvalid in not_missing.tolist()]
+
+    def _to_backend(self, backend: Backend) -> Self:
+        content = self._content.to_backend(backend)
+        index = self._index.to_nplike(backend.nplike)
+        return IndexedOptionArray(index, content, parameters=self._parameters)
+
+    def _materialize(self, type_) -> Self:
+        content = self._content.materialize(type_)
+        index = self._index.materialize(type_)
+        return IndexedOptionArray(index, content, parameters=self._parameters)
+
+    @property
+    def _is_all_materialized(self) -> bool:
+        return self._content.is_all_materialized and self._index.is_all_materialized
+
+    @property
+    def _is_any_materialized(self) -> bool:
+        return self._content.is_any_materialized or self._index.is_any_materialized
+
+    def _is_equal_to(
+        self, other: Self, index_dtype: bool, numpyarray: bool, all_parameters: bool
+    ) -> bool:
+        return (
+            self._is_equal_to_generic(other, all_parameters)
+            and self._index.is_equal_to(other.index, index_dtype, numpyarray)
+            and self._content._is_equal_to(
+                other.content, index_dtype, numpyarray, all_parameters
+            )
+        )
+
+    def _trim(self) -> Self:
+        nplike = self._backend.nplike
+
+        if not nplike.known_data or self._index.length_() == 0:
+            return self
+
+        idx_buf = nplike.asarray(self._index._data, copy=True)
+        only_positive = idx_buf >= 0
+
+        # no positive index at all
+        if not nplike.any(only_positive):
+            return self
+
+        min_idx = nplike.min(idx_buf[only_positive])
+        max_idx = nplike.max(idx_buf[only_positive])
+        idx_buf[only_positive] -= min_idx
+        index = Index(idx_buf)
+
+        # left and right trim
+        content = self._content._getitem_range(min_idx, max_idx + 1)
+        return IndexedOptionArray(index, content, parameters=self._parameters)
+
+
+def create_missing_data(dtype, backend):
+    """Create missing data based on the input dtype
+
+    Missing data are represented differently based on the Numpy array
+    dtype, this function returns the proper missing data representation
+    given the input dtype
+    """
+    if np.issubdtype(dtype, np.bool_):
+        return False
+    elif np.issubdtype(dtype, np.floating):
+        return np.nan
+    elif np.issubdtype(dtype, np.complexfloating):
+        return np.nan + np.nan * 1j
+    elif np.issubdtype(dtype, np.integer):
+        return np.iinfo(dtype).max
+    elif np.issubdtype(dtype.type, np.datetime64) or np.issubdtype(
+        dtype.type, np.timedelta64
+    ):
+        return backend.nplike.asarray([np.iinfo(np.int64).max], dtype=dtype)[0]
+    elif np.issubdtype(dtype, np.str_):
+        return ""
+    elif np.issubdtype(dtype, np.bytes_):
+        return b""
+    else:
+        raise AssertionError(f"unrecognized dtype: {dtype}")

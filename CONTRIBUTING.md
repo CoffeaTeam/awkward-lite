@@ -67,17 +67,17 @@ It is unnecessary to manually edit (rebase) commit history within a pull request
 
 The [installation for developers](README.md#installation-for-developers) procedure is described in brief on the front page, and in more detail here.
 
-Awkward Array Lite is a single package, `awkward`, built with [scikit-build-core](https://scikit-build-core.readthedocs.io/). It contains the Python code (`src/awkward`) and the compiled C++ components (the C++ sources in `src/cpu-kernels`, `src/libawkward` and `src/python`, and the headers in `include`), which are installed into `awkward/_cpp/lib` and loaded by `src/awkward/_cpp`.
+Awkward Array Lite is a single package, `awkward`, built with [scikit-build-core](https://scikit-build-core.readthedocs.io/). It contains the Python and Cython code (`src/awkward`) and the compiled C++ components (the C++ sources in `src/cpu-kernels`, `src/libawkward` and `src/python`, and the headers in `include`), which are installed into `awkward/_cpp/lib` and loaded by `src/awkward/_cpp`.
 
 Building it requires generated code and datafiles (kernel signatures, header-only includes, kernel tests). These are generated automatically by the build — CMake runs the generation scripts in `dev/` at configure time — so no separate preparation step is needed.
 
-If you use [uv](https://docs.astral.sh/uv/), one command sets up everything: it compiles the C++ code, installs the package as an editable installation, and installs the test dependencies from the `dev` dependency group:
+If you use [uv](https://docs.astral.sh/uv/), one command sets up everything: it compiles the C++ and Cython code, installs the package as an editable installation, and installs the test dependencies from the `dev` dependency group:
 
 ```bash
 uv sync
 ```
 
-Any `uv run` command (for example `uv run pytest tests`) performs the same setup on demand, and the C++ code is rebuilt when its sources or the kernel specification change. Changes to the Python code need no rebuild. The sections below describe the manual, `pip`-based procedure.
+Any `uv run` command (for example `uv run pytest tests`) performs the same setup on demand, and the C++ and Cython code is rebuilt when the sources or the kernel specification change. Changes to `.py` files need no rebuild. Such a rebuild starts from the beginning and takes minutes; if you change compiled code, see [Working on Cython and C++ code](#working-on-cython-and-c-code). The sections below describe the manual, `pip`-based procedure.
 
 <details>
 
@@ -101,29 +101,29 @@ nox -R -s prepare
 
 #### Installing the package
 
-An editable installation, which compiles the C++ code, can be performed with
+An editable installation, which compiles the C++ and Cython code, can be performed with
 
 ```bash
 python -m pip install -v -e .
 ```
 
-The CMake build directory is kept in `build/`, so reinstalling after a C++ change only recompiles what changed.
+#### Working on Cython and C++ code
 
-<details>
-
-If you are working on the C++ components of Awkward Array, it might be more convenient to skip the build isolation step, which involves creating an isolated build environment. First, you must install the build requirements:
+By default, every build uses a new isolated environment, and compiles everything again. To compile only what changed, install the build requirements in your own environment:
 
 ```bash
-python -m pip install "scikit-build-core>=1.1" pybind11 ninja cmake pyyaml numpy hatch-fancy-pypi-readme
+python -m pip install "scikit-build-core>=1.1" "pybind11>=3" "cython>=3.3" ninja cmake pyyaml "numpy>=2" hatch-fancy-pypi-readme
 ```
 
-Then the installation can be performed without build isolation:
+Then install the package without build isolation, and with rebuilds at import:
 
 ```bash
-python -m pip install --no-build-isolation --check-build-dependencies -v -e .
+python -m pip install --no-build-isolation --check-build-dependencies -C editable.rebuild=true -C editable.verbose=false -v -e .
 ```
 
- </details>
+From now on, `import awkward` compiles what changed, and shows the errors if that fails. Nothing else is needed after a change, also not after adding a file. With uv, use `uv pip` in place of `python -m pip` (without `--check-build-dependencies`), and `uv run --no-sync`, because `uv run` would install the package in isolation again.
+
+The section "Cython" in [AGENTS.md](AGENTS.md) has the rules for Cython code in this project, and hints for finding problems.
 
 #### Testing the installed packages
 

@@ -2,6 +2,8 @@
 requires = [
     "scikit-build-core>=1.1",
     "pybind11>=3",
+    "cython>=3.3",
+    "numpy>=2.0.0",
     "pyyaml",
     "hatch-fancy-pypi-readme",
 ]
@@ -9,7 +11,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "awkward"
-version = "2.17.0+lite"
+version = "2.18.0+lite"
 description = "Manipulate JSON-like data with NumPy-like idioms."
 license = "BSD-3-Clause AND MIT"
 license-files = ["LICENSE", "extern/rapidjson/license.txt"]
@@ -66,10 +68,16 @@ minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
 # CMake installs the compiled libraries into awkward/_cpp/lib
 wheel.packages = ["src/awkward"]
+wheel.exclude = ["**/*.pyx", "**/*.pxd", "**/*.pxi"]
 wheel.force-include = { "juliapkg.json" = "awkward/juliapkg.json" }
 sdist.reproducible = true
 # Generated at build time and gitignored; listing them here puts them in the wheel
-sdist.include = ["src/awkward/_connect/header-only", "src/awkward/_cpp/_kernel_signatures.py"]
+sdist.include = [
+    "src/awkward/_connect/header-only",
+    "src/awkward/_cpp/_kernel_signatures.py",
+    "src/awkward/_cpp/_kernel_calls.pxi",
+    "src/awkward/_cpp/_kernel_declarations.pxi",
+]
 sdist.exclude = [
     ".github",
     "docs",
@@ -91,11 +99,16 @@ __version__ = VERSION = "${version}"
 if.platform-system = "darwin"
 cmake.version = ">=3.29"
 
-# The kernel tests are generated at build time for development, which needs numpy. The wheel
-# does not contain them, so builds from an sdist skip them.
+# The kernel tests are generated at build time for development. The wheel does not contain them, so
+# builds from an sdist skip them.
 [[tool.scikit-build.overrides]]
-if.from-sdist = false
-build.requires = ["numpy"]
+if.from-sdist = true
+cmake.define.AWKWARD_KERNEL_TESTS = false
+
+# Profilers and debuggers need the names of the C functions
+[[tool.scikit-build.overrides]]
+if.state = "editable"
+install.strip = false
 
 [[tool.dynamic-metadata]]
 provider = "scikit_build_core.metadata.fancy_pypi_readme"
@@ -175,6 +188,7 @@ disable = [
     "global-statement",
     "import-error",
     "import-outside-toplevel",
+    "import-self", # `from awkward import index`: PyLint does not find Cython modules
     "inconsistent-return-statements",
     "invalid-class-object",
     "invalid-metaclass",
@@ -306,6 +320,10 @@ typing-modules = ["awkward._typing"]
 external = []
 mccabe.max-complexity = 100
 
+[tool.ruff.lint.isort]
+# ruff does not find the Cython modules
+known-first-party = ["awkward"]
+
 [tool.ruff.lint.per-file-ignores]
 "dev/*" = ["T20", "TID251"]
 "src/awkward/numba/*" = ["TID251"]
@@ -326,6 +344,7 @@ mccabe.max-complexity = 100
 
 [dependency-groups]
 dev = [
+    "cloudpickle",
     "lark>=1.3.1",
     "numba; sys_platform != 'win32'",
     "numexpr",
@@ -345,6 +364,8 @@ cache-keys = [
     { file = "CMakeLists.txt" },
     { file = "include/**/*.h" },
     { file = "src/**/*.cpp" },
+    { file = "src/**/*.pyx" },
+    { file = "src/**/*.pxd" },
     { file = "header-only/**/*.h" },
     { file = "dev/*.py" },
     { file = "kernel-specification.yml" },
@@ -355,7 +376,10 @@ cache-keys = [
 build-frontend = "build[uv]"
 build-verbosity = 1
 test-requires = ["pytest>=6"]
-test-command = "pytest -p no:cacheprovider {project}/tests-cpu-kernels {project}/tests-cpu-kernels-explicit"
+test-command = """\
+pytest -p no:cacheprovider {project}/tests-cpu-kernels {project}/tests-cpu-kernels-explicit \
+{project}/tests/test_0016_cython_classes.py {project}/tests/test_0016_cython_no_crashes.py \
+{project}/tests/test_0016_cython_pickling.py {project}/tests/test_0016_cython_same_results.py"""
 
 [tool.cibuildwheel.environment]
 PIP_ONLY_BINARY = "cmake,numpy"

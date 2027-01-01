@@ -48,6 +48,26 @@ def _abs2(x):
     return real * real + imag * imag
 
 
+def _subtract_mean(x, mean, axis, keepdims):
+    """
+    Returns `x - mean`, or None if they do not broadcast: lists of different lengths at
+    an axis that is not the innermost one.
+    """
+    if keepdims or axis is not None:
+        # broadcasting is faster without an option type
+        mean = ak.operations.fill_none(mean, np.nan, axis=-1)
+    if axis is None and keepdims:
+        # one number broadcasts faster than lists of length 1
+        mean = mean[(0,) * mean.ndim]
+    elif axis is not None and not keepdims:
+        posaxis = maybe_posaxis(x.layout, axis, 1)
+        mean = mean[(slice(None, None),) * posaxis + (np.newaxis,)]
+    try:
+        return x - mean
+    except ValueError:
+        return None
+
+
 @high_level_function()
 def var(
     x,
@@ -257,15 +277,6 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
                 behavior=ctx.behavior,
                 attrs=ctx.attrs,
             )
-            sumwxx = ak.operations.ak_sum._impl(
-                _abs2(x) if is_complex else x * x,
-                axis,
-                keepdims=True,
-                mask_identity=True,
-                highlevel=True,
-                behavior=ctx.behavior,
-                attrs=ctx.attrs,
-            )
         else:
             sumw = ak.operations.ak_sum._impl(
                 (abs(x) if is_complex else x) * 0 + weight,
@@ -285,8 +296,12 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
                 behavior=ctx.behavior,
                 attrs=ctx.attrs,
             )
+        mean = sumwx / sumw
+
+        def mean_of_squares(array):
+            squares = _abs2(array) if is_complex else array * array
             sumwxx = ak.operations.ak_sum._impl(
-                (_abs2(x) if is_complex else x * x) * weight,
+                squares if weight is None else squares * weight,
                 axis,
                 keepdims=True,
                 mask_identity=True,
@@ -294,8 +309,15 @@ def _impl(x, weight, ddof, axis, keepdims, mask_identity, highlevel, behavior, a
                 behavior=ctx.behavior,
                 attrs=ctx.attrs,
             )
-        mean = sumwx / sumw
-        out = sumwxx / sumw - (_abs2(mean) if is_complex else mean * mean)
+            return sumwxx / sumw
+
+        # the squares of large numbers would hide small differences between them
+        deviations = _subtract_mean(x, mean, axis, keepdims=True)
+        if deviations is None:
+            out = mean_of_squares(x) - (_abs2(mean) if is_complex else mean * mean)
+        else:
+            out = mean_of_squares(deviations)
+
         if ddof != 0:
             out = out * (sumw / (sumw - ddof))
 

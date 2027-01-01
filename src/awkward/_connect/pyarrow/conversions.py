@@ -254,6 +254,13 @@ def frombuffer_or_empty(buffer, dtype):
     return numpy.frombuffer(buffer, dtype=dtype, count=count)
 
 
+def dictionary_index_form(storage_type):
+    # Arrow allows all integer types. Missing values are -1, so unsigned integers need
+    # a larger type.
+    dtype = arrow_to_numpy_dtype(storage_type.index_type)
+    return "i32" if numpy.can_cast(dtype, np.int32) else "i64"
+
+
 def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitmasks):
     # Start by removing the ExtensionArray wrapper.
     if awkwardarrow_type is not None:
@@ -290,11 +297,17 @@ def popbuffers(paarray, awkwardarrow_type, storage_type, buffers, generate_bitma
         )
         index = masked_index.content.data
 
+        # Arrow does not define the indexes that are hidden by a missing struct or
+        # list, so they can be outside of the dictionary.
+        mask = index >= len(paarray.dictionary)
         if not isinstance(masked_index, ak.contents.UnmaskedArray):
-            mask = masked_index.mask_as_bool(valid_when=False)
-            if mask.any():
-                index = numpy.asarray(index, copy=True)
-                index[mask] = -1
+            mask |= masked_index.mask_as_bool(valid_when=False)
+
+        index_form = dictionary_index_form(storage_type)
+        index = numpy.asarray(index, dtype=ak.forms.form.index_to_dtype[index_form])
+        if mask.any():
+            index = numpy.asarray(index, copy=True)
+            index[mask] = -1
 
         content = handle_arrow(paarray.dictionary, generate_bitmasks)
 
@@ -594,17 +607,7 @@ def form_popbuffers(awkwardarrow_type, storage_type):
         return form_popbuffers(awkwardarrow_type, storage_type.storage_type)
 
     elif isinstance(storage_type, pyarrow.lib.DictionaryType):
-        index_type = storage_type.index_type.to_pandas_dtype()
-        if index_type is np.int64:
-            index = "i64"
-        elif index_type is np.uint32:
-            index = "u32"
-        elif index_type is np.int32:
-            index = "i32"
-        else:
-            raise TypeError(
-                f"unrecognized Arrow DictionaryType index type: {index_type}"
-            )
+        index = dictionary_index_form(storage_type)
 
         a, b = to_awkwardarrow_storage_types(storage_type.value_type)
         content = form_popbuffers(a, b)

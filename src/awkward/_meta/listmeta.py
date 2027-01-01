@@ -25,7 +25,8 @@ class ListMeta(Meta, Generic[T]):
 
     @property
     def purelist_isregular(self) -> bool:
-        return False
+        # strings are items and not lists, as in `purelist_depth`
+        return self.parameter("__array__") in ("string", "bytestring")
 
     @property
     def purelist_depth(self) -> int:
